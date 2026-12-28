@@ -30,6 +30,19 @@ runner, declared, *keys = sys.argv[1:]
 manifest = json.loads(archive.with_name("runner.json").read_text())
 assert manifest == json.loads(declared)
 assert manifest["home"] == str(agent.HOME)
+if runner == "wine":
+    from inventory.launchers import wine
+    assert manifest["wine_versions"] == list(wine.VERSIONS)
+    assert manifest["default_wine"] == wine.BUNDLED
+    for version in wine.BUILDS:
+        assert wine.executable(version).is_relative_to("/run/streamarr-packages/runtime")
+    # Both pinned builds expect these shared components. A rolling package
+    # update must not leave wineboot waiting on a hidden download dialog.
+    for component in ("mono/wine-mono-11.3.0", "gecko/wine-gecko-2.47.4-x86",
+                      "gecko/wine-gecko-2.47.4-x86_64"):
+        assert (Path("/usr/share/wine") / component).is_dir(), (
+            f"Missing {component}. Retest pinned Wine builds with fresh offline prefixes."
+        )
 if runner == "retro":
     import runpy
     prepare = runpy.run_path(str(archive.with_name("private_system.py")))["prepare"]

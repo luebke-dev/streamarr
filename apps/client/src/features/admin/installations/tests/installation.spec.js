@@ -406,6 +406,36 @@ it('uses the pinned version and a compatible host for GE-Proton', () => {
   expect(programs(files, 'linux')).toEqual(['app'])
 })
 
+it('offers only catalog Wine versions and resets review when switching them', async () => {
+  const wine = {
+    ...options.runners[1],
+    versions: ['bundled', '11.16-staging'],
+    default_version: 'bundled',
+  }
+  const catalog = { ...options, runners: [options.runners[0], wine] }
+  api.get.mockImplementation(async (url) => ({ data: url.endsWith('/options') ? catalog : job }))
+  await open()
+  const select = (name) => page.findAllComponents(QSelect).find((c) => c.props('label') === name)
+  const version = () => select(de.runner.STREAMARR_WINE_VERSION)
+  expect(version().props('options')).toEqual(wine.versions)
+  expect(version().props('displayValue')).toBe(de.runner.wineBundled)
+  for (const box of page.findAllComponents(QCheckbox)) await box.trigger('click')
+  await flushPromises()
+  version().vm.$emit('update:modelValue', '11.16-staging')
+  await flushPromises()
+  expect(version().props('displayValue')).toBe('Wine Staging 11.16')
+  expect(page.findAllComponents(QCheckbox).every((c) => !c.props('modelValue'))).toBe(true)
+  const form = newPlan(job, catalog)
+  expect(stageRequest(form).plan.wine_version).toBe('bundled')
+  form.wine_version = '11.16-staging'
+  expect(stageRequest(form).plan.wine_version).toBe('11.16-staging')
+  expect(runnerName('wine', form.wine_version)).toBe('Wine Staging 11.16')
+  select(de.installations.runner).vm.$emit('update:modelValue', 'linux')
+  await flushPromises()
+  expect(version()).toBeUndefined()
+  expect(stageRequest({ ...form, runner: 'linux' }).plan).not.toHaveProperty('wine_version')
+})
+
 it('limits Proton to allowed hosts and resets consent after changing the version', async () => {
   const gpu = { id: 'proton-host', name: 'GPU' }
   api.get.mockImplementation(async (url) => ({

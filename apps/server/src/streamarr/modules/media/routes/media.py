@@ -470,12 +470,14 @@ async def update_media_item(
 
         await guard_profile(db, item_guid, extra)
     if isinstance(extra, dict) and isinstance(extra.get("coordinator"), dict):
-        from streamarr.modules.gaming.services.container_profiles import runner_limits
+        from streamarr.modules.gaming.services.container_profiles import (
+            validate_settings,
+        )
 
         env = extra["coordinator"].get("env")
         if isinstance(env, dict):
             try:
-                runner_limits(env)
+                validate_settings(env)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
 

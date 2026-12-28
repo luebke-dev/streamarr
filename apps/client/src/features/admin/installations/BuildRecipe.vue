@@ -25,7 +25,7 @@ const { t } = useI18n()
 const fields = computed(() => {
   const { plan: p, draft: d, approved_steps: steps } = props.job
   const values = {
-    runner: [runnerName(p.runner, p.proton_version), p.image, p.runner_pin]
+    runner: [runnerName(p.runner, p.wine_version || p.proton_version), p.image, p.runner_pin]
       .filter(Boolean)
       .join('\n'),
     runtimePackages: p.packages,

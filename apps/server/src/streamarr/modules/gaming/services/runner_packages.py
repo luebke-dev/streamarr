@@ -8,8 +8,8 @@ from functools import partial
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from streamarr.integrations.launchers import proton
-from streamarr.integrations.launchers.catalog import XBOX_PROFILES
+from streamarr.integrations.launchers import proton, wine
+from streamarr.integrations.launchers.catalog import BY_KEY, XBOX_PROFILES
 from streamarr.integrations.launchers.install import SetupError
 from streamarr.integrations.launchers.recipes import INSTALLERS
 from streamarr.integrations.runner_packages.archives import (
@@ -80,6 +80,13 @@ def proton_packages(build: proton.Build, *, steam: bool = False) -> dict[str, Pa
     return result
 
 
+def wine_packages(version: str) -> dict[str, Package]:
+    # Wine and standalone GE-Proton are mutually exclusive. A launcher
+    # installer still has its own independent read-only mount.
+    spec = wine.selected(version)
+    return {"STREAMARR_RUNTIME_PACKAGE": spec} if spec else {}
+
+
 async def stage_packages(specs: dict[str, Package]) -> None:
     """Wait for pinned software in a worker, without occupying a player or API request."""
     tasks = {package_key(spec): _preparing(spec) for spec in specs.values()}
@@ -122,6 +129,22 @@ def required(
                 raise HTTPException(422, "Select the Xbox console for this game.")
             env["STREAMARR_CONSOLE"] = platform
         packages["STREAMARR_RUNNER_PACKAGE"] = PROGRAMS[runner]
+    packages.update(_pc_packages(runner, launcher, env))
+    return packages
+
+
+def _pc_packages(
+    runner: str | None, launcher: str | None, env: dict[str, str]
+) -> dict[str, Package]:
+    if "STREAMARR_WINE_VERSION" in env:
+        if runner != "wine" or (launcher and BY_KEY[launcher].runner != "wine"):
+            raise HTTPException(422, "A Wine version requires the Wine runner.")
+        if env.get("STREAMARR_GE_PROTON") == "1":
+            raise HTTPException(422, "Select either Wine or GE-Proton.")
+        try:
+            return wine_packages(env["STREAMARR_WINE_VERSION"])
+        except SetupError as exc:
+            raise HTTPException(422, str(exc)) from exc
     if env.get("STREAMARR_GE_PROTON") == "1":
         if runner != "linux" or launcher not in (None, "steam"):
             raise HTTPException(422, "GE-Proton requires Steam or the Linux runner.")
@@ -132,8 +155,8 @@ def required(
         env["STREAMARR_PROTON_VERSION"] = build.version
         if not launcher and not env.get("GAME_EXE", "").lower().endswith(".exe"):
             raise HTTPException(422, "Select a Windows executable for GE-Proton.")
-        packages.update(proton_packages(build, steam=bool(launcher)))
-    return packages
+        return proton_packages(build, steam=bool(launcher))
+    return {}
 
 
 async def prepare(config: dict, env: dict[str, str] | None) -> dict[str, str] | None:
@@ -144,10 +167,22 @@ async def prepare(config: dict, env: dict[str, str] | None) -> dict[str, str] | 
     if not platform and config.get("profile_name") in XBOX_PROFILES:
         platform = config["profile_name"]
     specs = required(runner, platform, resolved)
-    if "STREAMARR_RUNTIME_PACKAGE" in specs and config.get("state_scope") == "user":
+    if resolved.get("STREAMARR_WINE_VERSION") == wine.BUNDLED:
+        # This value only cancels an inherited pin. The image default needs
+        # neither a runtime mount nor support for optional Wine packages.
+        del resolved["STREAMARR_WINE_VERSION"]
+    if (
+        runner == "linux"
+        and "STREAMARR_RUNTIME_PACKAGE" in specs
+        and config.get("state_scope") == "user"
+    ):
         raise HTTPException(422, "Standalone GE-Proton needs a per-game profile.")
+    if runner == "wine" and "STREAMARR_RUNTIME_PACKAGE" in resolved:
+        spec = specs.get("STREAMARR_RUNTIME_PACKAGE")
+        if not spec or resolved["STREAMARR_RUNTIME_PACKAGE"] != package_key(spec):
+            raise HTTPException(422, "The selected Wine package has changed.")
     if not specs:
-        return resolved or env
+        return resolved if env is not None or resolved else None
     tasks = {slot: _preparing(spec) for slot, spec in specs.items()}
     # A slow download outlives the request, without occupying a database
     # connection or a stream slot. A retry rechecks all current permissions.
@@ -155,7 +190,10 @@ async def prepare(config: dict, env: dict[str, str] | None) -> dict[str, str] | 
     for slot, task in tasks.items():
         if task.done():
             try:
-                resolved[slot] = task.result()
+                key = task.result()
+                if key != package_key(specs[slot]):
+                    raise SetupError("Runner package verification failed.")
+                resolved[slot] = key
             except SetupError as exc:
                 raise HTTPException(503, str(exc)) from exc
             except OSError as exc:

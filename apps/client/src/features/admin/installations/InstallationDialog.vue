@@ -26,7 +26,8 @@
         <span v-if="stores[job.source]"> · {{ job.product }}</span>
         <span v-if="job.host"> · {{ job.host }}</span>
         <span v-if="job.plan.runner">
-          · {{ runnerName(job.plan.runner, job.plan.proton_version) }}</span
+          ·
+          {{ runnerName(job.plan.runner, job.plan.wine_version || job.plan.proton_version) }}</span
         >
       </div>
       <div v-if="job.reason && !error" class="text-warning q-mt-sm" role="alert">

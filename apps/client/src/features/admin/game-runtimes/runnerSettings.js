@@ -13,6 +13,11 @@ export function bindingFields(launcher, runner) {
   return runner === 'wine' ? 'launcher-wine' : 'launcher-linux'
 }
 
+export function wineName(version) {
+  if (!version || version === 'bundled') return 'Wine'
+  return version.endsWith('-staging') ? 'Wine Staging ' + version.slice(0, -8) : 'Wine ' + version
+}
+
 export function validImage(value) {
   const image = String(value || '').trim()
   return (
@@ -33,6 +38,7 @@ export function runnerFields(kind, profile, env = {}) {
   if (type.includes('steam')) keys.add('STEAM_STARTUP_FLAGS')
   if (type === 'steam') keys.add('STREAMARR_GE_PROTON')
   if (['linux', 'proton-game', 'steam'].includes(type)) keys.add('STREAMARR_PROTON_VERSION')
+  if (type.includes('wine')) keys.add('STREAMARR_WINE_VERSION')
   if (['linux-game', 'proton-game', 'wine-game'].includes(type)) {
     keys.add('GAME_WORKING_DIR')
     if (type !== 'linux-game') keys.add('STREAMARR_GAME_WORKSPACE')
@@ -84,6 +90,9 @@ export function gameKinds(row) {
 
 export function gameRuntimeEnv(env, kind, inherited = {}) {
   const next = { ...env }
+  if (!['wine-game', 'launcher-wine', 'store-wine'].includes(kind)) {
+    delete next.STREAMARR_WINE_VERSION
+  }
   if (kind === 'proton-game') next.STREAMARR_GE_PROTON = '1'
   else {
     delete next.STREAMARR_GE_PROTON

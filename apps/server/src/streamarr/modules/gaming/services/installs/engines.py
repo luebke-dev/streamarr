@@ -1,10 +1,11 @@
-"""Resolve immutable PC runners and opt-in per-title GE-Proton for the installation worker."""
+"""Resolve the immutable PC runner and its versioned installation tools."""
 
 from __future__ import annotations
 
-from streamarr.integrations.launchers import proton
+from streamarr.integrations.launchers import proton, wine
 from streamarr.integrations.launchers.install import SetupError
 from streamarr.modules.computing.services import runners
+from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services import container_profiles as cp
 from streamarr.modules.gaming.services import runner_packages
 from streamarr.modules.gaming.services.game_offerings import offered_platforms
@@ -17,7 +18,9 @@ def profile_key(key: str) -> str:
     return "linux" if key == "proton" else key
 
 
-async def runtime(db, key: str, expected: str | None = None) -> str:
+async def runtime(
+    db, key: str, expected: str | None = None
+) -> tuple[str, ContainerProfile]:
     key = profile_key(key)
     if key not in {"linux", "wine"} or "pc" not in await offered_platforms(db):
         raise InstallError("platform_disabled")
@@ -38,7 +41,11 @@ async def runtime(db, key: str, expected: str | None = None) -> str:
         raise InstallError("runner_unavailable")
     if expected and image != expected:
         raise InstallError("runner_changed")
-    return image
+    return image, profile
+
+
+def wine_default(profile: ContainerProfile) -> str:
+    return (profile.env or {}).get("STREAMARR_WINE_VERSION", wine.BUNDLED)
 
 
 async def choices(db, nodes) -> list[dict]:
@@ -48,13 +55,17 @@ async def choices(db, nodes) -> list[dict]:
         if not hosts:
             continue
         try:
-            image = await runtime(db, key)
+            image, profile = await runtime(db, key)
         except InstallError:
             continue
         row: dict = {"id": key, "image": image, "hosts": hosts}
         if key == "proton":
             row.update(
                 versions=list(proton.BUILDS), default_version=proton.DEFAULT.version
+            )
+        elif key == "wine":
+            row.update(
+                versions=list(wine.VERSIONS), default_version=wine_default(profile)
             )
         result.append(row)
     return result
@@ -76,49 +87,65 @@ async def validate_host(db, host: str, runner: str) -> None:
         )
 
 
-def packages(version: str | None):
-    build = proton.BUILDS.get(version or "")
+def packages(
+    proton_version: str | None, wine_version: str | None = None
+) -> dict[str, runner_packages.Package]:
+    if wine_version is not None:
+        if proton_version is not None:
+            raise InstallError("runner_changed")
+        try:
+            return runner_packages.wine_packages(wine_version)
+        except SetupError as exc:
+            raise InstallError("runner_changed") from exc
+    if proton_version is None:
+        return {}
+    build = proton.BUILDS.get(proton_version)
     if not build:
         raise InstallError("runner_changed")
     return runner_packages.proton_packages(build)
 
 
-def pins(version: str | None) -> dict[str, str]:
-    if version is None:
-        return {}
+def pins(proton_version: str | None, wine_version: str | None = None) -> dict[str, str]:
     return {
         key: runner_packages.package_key(spec)
-        for key, spec in packages(version).items()
+        for key, spec in packages(proton_version, wine_version).items()
     }
 
 
 def environment(plan: dict) -> dict[str, str]:
     """Never silently substitute a newer tool, image or Steam runtime during review."""
-    if plan["runner"] != "proton":
-        if plan.get("proton_version") or plan.get("packages"):
-            raise InstallError("runner_changed")
-        return {}
     version = plan.get("proton_version")
-    if not version or pins(version) != plan.get("packages"):
+    wine_version = plan.get("wine_version")
+    if (
+        (plan["runner"] == "proton") != (version is not None)
+        or (wine_version is not None and plan["runner"] != "wine")
+        or pins(version, wine_version) != plan.get("packages", {})
+    ):
         raise InstallError("runner_changed")
-    return {
-        "STREAMARR_GE_PROTON": "1",
-        "STREAMARR_PROTON_VERSION": version,
-        **plan["packages"],
-    }
+    if version:
+        return {
+            "STREAMARR_GE_PROTON": "1",
+            "STREAMARR_PROTON_VERSION": version,
+            **plan["packages"],
+        }
+    if wine_version and wine_version != wine.BUNDLED:
+        return {"STREAMARR_WINE_VERSION": wine_version, **plan["packages"]}
+    return {}
 
 
 async def prepare(plan: dict) -> None:
     if environment(plan):
         try:
-            await runner_packages.stage_packages(packages(plan["proton_version"]))
+            await runner_packages.stage_packages(
+                packages(plan.get("proton_version"), plan.get("wine_version"))
+            )
         except (SetupError, OSError) as exc:
             raise InstallError("package_unavailable") from exc
 
 
 async def check(db, job) -> str:
     plan = job.plan
-    image = await runtime(db, plan["runner"], plan["image"])
+    image, _ = await runtime(db, plan["runner"], plan["image"])
     await validate_host(db, job.host, plan["runner"])
     environment(plan)
     return image

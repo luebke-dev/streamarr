@@ -66,7 +66,10 @@ def install_fixture(client, game):
     return folder
 
 
-def test_only_installed_games_can_be_played(client):
+@pytest.mark.parametrize("version", [None, "11.16-staging"])
+def test_only_installed_games_can_be_played(client, version):
+    if version:
+        client.env["STREAMARR_WINE_VERSION"] = version
     game = Installation(client.key, "1234", "Test game")
     with patch.object(client, "_run") as run:
         with pytest.raises(SetupError, match="unavailable"):
@@ -79,7 +82,9 @@ def test_only_installed_games_can_be_played(client):
         assert args[0] == "launch" and game.ref in args
         assert args[-4:] == (
             "--wine",
-            "/usr/bin/wine",
+            "/run/streamarr-packages/runtime/wine-11.16-staging-amd64/bin/wine"
+            if version
+            else "/usr/bin/wine",
             "--wine-prefix",
             str(client.home / ".wine"),
         )

@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.integrations.launchers import wine
 from streamarr.integrations.launchers.catalog import BY_KEY, image_key, runner_image
 from streamarr.modules.gaming.models.container_profile import ContainerProfile
 from streamarr.modules.gaming.services.game_firmware import missing_system_files
@@ -1020,6 +1021,15 @@ RUNNER_LIMITS = {
     "STREAMARR_MAX_FPS": ("fps", 15, 120),
     "STREAMARR_MAX_KBPS": ("bitrate_kbps", 500, 150000),
 }
+
+
+def validate_settings(env: dict[str, str]) -> None:
+    runner_limits(env)
+    if "STREAMARR_WINE_VERSION" in env:
+        if env["STREAMARR_WINE_VERSION"] not in wine.VERSIONS:
+            raise ValueError("Select an available Wine version.")
+        if env.get("STREAMARR_GE_PROTON") == "1":
+            raise ValueError("Select either Wine or GE-Proton.")
 
 
 def runner_limits(env: dict[str, str]) -> dict[str, int]:

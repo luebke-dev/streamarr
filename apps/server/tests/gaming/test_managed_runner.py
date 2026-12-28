@@ -89,6 +89,24 @@ def _play(player, policy, monkeypatch):
     return cwd
 
 
+def test_wine_package_must_match_the_reviewed_build(isolated, monkeypatch):
+    policy = _version(isolated, b"fixture")
+    policy["wine"] = {
+        "STREAMARR_WINE_VERSION": "11.16-staging",
+        "STREAMARR_RUNTIME_PACKAGE": "b" * 64,
+    }
+    target = isolated / policy["attempt"]
+    (runner.CONTROL / "policy.json").write_text(json.dumps(policy))
+    with pytest.raises(SetupError, match="Wine runtime"):
+        runner._policy("wine", target)
+    for key, value in policy["wine"].items():
+        monkeypatch.setenv(key, value)
+    assert runner._policy("wine", target) == policy
+    monkeypatch.setenv("STREAMARR_WINE_VERSION", "11.23")
+    with pytest.raises(SetupError, match="Wine runtime"):
+        runner._policy("wine", target)
+
+
 def test_private_changes_survive_restart_and_rollback_but_never_cross_players(
     isolated, monkeypatch
 ):

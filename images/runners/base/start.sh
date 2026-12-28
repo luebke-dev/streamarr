@@ -12,6 +12,13 @@ if [[ ! -w $HOME ]]; then
     exit 73
 fi
 mkdir -p "$XDG_CONFIG_HOME"
+# The explicit command prevents an older runner from using its bundled Wine
+# for a pinned game. The agent checks the selected package before wineboot.
+if [[ ${1:-} == wine-pinned ]]; then
+    : "${STREAMARR_WINE_VERSION:?Missing Wine version}"
+    : "${STREAMARR_RUNTIME_PACKAGE:?Missing Wine package}"
+    set -- wine
+fi
 # The session bind contains only the host listeners and is owned by Coordinator.
 # D-Bus, Sway and Wine need their own 0700 runtime directory. Pulse uses the
 # absolute PULSE_SERVER path and keeps its per-session listener.

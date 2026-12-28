@@ -33,6 +33,7 @@ SOURCES = (
     "launchers/startup.py",
     "launchers/recipes.py",
     "launchers/proton.py",
+    "launchers/wine.py",
     "launchers/pc.py",
     "launchers/private_data.py",
     "launchers/managed.py",

@@ -108,7 +108,7 @@ Choose **Native Linux**, **Wine**, **GE-Proton** or one of your enabled launcher
 
 | Where | Settings |
 | --- | --- |
-| Runner | Default resource limits, the GE-Proton version for Linux, or Wine compatibility settings. |
+| Runner | Default resource limits, the GE-Proton version for Linux, or the Wine version and compatibility settings. |
 | Launcher | Store startup options and shared defaults for games using that launcher. |
 | Game | Executable, arguments, working directory, private working copy, compatibility overrides and limits for the title. |
 | Coordinator host | GPU, capacity and permission to use the Steam sandbox. |
@@ -118,6 +118,16 @@ Enter absolute paths **inside the container**. Leave the working directory blank
 For Wine, start with the bundled DXVK and VKD3D libraries. Try **NVIDIA NVAPI via DXVK** for titles that use NVIDIA-specific features. If the game needs an exception, use the Wine DLL override syntax, for example `d3d11=n,b`. Keep the Wine prefix under the player's home.
 
 **Private working copy** supports a Windows executable in a read-only installation. The runner copies top-level executables, DLLs and small configuration files into the player's profile. It refreshes changed binaries and keeps local configuration. Subdirectories and other assets are read-only links. The executable must be in the working directory. A directory with symbolic links, over 8,192 entries or more than 512 MiB of files to copy requires a different layout. A game that updates files in its data subdirectories needs a writable installation.
+
+### Wine versions
+
+The Wine runner uses **Included with the runner** by default. This follows the Wine version in the installed image. To keep a working version across image updates, select a specific build in **Game Streaming → Wine version** on the game's detail page. Back up saves before switching, as Wine may update the private Windows prefix.
+
+Set a common default under **Libraries → Games → Runners → Wine**. A launcher can override that default. The game profile takes precedence over both. Select **Use default** to inherit the parent setting, or choose **Included with the runner** to opt out of an inherited pin.
+
+The server downloads [Wine 11.23](https://github.com/Kron4ek/Wine-Builds/releases/tag/11.23) or [Wine Staging 11.16](https://github.com/Kron4ek/Wine-Builds/releases/tag/11.16) on first use and verifies the archive and extracted files. All players share one read-only copy of each version in the [software cache](#shared-software-cache). Each player keeps their own prefix. If verification fails, the launch stops and the other versions stay available.
+
+For a [shared installation](shared-games.md#choose-a-wine-version), select the Wine version when preparing the installation.
 
 ### GE-Proton
 

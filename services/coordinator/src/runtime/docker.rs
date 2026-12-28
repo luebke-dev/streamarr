@@ -501,6 +501,7 @@ impl DockerRunner {
             user: (isolated || valve).then(|| "1000:1000".into()),
             labels: Some(labels),
             image: Some(image),
+            cmd: app.runner_args(),
             healthcheck: app
                 .build
                 .as_ref()

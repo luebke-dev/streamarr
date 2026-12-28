@@ -1,4 +1,4 @@
-"""Portable emulator programs. Firmware, keys and games are never fetched here."""
+"""Portable programs and runtimes. Firmware, keys and games are never fetched here."""
 
 from __future__ import annotations
 
@@ -167,12 +167,12 @@ def prepare_program(spec: Installer, folder: Path) -> None:
     download(spec, archive, 768 * 1024**2 if spec.package == "runtime" else MAX_PACKAGE)
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != spec.sha256:
-            raise SetupError("Unexpected emulator version. Check for a runner update.")
+            raise SetupError("Unexpected package version. Check for a runner update.")
     try:
         if spec.package == "zip":
             _unpack_zip(archive, folder)
         else:
             _unpack_tar(archive, folder, spec.package == "runtime")
     except (tarfile.TarError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
-        raise SetupError("Damaged emulator archive.") from exc
+        raise SetupError("Damaged runner archive.") from exc
     archive.unlink()

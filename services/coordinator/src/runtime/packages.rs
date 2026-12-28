@@ -26,6 +26,29 @@ pub(super) fn valid_key(key: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
+/// A version is an identifier, never a path. The runner checks the actual
+/// package against its catalog before running any Wine program.
+pub(super) fn valid_wine(
+    image: Option<&str>,
+    env: &std::collections::HashMap<String, String>,
+) -> bool {
+    let Some(version) = env.get("STREAMARR_WINE_VERSION") else {
+        return true;
+    };
+    let numeric = |s: &str| (1..=4).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
+    image.map(super::control::game::repository) == Some("ghcr.io/luebke-dev/streamarr-runner-wine")
+        && version
+            .strip_suffix("-staging")
+            .unwrap_or(version)
+            .split_once('.')
+            .is_some_and(|(a, b)| numeric(a) && numeric(b))
+        && env
+            .get("STREAMARR_RUNTIME_PACKAGE")
+            .is_some_and(|v| valid_key(v))
+        && !env.contains_key("STREAMARR_PROTON_PACKAGE")
+        && env.get("STREAMARR_GE_PROTON").is_none_or(|v| v == "0")
+}
+
 pub(super) fn requested(env: &[String]) -> Result<Vec<Package>> {
     let mut result = Vec::new();
     for (name, slot) in KEYS {

@@ -767,6 +767,65 @@ async def test_game_library_offerings_are_admin_only_and_persist(
 
 
 @pytest.mark.usefixtures("games")
+async def test_wine_runner_launcher_and_game_share_the_selected_build(
+    client, admin_headers, db_session
+):
+    from streamarr.integrations.launchers import wine
+    from streamarr.modules.gaming.services import container_profiles as cp
+
+    profile = await publish(client, admin_headers, "battlenet")
+    parent = f"{ADMIN}/{profile['runner_guid']}"
+    store = f"{ADMIN}/{profile['guid']}"
+    key = "STREAMARR_WINE_VERSION"
+    slot = "STREAMARR_RUNTIME_PACKAGE"
+    for url in (parent, store):
+        unknown = await client.put(
+            url, headers=admin_headers, json={"env": {key: "latest"}}
+        )
+        assert unknown.status_code == 422
+    update = await client.put(
+        parent, headers=admin_headers, json={"env": {key: "11.23"}}
+    )
+    assert update.status_code == 200
+    assert update.json()["manifest"]["wine_versions"] == list(wine.VERSIONS)
+    target = str(launchers.BY_KEY["battlenet"].guid)
+    with patch(
+        f"{ROUTE}.launch_session", AsyncMock(return_value={"session_id": "test"})
+    ) as start:
+        result = await client.post(
+            f"{API}/launch/{target}", headers=admin_headers, json={}
+        )
+        assert result.status_code == 200, result.text
+        env = start.await_args.kwargs["app_env"]
+        assert env[slot] == wine.BUILDS["11.23"].sha256
+        assert env["STREAMARR_LAUNCHER"] == "battlenet"
+    update = await client.put(
+        store, headers=admin_headers, json={"env": {key: "11.16-staging"}}
+    )
+    assert update.status_code == 200
+    for env, expected in (
+        ({}, "11.16-staging"),
+        ({key: "11.23"}, "11.23"),
+        ({key: wine.BUNDLED}, None),
+    ):
+        title = MediaItem(
+            guid=uuid4(),
+            title="Demo",
+            media_type="GAMES",
+            extra_data={"coordinator": {"profile": profile["guid"], "env": env}},
+        )
+        config = await cp.resolve_launch_config(db_session, title)
+        merged = launchers.launch_environment(
+            config["app_env"], config["launcher_binding"]
+        )
+        prepared = await runner_packages.prepare(config, merged)
+        assert prepared.get(key) == expected
+        assert prepared.get(slot) == (
+            wine.BUILDS[expected].sha256 if expected else None
+        )
+
+
+@pytest.mark.usefixtures("games")
 async def test_store_rejects_incompatible_runner_and_inherits_tuning(
     client, admin_headers, db_session, monkeypatch
 ):

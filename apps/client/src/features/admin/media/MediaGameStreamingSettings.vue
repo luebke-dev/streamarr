@@ -178,7 +178,8 @@ const runtimeChoice = computed({
     ) || null,
   set: (choice) => {
     runtime.value = choice?.row.name || null
-    gameEnv.value = gameRuntimeEnv(gameEnv.value, choice?.kind, choice?.row.env)
+    const kind = choice?.row.runner_guid ? fieldKind.value : choice?.kind
+    gameEnv.value = gameRuntimeEnv(gameEnv.value, kind, choice?.row.env)
   },
 })
 const fieldKind = computed(() => {

@@ -152,6 +152,11 @@ impl Build {
         // A temporary test profile has an owner bound to this exact build.
         // A disposable Couch Play profile does not receive the Valve policy.
         let proton = req.valve_apparmor;
+        let wine = env.contains_key("STREAMARR_WINE_VERSION");
+        ensure!(
+            super::packages::valid_wine(Some(target), env),
+            "Invalid managed Wine package"
+        );
         ensure!(
             !proton
                 || (repository(target) == "ghcr.io/luebke-dev/streamarr-runner-linux"
@@ -163,10 +168,10 @@ impl Build {
         ensure!(
             env.iter().all(|(k, v)| match k.as_str() {
                 "GAME_EXE" | "GAME_WORKING_DIR" => true,
-                "STREAMARR_GE_PROTON"
-                | "STREAMARR_PROTON_VERSION"
-                | "STREAMARR_PROTON_PACKAGE"
-                | "STREAMARR_RUNTIME_PACKAGE" => proton,
+                "STREAMARR_GE_PROTON" | "STREAMARR_PROTON_VERSION" | "STREAMARR_PROTON_PACKAGE" =>
+                    proton,
+                "STREAMARR_WINE_VERSION" => wine,
+                "STREAMARR_RUNTIME_PACKAGE" => proton || wine,
                 "GAME_ARGS" => v.len() <= 4096,
                 "DXVK_FRAME_RATE" =>
                     self.phase != Phase::Setup && v.parse::<u16>().is_ok_and(|n| n <= 500),

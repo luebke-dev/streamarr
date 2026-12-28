@@ -335,6 +335,12 @@ export default {
     missing: 'Das ausgewählte Profil fehlt. Bitte Zuordnung prüfen.',
     native: 'Linux nativ',
     STREAMARR_PROTON_VERSION: 'GE-Proton-Version',
+    STREAMARR_WINE_VERSION: 'Wine-Version',
+    wineBundled: 'Im Runner enthalten',
+    wineInherit: 'Vorgabe übernehmen',
+    wineInherited: 'Vorgabe übernommen',
+    wineVersionHint:
+      'Der Server lädt jede Version einmal für alle Spieler. Sichere deine Spielstände, bevor du die Version oder den Wine-Präfix wechselst.',
     GAME_WORKING_DIR: 'Arbeitsordner im Container',
     workingHint: 'Leer lassen für den Ordner der Programmdatei.',
     STREAMARR_GAME_WORKSPACE: 'Private Arbeitskopie',

@@ -32,6 +32,15 @@ pub(crate) fn guest_home(id: &str) -> bool {
 }
 
 impl ContainerConfig {
+    /// Old images do not know this command. They must fail before touching a
+    /// prefix rather than silently launching the Wine version in the image.
+    pub(super) fn runner_args(&self) -> Option<Vec<String>> {
+        self.env
+            .iter()
+            .any(|entry| entry.starts_with("STREAMARR_WINE_VERSION="))
+            .then(|| vec!["wine-pinned".to_owned()])
+    }
+
     pub fn temporary(&self) -> bool {
         self.app_id.as_deref().is_some_and(guest_home)
     }

@@ -310,7 +310,7 @@ def validated_env(env: dict[str, str]) -> dict[str, str]:
     ):
         raise HTTPException(422, "Reserved runner environment variable")
     try:
-        profiles.runner_limits(env)
+        profiles.validate_settings(env)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return env

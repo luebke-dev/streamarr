@@ -38,14 +38,11 @@ def _main(command: Program, source: dict, runner: str) -> dict:
 
 
 def _scope(job, stamp: str) -> dict:
+    runtime = engines.environment(job.plan)
     return {
         "attempt": str(job.attempt),
         "runner": job.plan["runner"],
-        **(
-            {"proton": engines.environment(job.plan)}
-            if job.plan["runner"] == "proton"
-            else {}
-        ),
+        **({job.plan["runner"]: runtime} if runtime else {}),
         "image": job.plan["image"],
         "runner_pin": job.plan.get("runner_pin"),
         "stamp": stamp,

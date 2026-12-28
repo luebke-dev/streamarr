@@ -11,7 +11,7 @@ import tarfile
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from . import agent, pc, proton
+from . import agent, pc, proton, wine
 from .catalog import BY_KEY, DIRECT_STORES
 from .install import SetupError, ensure_installed
 from .recipes import INSTALLERS
@@ -65,11 +65,11 @@ def prepare(runner: str, key: str, home: Path) -> list[str]:
         raise SetupError("The launcher is not compatible with this runner.")
     folder = home
     if runner == "wine":
+        wine.activate()
         pc.configure_nvapi()
         prefix = _prefix(home, key)
         os.environ["WINEPREFIX"] = str(prefix)
         os.environ.setdefault("WINEDEBUG", "-all")
-        os.environ.setdefault("WINEARCH", "win64")
         subprocess.run(["/opt/streamarr/wine.sh"], check=True)
         if os.environ.get("STREAMARR_INIT_ONLY") == "1" and not key:
             return []

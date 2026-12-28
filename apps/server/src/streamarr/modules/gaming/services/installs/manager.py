@@ -110,10 +110,11 @@ async def stage(db, job: GameBuild, plan: Plan, actor: UUID):
         raise InstallError("archive_requires_extraction")
     if plan.agent:
         await agent.connection(db)
-    image = await engines.runtime(db, plan.runner)
-    profile = await cp.platform_runner(db, engines.profile_key(plan.runner))
-    if not profile:
-        raise InstallError("runner_unavailable")
+    image, profile = await engines.runtime(db, plan.runner)
+    # Freeze inheritance now. A later change of runner defaults cannot change
+    # the runtime between setup, the verification launch and published play.
+    if plan.runner == "wine" and plan.wine_version is None:
+        plan = plan.model_copy(update={"wine_version": engines.wine_default(profile)})
     await engines.validate_host(db, plan.host, plan.runner)
     job.edition = plan.edition
     job.components = sorted(set(plan.components))
@@ -127,7 +128,7 @@ async def stage(db, job: GameBuild, plan: Plan, actor: UUID):
         **plan.model_dump(mode="json"),
         "image": image,
         "profile": profile.name,
-        "packages": engines.pins(plan.proton_version),
+        "packages": engines.pins(plan.proton_version, plan.wine_version),
     }
     job.reason = None
     job.due_at = queue.now()

@@ -1,10 +1,20 @@
+import { wineName } from '../game-runtimes/runnerSettings'
+
 export const stores = { steam: 'Steam', gog: 'GOG', epic: 'Epic Games', amazon: 'Amazon Games' }
 const GiB = 1024 ** 3
 const runners = { linux: 'Linux', wine: 'Wine', proton: 'GE-Proton' }
 
 export function runnerName(id, version) {
+  if (id === 'wine') return wineName(version)
   const name = runners[id] || id
   return id === 'proton' && version ? name + ' ' + version : name
+}
+
+export function versionDefaults(runner) {
+  return {
+    proton_version: runner?.id === 'proton' ? runner.default_version : undefined,
+    wine_version: runner?.id === 'wine' ? runner.default_version : undefined,
+  }
 }
 
 export function compatibleHosts(options, runner) {
@@ -45,7 +55,7 @@ export function newPlan(job, options) {
   const hosts = compatibleHosts(options, runner)
   return {
     runner: runner?.id || '',
-    proton_version: runner?.default_version,
+    ...versionDefaults(runner),
     host: hosts.find((h) => h.id === job.host)?.id || hosts[0]?.id || '',
     edition: job.edition,
     method: 'portable',
@@ -61,7 +71,7 @@ export function newPlan(job, options) {
 }
 
 export function stageRequest(form) {
-  const { space, method, main, before, agent, proton_version, ...rest } = form
+  const { space, method, main, before, agent, proton_version, wine_version, ...rest } = form
   const working_bytes = Math.ceil(Number(space) * GiB)
   return {
     plan: {
@@ -69,6 +79,7 @@ export function stageRequest(form) {
       working_bytes,
       method,
       ...(rest.runner === 'proton' ? { proton_version } : {}),
+      ...(rest.runner === 'wine' && wine_version ? { wine_version } : {}),
       ...(method === 'installer' ? { main, before, agent } : {}),
     },
   }

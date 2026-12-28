@@ -379,6 +379,47 @@ mod tests {
         assert!(policy.resolve(round_trip).unwrap().0.temporary());
     }
 
+    #[test]
+    fn managed_wine_requires_a_matching_runner_and_a_single_versioned_runtime() {
+        let policy = test_policy();
+        let (bundled, _) = policy.resolve(setup()).unwrap();
+        assert!(bundled.runner_args().is_none());
+        let pinned = || {
+            let mut job = setup();
+            let env = job.request.app_env.as_mut().unwrap();
+            env.insert("STREAMARR_WINE_VERSION".into(), "11.16-staging".into());
+            env.insert("STREAMARR_RUNTIME_PACKAGE".into(), "a".repeat(64));
+            job
+        };
+        let (app, _) = policy.resolve(pinned()).unwrap();
+        assert_eq!(app.runner_args().unwrap(), ["wine-pinned"]);
+        assert!(!app.valve_apparmor);
+        let mut wrong = pinned();
+        wrong.request.docker_image = Some("ghcr.io/luebke-dev/streamarr-runner-linux:dev".into());
+        assert!(policy.resolve(wrong).is_err());
+        for key in ["STREAMARR_WINE_VERSION", "STREAMARR_RUNTIME_PACKAGE"] {
+            let mut job = pinned();
+            job.request.app_env.as_mut().unwrap().remove(key);
+            assert!(policy.resolve(job).is_err());
+        }
+        for (k, v) in [
+            ("STREAMARR_WINE_VERSION", "../wine"),
+            ("STREAMARR_WINE_VERSION", "latest"),
+            ("STREAMARR_RUNTIME_PACKAGE", "../../cache"),
+            ("STREAMARR_PROTON_PACKAGE", &"f".repeat(64)),
+            ("STREAMARR_GE_PROTON", "1"),
+            ("PATH", "/other/bin"),
+        ] {
+            let mut job = pinned();
+            job.request
+                .app_env
+                .as_mut()
+                .unwrap()
+                .insert(k.into(), v.into());
+            assert!(policy.resolve(job).is_err(), "accepted {k}");
+        }
+    }
+
     fn proton_job() -> GameLaunch {
         let mut job = setup();
         job.request.docker_image = Some("ghcr.io/luebke-dev/streamarr-runner-linux:dev".into());

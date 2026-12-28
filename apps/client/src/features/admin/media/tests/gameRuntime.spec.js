@@ -1,7 +1,9 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
+import { QSelect } from 'quasar'
 import MediaGameStreamingSettings from '../MediaGameStreamingSettings.vue'
 import RunnerSettings from '../../game-runtimes/RunnerSettings.vue'
+import WineVersionSelect from '../../game-runtimes/WineVersionSelect.vue'
 
 const service = vi.hoisted(() => ({
   listRuntimes: vi.fn(),
@@ -18,6 +20,59 @@ vi.mock('quasar', async (importOriginal) => ({
   ...(await importOriginal()),
   useQuasar: () => ({ notify: service.notify }),
 }))
+
+it('inherits Wine, overrides just the game, resets it and drops the pin on Linux', async () => {
+  const wine = {
+    guid: 'wine',
+    kind: 'wine',
+    name: 'Wine Runner',
+    runtime_profile: 'gow-app',
+    is_builtin: true,
+    env: { STREAMARR_WINE_VERSION: '11.23' },
+    manifest: { wine_versions: ['bundled', '11.23', '11.16-staging'], default_wine: 'bundled' },
+  }
+  service.listRuntimes.mockResolvedValue([
+    wine,
+    { guid: 'b', name: 'Linux', kind: 'linux', is_builtin: true, runtime_profile: 'gow-app' },
+  ])
+  const env = { GAME_EXE: '/games/demo.exe', GAME_ARGS: '--keep' }
+  const mediaItem = {
+    guid: 'demo',
+    media_type: 'games',
+    extra_data: { coordinator: { profile: wine.name, env } },
+  }
+  const wrapper = mount(MediaGameStreamingSettings, {
+    props: { mediaItem },
+    global: { mocks: { $t: (v) => v } },
+  })
+  await flushPromises()
+  const picker = wrapper.getComponent(WineVersionSelect)
+  expect(picker.props('inherited')).toBe('11.23')
+  expect(picker.props('versions')).toEqual(wine.manifest.wine_versions)
+  expect(picker.props('modelValue')).toBeUndefined()
+  const dropdown = picker.getComponent(QSelect)
+  expect(dropdown.props('modelValue')).toBe('inherit')
+  expect(dropdown.props('displayValue')).toBe('Wine 11.23')
+  for (const version of ['11.23', '11.16-staging', 'bundled', 'inherit']) {
+    dropdown.vm.$emit('update:modelValue', version)
+    await flushPromises()
+    expect(dropdown.props('modelValue')).toBe(version)
+    expect(wrapper.vm.hasChanges).toBe(true)
+    await wrapper.vm.save()
+    const saved = service.updateMediaItem.mock.calls.at(-1)[1].extra_data.coordinator
+    expect(saved).toEqual({
+      profile: wine.name,
+      env: version === 'inherit' ? env : { ...env, STREAMARR_WINE_VERSION: version },
+    })
+  }
+  picker.vm.$emit('update:modelValue', '11.16-staging')
+  await flushPromises()
+  wrapper.vm.runtimeChoice = wrapper.vm.runtimeOptions.find((v) => v.kind === 'linux-game')
+  await flushPromises()
+  expect(wrapper.vm.gameEnv).toEqual(env)
+  expect(wrapper.findComponent(WineVersionSelect).exists()).toBe(false)
+  wrapper.unmount()
+})
 
 it('round trips a per-game GE version through a single Linux runner', async () => {
   const manifest = { proton_versions: ['new', 'known'], default_proton: 'new' }

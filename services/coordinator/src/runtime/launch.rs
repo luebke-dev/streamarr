@@ -226,6 +226,9 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     }) {
         return Err(bad_request("Invalid or reserved game environment variable"));
     }
+    if !super::packages::valid_wine(docker_image.as_deref(), &app_env) {
+        return Err(bad_request("Invalid Wine runtime package"));
+    }
 
     let keyboard_layout = req
         .keyboard_layout

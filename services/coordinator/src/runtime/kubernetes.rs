@@ -273,6 +273,7 @@ impl KubernetesRunner {
             ),
             name: "app".into(),
             image: Some(app.image.clone()),
+            args: app.runner_args(),
             env: Some(env),
             volume_mounts: Some(volume_mounts),
             security_context: Some(security_context),
@@ -555,6 +556,30 @@ mod tests {
         let claim = volume.persistent_volume_claim.as_ref().unwrap();
         assert_eq!(claim.claim_name, "runner-cache");
         assert_eq!(claim.read_only, Some(true));
+        assert!(pod.containers[0].args.is_none());
+        app.env.push("STREAMARR_WINE_VERSION=11.23".into());
+        app.env
+            .push(format!("STREAMARR_RUNTIME_PACKAGE={}", "b".repeat(64)));
+        let pinned = runner
+            .build_pod(&app, &session, None)
+            .unwrap()
+            .spec
+            .unwrap();
+        let wine = &pinned.containers[0];
+        assert_eq!(wine.args.as_ref().unwrap(), &["wine-pinned"]);
+        let mounts = wine.volume_mounts.as_ref().unwrap();
+        assert!(mounts
+            .iter()
+            .any(|m| m.mount_path == "/run/streamarr-packages/runner"));
+        let runtime = mounts
+            .iter()
+            .find(|m| m.mount_path == "/run/streamarr-packages/runtime")
+            .unwrap();
+        assert_eq!(runtime.read_only, Some(true));
+        assert_eq!(
+            runtime.sub_path,
+            Some(format!("runner-packages/{}", "b".repeat(64)))
+        );
         app.env.clear();
         app.app_id = Some(format!("guest:{}", uuid::Uuid::new_v4().simple()));
         let temporary = runner

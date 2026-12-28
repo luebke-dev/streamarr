@@ -3,7 +3,7 @@
 import re
 from typing import Final
 
-from streamarr.integrations.launchers import proton
+from streamarr.integrations.launchers import proton, wine
 from streamarr.integrations.launchers.catalog import (
     LAUNCHERS,
     RUNNER_IMAGES,
@@ -83,6 +83,9 @@ def runner_manifest(key: str) -> dict:
     if key == "linux":
         manifest["proton_versions"] = list(proton.BUILDS)
         manifest["default_proton"] = proton.DEFAULT.version
+    if key == "wine":
+        manifest["wine_versions"] = list(wine.VERSIONS)
+        manifest["default_wine"] = wine.BUNDLED
     if key == "retro":
         manifest["private_systems"] = _PRIVATE_SYSTEMS
         manifest["firmware"] = {

@@ -82,6 +82,12 @@
           :options="selected?.versions || []"
           :label="t('installations.protonVersion')"
         />
+        <WineVersionSelect
+          v-if="plan.runner === 'wine' && selected?.versions?.length"
+          v-model="plan.wine_version"
+          class="col-12 col-sm-6"
+          :versions="selected.versions"
+        />
         <q-input
           outlined
           dense
@@ -178,7 +184,9 @@ import {
   runnerName,
   stageRequest,
   suggest,
+  versionDefaults,
 } from './buildForms'
+import WineVersionSelect from '../game-runtimes/WineVersionSelect.vue'
 import ProgramFields from './ProgramFields.vue'
 import BuildSuggestion from './BuildSuggestion.vue'
 import StringList from './StringList.vue'
@@ -217,6 +225,9 @@ const ready = computed(
     hosts.value.some((host) => host.id === plan.value.host) &&
     (plan.value.runner !== 'proton' ||
       selected.value.versions?.includes(plan.value.proton_version)) &&
+    (plan.value.runner !== 'wine' ||
+      !selected.value.versions?.length ||
+      selected.value.versions.includes(plan.value.wine_version)) &&
     !props.job.package.missing.length &&
     files.value.length > 0 &&
     (!installer.value || files.value.includes(plan.value.main.executable)),
@@ -224,7 +235,7 @@ const ready = computed(
 watch(
   () => plan.value.runner,
   (runner) => {
-    plan.value.proton_version = selected.value?.default_version
+    Object.assign(plan.value, versionDefaults(selected.value))
     if (!hosts.value.some((host) => host.id === plan.value.host)) {
       plan.value.host = hosts.value[0]?.id || ''
     }

@@ -32,16 +32,29 @@
       >
         {{ t(kind === 'steam' ? 'runner.steamProton' : 'runner.gameProton') }}
       </p>
-      <p v-if="extras.includes('WINEPREFIX')" class="text-caption text-grey-5">
+      <p
+        v-if="extras.includes('WINEPREFIX') && !extras.includes('STREAMARR_WINE_VERSION')"
+        class="text-caption text-grey-5"
+      >
         {{ t('runner.support') }}
+      </p>
+      <p v-if="extras.includes('STREAMARR_WINE_VERSION')" class="text-caption text-grey-5">
+        {{ t('runner.wineVersionHint') }}
       </p>
       <p v-if="modelValue.STREAMARR_GAME_WORKSPACE === '1'" class="text-caption text-grey-5">
         {{ t('runner.workspaceHint') }}
       </p>
       <div class="row q-col-gutter-md">
         <div v-for="key in extras" :key="key" class="col-12 col-sm-6">
+          <WineVersionSelect
+            v-if="key === 'STREAMARR_WINE_VERSION'"
+            :model-value="modelValue[key]"
+            :versions="manifest.wine_versions"
+            :inherited="kind === 'wine' ? undefined : inherited[key] || manifest.default_wine"
+            @update:model-value="update(key, $event)"
+          />
           <q-select
-            v-if="key === 'STREAMARR_PROTON_VERSION'"
+            v-else-if="key === 'STREAMARR_PROTON_VERSION'"
             clearable
             outlined
             dense
@@ -87,6 +100,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { runnerFields, setOption, limits, validLimits } from './runnerSettings'
+import WineVersionSelect from './WineVersionSelect.vue'
 const { t } = useI18n()
 const props = defineProps({
   modelValue: { type: Object, required: true },
@@ -114,6 +128,7 @@ const extras = computed(() =>
   [...runnerFields(props.kind, props.profile, { ...props.inherited, ...props.modelValue })].filter(
     (k) => {
       if (props.allowedOptions && !props.allowedOptions.includes(k)) return false
+      if (k === 'STREAMARR_WINE_VERSION') return props.manifest?.wine_versions?.length
       if (k === 'STREAMARR_PROTON_VERSION') {
         return (
           props.manifest?.proton_versions?.length &&

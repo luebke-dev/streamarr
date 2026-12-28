@@ -320,6 +320,12 @@ export default {
     missing: 'The selected profile is missing. Check the assignment.',
     native: 'Native Linux',
     STREAMARR_PROTON_VERSION: 'GE-Proton version',
+    STREAMARR_WINE_VERSION: 'Wine version',
+    wineBundled: 'Included with the runner',
+    wineInherit: 'Use default',
+    wineInherited: 'Using default',
+    wineVersionHint:
+      'The server downloads each pinned version once for all players. Back up saves before changing the version or Wine prefix.',
     GAME_WORKING_DIR: 'Working directory inside the container',
     workingHint: 'Leave empty to use the executable’s directory.',
     STREAMARR_GAME_WORKSPACE: 'Private working copy',

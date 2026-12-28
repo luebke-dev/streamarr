@@ -19,7 +19,7 @@ from pydantic import (
     model_validator,
 )
 
-from streamarr.integrations.launchers import proton
+from streamarr.integrations.launchers import proton, wine
 from streamarr.integrations.launchers.inventory import valid_ref
 from streamarr.integrations.launchers.managed import validate_command
 from streamarr.modules.gaming.services.runner_catalog import validate_save_folders
@@ -84,6 +84,7 @@ class Plan(Strict):
     method: Literal["portable", "installer"]
     runner: Runtime
     proton_version: str | None = None
+    wine_version: str | None = None
     host: Host = "default"
     edition: Text = "Standard"
     components: list[Name] = Field(default_factory=list, max_length=100)
@@ -103,6 +104,10 @@ class Plan(Strict):
                 raise ValueError("Select an available GE-Proton version")
         elif self.proton_version is not None:
             raise ValueError("Only GE-Proton uses a Proton version")
+        if self.wine_version is not None and (
+            self.runner != "wine" or self.wine_version not in wine.VERSIONS
+        ):
+            raise ValueError("Select an available version for the Wine runner")
         if self.method == "installer" and self.main is None:
             raise ValueError("Select the setup program")
         if self.method == "portable" and (self.main or self.before or self.agent):

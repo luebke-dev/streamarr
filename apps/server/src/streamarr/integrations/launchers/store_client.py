@@ -13,7 +13,7 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
-from . import store_auth
+from . import store_auth, wine
 from .catalog import DIRECT_STORES, Launcher
 from .install import SetupError
 from .inventory import Installation, installation
@@ -316,7 +316,7 @@ class Store:
         self._run(
             *command,
             "--wine",
-            "/usr/bin/wine",
+            str(wine.executable(self.env.get("STREAMARR_WINE_VERSION", wine.BUNDLED))),
             "--wine-prefix",
             self.env["WINEPREFIX"],
             timeout=None,

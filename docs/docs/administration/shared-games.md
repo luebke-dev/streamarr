@@ -53,6 +53,16 @@ for reproducible checks and the limits of the test packages.
    mounts for the selected attempt or version. Keep this directory outside
    the scanned library and downloader roots.
 
+### Choose a Wine version
+
+Select **Wine** and check **Wine version** before preparing the installation.
+The dialog starts with the [Wine runner's default](game-streaming.md#wine-versions).
+Streamarr records the choice for setup, both test launches and every player.
+Later changes to the runner default leave published installations on their
+tested version. To switch versions, prepare and verify a new attempt.
+The worker prepares any missing package in the shared cache before the
+isolated installer starts.
+
 ### Use GE-Proton for a Windows game
 
 Enable the built-in Linux runner. On the chosen gaming host, enable the

@@ -152,6 +152,13 @@ def _policy(runner: str, target: Path) -> dict:
             or data.get("proton") != expected
         ):
             raise SetupError("The reviewed GE-Proton runtime has changed.")
+    if runner == "wine" and ("wine" in data or "STREAMARR_WINE_VERSION" in os.environ):
+        expected = {
+            key: os.environ.get(key)
+            for key in ("STREAMARR_WINE_VERSION", "STREAMARR_RUNTIME_PACKAGE")
+        }
+        if not all(expected.values()) or data.get("wine") != expected:
+            raise SetupError("The reviewed Wine runtime has changed.")
     return data
 
 
