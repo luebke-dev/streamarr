@@ -71,8 +71,12 @@ def same_recording_without_guest(item, info: dict) -> bool:
     title = song_title_key(catalog)
     if not title or title != song_title_key(tagged):
         return False
-    catalog_ms = load_extra_data(item).get("duration_ms")
-    tagged_ms = info.get("duration_ms")
+    return similar_duration(
+        load_extra_data(item).get("duration_ms"), info.get("duration_ms")
+    )
+
+
+def similar_duration(catalog_ms, tagged_ms) -> bool:
     if catalog_ms is None or tagged_ms is None:
         return False
     try:
@@ -118,32 +122,34 @@ def track_from_path(path: Path, root: Path) -> dict[str, Any]:
     }
 
 
-async def probe_track(path: Path) -> dict | None:
+async def probe_track(path: Path, *, required=False) -> dict | None:
     """Keep the same bounded file-only probe and stream schema used by playback."""
     from streamarr.modules.computing.services.media_probe import probe_local_file
     from streamarr.modules.libraries.types.base import structure_probe_data
 
-    raw = await probe_local_file(str(path))
+    raw = await probe_local_file(str(path), required=required)
     if not raw:
         return None
     data = structure_probe_data(raw)
     return data if data["audio_streams"] else None
 
 
-def track_tags(probe: dict | None) -> dict[str, str]:
+def track_tag_items(probe: dict | None):
     """ID3/MP4 format tags and Vorbis comments on the audio stream."""
     probe = probe or {}
     streams = probe.get("audio_streams")
     audio = streams[0] if isinstance(streams, list) and streams else None
-    tags = {}
     for source in (audio, probe.get("format")):
         fields = source.get("tags") if isinstance(source, dict) else None
         if not isinstance(fields, dict):
             continue
         for key, value in fields.items():
             if isinstance(value, str) and value.strip():
-                tags[re.sub(r"[\s_-]+", "", key.casefold())] = value.strip()
-    return tags
+                yield re.sub(r"[\s_-]+", "", key.casefold()), value.strip()
+
+
+def track_tags(probe: dict | None) -> dict[str, str]:
+    return dict(track_tag_items(probe))
 
 
 def _is_level(value: object) -> TypeGuard[float]:

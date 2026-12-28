@@ -50,7 +50,13 @@ def catalog():
         "status": "Official",
         "release-group": group,
     }
-    recording = {"id": SONG, "title": "Silent Field", "length": 123000}
+    recording = {
+        "id": SONG,
+        "title": "Silent Field",
+        "length": 123000,
+        "artist-credit": credit,
+        "isrcs": ["DEABC2300123"],
+    }
     return {
         "artist": {"artists": [artist]},
         "release-group": {"release-groups": [{**group, "artist-credit": credit}]},
@@ -104,6 +110,8 @@ async def search(db_session, tmp_path, monkeypatch):
             assert b"+" in request.url.query and b"%2B" not in request.url.query
         assert "github.com/luebke-dev/streamarr" in request.headers["user-agent"]
         endpoint = request.url.path.removeprefix("/ws/2/")
+        if endpoint == f"release/{EDITION}":
+            assert "isrcs" in request.url.params["inc"].split()
         calls.append(endpoint)
         return httpx.Response(200, json=docs[endpoint])
 
@@ -321,6 +329,9 @@ async def test_typed_search_artist_then_song_import_and_local_reuse(db_session, 
     assert album.poster_path == "/local.jpg"
     assert song.availability_status == AvailabilityStatus.AVAILABLE
     assert load_extra_data(song)["musicbrainz_track"] == TRACK
+    assert load_extra_data(song)["musicbrainz_artist_ids"] == [ARTIST]
+    assert load_extra_data(album)["musicbrainz_artist_ids"] == [ARTIST]
+    assert load_extra_data(song)["isrcs"] == ["DEABC2300123"]
     assert load_extra_data(song)["genre"] == "Ambient"
     assert len(calls) == 6
     repeat = await service.get_or_import_item(

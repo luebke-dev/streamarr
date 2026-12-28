@@ -96,6 +96,7 @@ _TRANSIENT_ERROR_FRAGMENTS: tuple[str, ...] = (
     "write error",
     "read-only file system",
     "os error 28",  # ENOSPC surfaced as a raw errno by some backends
+    "coordinator inspection unavailable",
     "connection refused",
     "connection reset",
     "connection timed out",
@@ -1320,11 +1321,26 @@ class DownloadService:
         return await self._finish_import(download, media_item, release, result)
 
     async def _finish_import(self, download, media_item, release, result) -> dict:
+        if result.get("review_required"):
+            # Ambiguous tags and competing tracks do not prove a broken release.
+            await self.mark_as_failed(download, result.get("error"))
+            return {
+                **result,
+                "media_item_guid": str(media_item.guid),
+                "blacklisted": False,
+            }
         if result.get("success"):
             await self.mark_as_imported(download)
             from streamarr.modules.acquisition.services.acquisition import complete
             from streamarr.modules.acquisition.services.events import record
 
+            if result.get("tracks_kept") and not result.get("tracks_imported"):
+                # Idempotent import or a lower-quality candidate. No replacement took place.
+                result.update(
+                    media_item_guid=str(media_item.guid),
+                    media_type=media_item.media_type.value,
+                )
+                return result
             imported_ids = result.get("tracks_imported") or result.get("episodes_imported")
             for item_id in imported_ids or [str(media_item.guid)]:
                 record(
@@ -1336,7 +1352,11 @@ class DownloadService:
             # Keep the remote job: its files back the media_file record. The
             # retention task removes them (and the job) once eligible.
             logger.info("Marked download %s as completed.", download.external_id)
-            if download.is_upgrade and download.replaces_media_file_guid:
+            if (
+                download.is_upgrade
+                and download.replaces_media_file_guid
+                and str(media_item.guid) not in result.get("tracks_kept", ())
+            ):
                 try:
                     swapped = await self._apply_upgrade_swap(
                         download, media_item, release

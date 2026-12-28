@@ -5,12 +5,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections import defaultdict
+import stat
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy import select
+
+from streamarr.modules.acquisition.services.quality_profile import QualityProfileService
 from streamarr.modules.acquisition.services.upgrade_interfaces import (
+    is_upgrade_wanted,
     link_media_file_to_release,
+)
+from streamarr.modules.computing.services.media_probe import (
+    InspectionUnavailable,
+    verified_audio,
 )
 from streamarr.modules.libraries.services.library_paths import (
     place,
@@ -28,15 +37,20 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.probing import MediaFileService
+from streamarr.modules.music.services.matching import TrackEvidence
 from streamarr.modules.music.services.tracks import (
     AUDIO_EXTENSIONS,
     disc_number,
     music_key,
     probe_track,
+    song_title_key,
     tagged_track,
     track_from_path,
 )
-from streamarr.modules.playback.services.source_selection import registered_files
+from streamarr.modules.playback.services.source_selection import (
+    available_local_items,
+    registered_files,
+)
 from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
@@ -48,55 +62,66 @@ def _file_info(path: Path, probe: dict, artist: str, album: str) -> dict:
     return tagged_track(fallback, probe)
 
 
-def _track_for(info: dict, candidates: list[MediaItem]):
-    if len(candidates) == 1:
-        return candidates[0]
-    matches = [
-        item
-        for item in candidates
-        if disc_number(item) == info["disc_number"]
-        and (not info["track"] or item.sequence_number == info["track"])
-    ]
-    return matches[0] if len(matches) == 1 else None
-
-
 async def _parent(db, item):
     if item is not None and item.parent_guid:
         return await db.get(MediaItem, item.parent_guid)
     return None
 
 
-async def _plan_import(
-    paths, owners, candidates, album_name, artist_name, *, collection, allow_new
-):
-    """Probe the whole pack before creating or moving any catalog items."""
-    plan = []
-    for path in paths:
-        if path.is_symlink() or not path.is_file():
+def _identity(path: Path):
+    try:
+        info = path.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+async def _verify_pack(files, album, album_name, artist_name, manual):
+    """Check all audio before taking any catalog locks or writing artwork."""
+    verified = {}
+    for path in dict.fromkeys(files):
+        if path.suffix.casefold() not in AUDIO_EXTENSIONS or not (
+            stamp := _identity(path)
+        ):
             continue
-        probe = await probe_track(path)
-        if not probe:
+        probe = await probe_track(path, required=True)
+        if not probe or probe.get("video_streams") or len(probe["audio_streams"]) != 1:
             continue
         info = _file_info(path, probe, artist_name, album_name)
+        evidence = TrackEvidence.from_probe(probe, info)
+        if not evidence or not evidence.belongs_to(album, artist_name, manual=manual):
+            continue
         if album_name and music_key(info["album"]) != music_key(album_name):
             continue
-        key = music_key(info["title"])
-        if not key:
+        if await verified_audio(str(path), info.get("duration_ms", 0)):
+            verified[path] = (stamp, evidence, probe)
+    return verified
+
+
+def _plan_import(verified, owners, candidates, artist_name, *, allow_new, manual):
+    """Resolve only unique matches against the current edition."""
+    plan = []
+    for path, (stamp, evidence, probe) in verified.items():
+        info = evidence.info
+        key = song_title_key(info["title"])
+        if not key or stamp != _identity(path):
             continue
-        exact = candidates.get(key)
-        match = _track_for(info, exact) if exact else collection.credit_variant(info)
-        # A partial pack must not create unknown tracks just because the release
-        # title matched an album. Only populate an empty, explicitly chosen album.
-        if not match and not allow_new:
+        matches = [
+            song
+            for song in candidates.get(key, ())
+            if evidence.matches(song, artist_name, manual=manual)
+        ]
+        # Matching the requested album is not proof of any unlisted title.
+        if len(matches) != 1 and not (allow_new and not matches):
             continue
-        expected = {music_key(artist_name)}
-        if match:
-            expected.add(
-                music_key(
-                    load_extra_data(match).get("artist") or match.description or ""
-                )
-            )
-        if artist_name and music_key(info["album_artist"]) not in expected:
+        match = matches[0] if matches else None
+        if (
+            match is None
+            and artist_name
+            and music_key(info["album_artist"]) != music_key(artist_name)
+        ):
             continue
         if any(
             not match or row.media_item_guid != match.guid
@@ -104,7 +129,67 @@ async def _plan_import(
         ):
             continue
         plan.append((path, match, info, probe))
-    return plan
+    if manual:
+        return plan
+
+    # Tied candidates need review. Never depend on file ordering.
+    def identity(entry):
+        _, song, info, _ = entry
+        return (
+            song.guid
+            if song
+            else (info["disc_number"], info.get("track"), music_key(info["title"]))
+        )
+
+    counts = Counter(map(identity, plan))
+    return [entry for entry in plan if counts[identity(entry)] == 1]
+
+
+async def _upgrade(db, context, song, probe, path):
+    """Only the existing, explicitly queued upgrade can supersede an on-disk song."""
+    download, release = context.get("download"), context.get("release")
+    if (
+        not download
+        or not download.is_upgrade
+        or not download.replaces_media_file_guid
+        or not release
+        or song.guid != context["media_item"].guid
+    ):
+        return False
+    current = await db.get(MediaFile, download.replaces_media_file_guid)
+    if (
+        not current
+        or current.media_item_guid != song.guid
+        or current.file_path == str(path)
+    ):
+        return False
+    if not await is_upgrade_wanted(db, song, release, current_file=current):
+        return False
+    verified = MediaFile()
+    MediaFileService.apply_probe_data(verified, probe)
+    verified.format = verified.codec or path.suffix.lstrip(".").lower()
+    quality = QualityProfileService(db)
+    advertised = await quality.parse_release_quality(release, song.media_type)
+    measured = quality.parse_file_quality(verified, song.media_type)
+    return measured.id != "unknown" and measured.rank >= advertised.rank
+
+
+async def _new_files(db, context, plan):
+    if not plan or context.get("manual"):
+        return plan, []
+    have = await available_local_items(db, (s.guid for _, s, _, _ in plan if s))
+    accepted, kept = [], []
+    for entry in plan:
+        path, song, _, probe = entry
+        if (
+            song
+            and song.guid in have
+            and not await _upgrade(db, context, song, probe, path)
+        ):
+            kept.append(str(song.guid))
+        else:
+            accepted.append(entry)
+    return accepted, kept
 
 
 async def import_tracks(db, plugin, context, files):
@@ -118,26 +203,34 @@ async def import_tracks(db, plugin, context, files):
         if artist
         else load_extra_data(item).get("album_artist") or item.description or ""
     )
-    collection = MusicCollection(db)
-    if album:
-        await collection.select_album(album)
-        collection.artist = artist
-    candidates = defaultdict(list)
-    for song in collection.songs.values() if album else [item]:
-        candidates[music_key(song.title)].append(song)
+    manual = context.get("manual", False)
+    try:
+        verified = await _verify_pack(files, album, album_name, artist_name, manual)
+    except InspectionUnavailable:
+        return {"success": False, "error": "Coordinator inspection unavailable"}
+    if verified:
+        # A concurrent pack can populate even an empty album while FFmpeg
+        # is running. Serialize the file and title lookups with registration.
+        await db.scalar(
+            select(MediaItem.guid)
+            .where(MediaItem.guid == (album or item).guid)
+            .with_for_update()
+        )
 
-    paths = dict.fromkeys(
-        path for path in files if path.suffix.casefold() in AUDIO_EXTENSIONS
-    )
-    owners = await registered_files(db, paths)
-    plan = await _plan_import(
-        paths,
+    collection = MusicCollection(db)
+    candidates = defaultdict(list)
+    for song in await collection.media.get_children(album.guid) if album else [item]:
+        if song.media_type == MediaType.SONGS:
+            candidates[song_title_key(song.title)].append(song)
+
+    owners = await registered_files(db, verified)
+    plan = _plan_import(
+        verified,
         owners,
         candidates,
-        album_name,
         artist_name,
-        collection=collection,
         allow_new=not single and not candidates,
+        manual=manual,
     )
     if not plan or (
         single and not any(song and song.guid == item.guid for _, song, _, _ in plan)
@@ -145,8 +238,20 @@ async def import_tracks(db, plugin, context, files):
         return {
             "success": False,
             "error": "No unambiguous audio match for the requested title",
+            "review_required": True,
         }
 
+    plan, kept = await _new_files(db, context, plan)
+    if not plan:
+        return {
+            "success": True,
+            "files_imported": 0,
+            "tracks_imported": [],
+            "tracks_kept": kept,
+        }
+    if album:
+        await collection.select_album(album)
+        collection.artist = artist
     rows, imported = [], {}
     for path, song, info, probe in plan:
         if song is None:
@@ -181,6 +286,7 @@ async def import_tracks(db, plugin, context, files):
     return {
         "success": True,
         "files_imported": len(rows),
+        "tracks_kept": kept,
         "tracks_imported": [str(guid) for guid in imported],
     }
 

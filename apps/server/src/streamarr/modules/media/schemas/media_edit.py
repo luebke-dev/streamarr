@@ -108,6 +108,8 @@ class MetadataIdentifyApply(BaseModel):
 
 class MediaTrailer(BaseModel):
     id: str
+    type: Literal["trailer", "teaser", "clip"] = "trailer"
+    cut: str | None = Field(default=None, max_length=128)
     name: str
     url: str
     provider: str = "metadata"

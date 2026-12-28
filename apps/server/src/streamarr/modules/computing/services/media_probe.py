@@ -9,8 +9,12 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+class InspectionUnavailable(RuntimeError):
+    """Preserve the download receipt until an analysis worker can run."""
+
+
 async def _inspect_file(
-    path: str, kind: str, timeout_seconds: int, db=None, **options
+    path: str, kind: str, timeout_seconds: int, db=None, *, required=False, **options
 ) -> bytes | None:
     from streamarr.modules.computing.services import runners
 
@@ -27,10 +31,34 @@ async def _inspect_file(
         )
         return result.content
     except (httpx.HTTPError, runners.Unavailable, ValueError) as exc:
+        if required:
+            if (
+                isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code == 422
+            ):
+                return None
+            raise InspectionUnavailable("Coordinator inspection unavailable") from exc
         logger.warning(
             "Coordinator media inspection unavailable (%s)", type(exc).__name__
         )
         return None
+
+
+async def verified_audio(path: str, measured_ms: int, *, db=None) -> bool:
+    """Require a complete, error-free decode as well as consistent container tags."""
+    if type(measured_ms) is not int or measured_ms <= 0:
+        return False
+    progress = await _inspect_file(path, "check_audio", 120, db=db, required=True)
+    if not progress:
+        return False
+    fields = dict(line.split(b"=", 1) for line in progress.splitlines() if b"=" in line)
+    count = fields.get(b"out_time_us", b"")
+    if fields.get(b"progress") != b"end" or not count.isdigit() or len(count) > 18:
+        return False
+    # Encoder delay, padding and VBR duration estimates are not exact.
+    decoded = int(count) / 1000
+    tolerance = max(120, min(2000, measured_ms * 0.01))
+    return decoded > 0 and abs(decoded - measured_ms) <= tolerance
 
 
 async def extract_cover(path: str, index: int) -> bytes | None:
@@ -41,10 +69,12 @@ async def extract_cover(path: str, index: int) -> bytes | None:
 
 
 async def probe_local_file(
-    path: str, timeout_seconds: int = 30, *, db=None
+    path: str, timeout_seconds: int = 30, *, db=None, required=False
 ) -> dict[str, Any] | None:
     """Inspect an item on shared storage through the selected analysis host."""
-    output = await _inspect_file(path, "probe", min(timeout_seconds, 30), db=db)
+    output = await _inspect_file(
+        path, "probe", min(timeout_seconds, 30), db=db, required=required
+    )
     if not output:
         return None
     try:

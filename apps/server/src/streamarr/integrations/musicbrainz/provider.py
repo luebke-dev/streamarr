@@ -10,8 +10,9 @@ Cover art is fetched from the Cover Art Archive (coverartarchive.org).
 
 import asyncio
 import logging
+import math
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -19,19 +20,22 @@ import httpx
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.core.version import app_version
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import make_async_client
 from streamarr.integrations.musicbrainz.biography import artist_biography, linked_entity
+from streamarr.integrations.musicbrainz.shared_lookup import shared_lookup
 from streamarr.modules.metadata.providers.base import MetadataBase
 from streamarr.modules.metadata.providers.recordings import NewRecording
 from streamarr.modules.metadata.providers.response_cache import CatalogCache
 from streamarr.modules.music.services.tracks import music_key, music_query_words
+from streamarr.shared.dates import release_timestamp
 
 logger = logging.getLogger(__name__)
 
 _RATE_LIMIT_DELAY = 1.2
 _RATE_KEY = "metadata:musicbrainz:rate"
-_USER_AGENT = "Streamarr/1.0 (https://github.com/luebke-dev/streamarr)"
+_USER_AGENT = f"Streamarr/{app_version()} (https://github.com/luebke-dev/streamarr)"
 _next_request_time = 0.0
 _response_cache = CatalogCache()
 
@@ -96,8 +100,7 @@ async def _reserve_request() -> bool:
                 await asyncio.sleep(max(0.05, remaining))
                 continue
         except (RedisError, OSError):
-            if time.monotonic() < _next_request_time:
-                continue
+            return False
         _next_request_time = time.monotonic() + _RATE_LIMIT_DELAY
         return True
     return False
@@ -106,9 +109,12 @@ async def _reserve_request() -> bool:
 async def _defer_requests(retry_after: str, attempt: int) -> bool:
     """Back off the whole catalog on overload, never shortening a longer pause."""
     global _next_request_time
-    seconds = (
-        int(retry_after) if retry_after.isdecimal() and len(retry_after) <= 6 else 0
-    )
+    retry_after = retry_after.strip()
+    seconds = 0
+    if retry_after.isdecimal() and len(retry_after) <= 9:
+        seconds = int(retry_after)
+    elif until := release_timestamp(retry_after):
+        seconds = math.ceil((until - datetime.now(UTC)).total_seconds())
     delay = max(2 * (attempt + 1), seconds)
     _next_request_time = max(_next_request_time, time.monotonic() + delay)
     try:
@@ -146,6 +152,15 @@ def _release_group(row: dict) -> dict[str, Any]:
         else [],
         "first_release_date": row.get("first-release-date", ""),
     }
+
+
+def _artist_ids(row: dict) -> list[str]:
+    return [
+        artist
+        for credit in row.get("artist-credit") or []
+        if isinstance(credit, dict)
+        and (artist := valid_mbid((credit.get("artist") or {}).get("id")))
+    ]
 
 
 def _credit(row: dict) -> str:
@@ -207,16 +222,24 @@ class MusicBrainz(MetadataBase):
         refresh: bool = False,
         require_response: bool = False,
     ) -> dict[str, Any]:
-        def unavailable() -> dict[str, Any]:
-            if require_response:
-                raise ConnectionError("MusicBrainz lookup unavailable")
-            return {}
-
         if self.disabled:
             return {}
         key = _response_cache.key(endpoint, params)
         if not refresh and (cached := _response_cache.get(key)):
             return cached
+        result = await shared_lookup(
+            key, lambda: self._fetch(key, endpoint, params, refresh)
+        )
+        if result is None:
+            if require_response:
+                raise ConnectionError("MusicBrainz lookup unavailable")
+            return {}
+        _response_cache.put(key, result)
+        return result
+
+    async def _fetch(
+        self, key: bytes, endpoint: str, params: dict | None, refresh: bool
+    ) -> dict[str, Any] | None:
         # Browsing hundreds of releases happens in the worker. Retry a busy
         # page there without holding up interactive search or starting over.
         attempts = (
@@ -224,7 +247,7 @@ class MusicBrainz(MetadataBase):
         )
         for attempt in range(attempts):
             if not await _reserve_request():
-                return unavailable()
+                return None
             # A concurrent request may have populated the cache while we waited.
             if not refresh and (cached := _response_cache.get(key)):
                 return cached
@@ -240,13 +263,12 @@ class MusicBrainz(MetadataBase):
                         response.headers.get("Retry-After", ""), attempt
                     )
                     if not retry or attempt + 1 == attempts:
-                        return unavailable()
+                        return None
                     continue
                 response.raise_for_status()
                 result = response.json()
                 if not isinstance(result, dict) or not result or "error" in result:
-                    return unavailable()
-                _response_cache.put(key, result)
+                    return None
                 return result
             except (httpx.HTTPError, ValueError) as exc:
                 if isinstance(
@@ -256,8 +278,8 @@ class MusicBrainz(MetadataBase):
                 logger.warning(
                     "MusicBrainz lookup unavailable for %s", endpoint.split("/")[0]
                 )
-                return unavailable()
-        return unavailable()
+                return None
+        return None
 
     # ==================== Search ====================
 
@@ -560,7 +582,7 @@ class MusicBrainz(MetadataBase):
         releases = [
             row for row in result.get("releases") or [] if valid_mbid(row.get("id"))
         ]
-        preferred = min(
+        preferred: dict[str, Any] = min(
             releases,
             key=lambda row: (
                 row.get("status") != "Official",
@@ -573,6 +595,7 @@ class MusicBrainz(MetadataBase):
         return {
             **_release_group(result),
             "artists": artist_names,
+            "artist_mbids": _artist_ids(result),
             "artist_mbid": artists[0]["artist"]["id"]
             if artists and artists[0].get("artist")
             else "",
@@ -598,7 +621,7 @@ class MusicBrainz(MetadataBase):
             return []
         result = await self._request(
             f"release/{release_mbid}",
-            params={"inc": "recordings artist-credits release-groups"},
+            params={"inc": "recordings artist-credits release-groups isrcs"},
             require_response=require_response,
         )
         if (result.get("release-group") or {}).get("id") != release_group_mbid:
@@ -607,6 +630,7 @@ class MusicBrainz(MetadataBase):
             return []
 
         tracks = []
+        album_artist_ids = _artist_ids(result)
         for medium in result.get("media", []):
             disc_number = medium.get("position", 1)
             for track in medium.get("tracks", []):
@@ -615,6 +639,9 @@ class MusicBrainz(MetadataBase):
                     {
                         "title": track.get("title") or recording.get("title", ""),
                         "artist": _credit(track) or _credit(recording),
+                        "artist_mbids": _artist_ids(track) or _artist_ids(recording),
+                        "album_artist_mbids": album_artist_ids,
+                        "isrcs": recording.get("isrcs") or [],
                         "track_mbid": track.get("id"),
                         "mbid": recording.get("id", ""),
                         "position": track.get("position", 0),

@@ -537,6 +537,7 @@ impl Hls {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Analyze {
     Probe,
+    CheckAudio,
     Cover {
         index: u16,
     },
@@ -576,6 +577,39 @@ impl Analyze {
                     ],
                 );
                 ("ffprobe", 30)
+            }
+            Self::CheckAudio => {
+                // A truncated file can advertise its original length in the header.
+                // Decode exactly the first audio stream to the null muxer. Count
+                // samples from zero so timestamp gaps do not count as played audio.
+                push(
+                    &mut args,
+                    &[
+                        "-v",
+                        "error",
+                        "-nostdin",
+                        "-xerror",
+                        "-abort_on",
+                        "empty_output",
+                        "-nostats",
+                        "-progress",
+                        "pipe:1",
+                        "-threads",
+                        "1",
+                        "-protocol_whitelist",
+                        "file",
+                        "-i",
+                        CONTAINER_INPUT,
+                        "-map",
+                        "0:a:0",
+                        "-af",
+                        "asetpts=N/SR/TB",
+                        "-f",
+                        "null",
+                        "-",
+                    ],
+                );
+                ("ffmpeg", 120)
             }
             Self::Cover { index } => {
                 push(
@@ -869,6 +903,21 @@ mod tests {
         assert_eq!(option(&audio, "-c:a"), Some("libopus"));
         assert_eq!(option(&audio, "-c:v"), None);
         assert!(audio.contains(&"-vn".into()));
+    }
+
+    #[test]
+    fn audio_validation_decodes_one_local_stream_without_creating_media() {
+        let operation: Analyze = serde_json::from_str(r#"{"kind":"check_audio"}"#).unwrap();
+        let (tool, args, seconds) = operation.command().unwrap();
+        assert_eq!((tool, seconds), ("ffmpeg", 120));
+        assert_eq!(option(&args, "-protocol_whitelist"), Some("file"));
+        assert_eq!(option(&args, "-i"), Some(CONTAINER_INPUT));
+        assert_eq!(option(&args, "-map"), Some("0:a:0"));
+        assert_eq!(option(&args, "-progress"), Some("pipe:1"));
+        assert_eq!(option(&args, "-af"), Some("asetpts=N/SR/TB"));
+        assert_eq!(option(&args, "-f"), Some("null"));
+        assert!(args.contains(&"-xerror".to_owned()));
+        assert!(args.contains(&"-nostdin".to_owned()));
     }
 
     #[test]

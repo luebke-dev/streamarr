@@ -129,20 +129,27 @@ def _normalize_trailer(raw: dict) -> dict | None:
     )
     site = raw.get("site") if isinstance(raw.get("site"), str) else None
     language = raw.get("language") or raw.get("iso_639_1")
-    if not isinstance(language, str):
-        language = None
+    language = (
+        language.strip().replace("_", "-").lower() if isinstance(language, str) else ""
+    )
+    cut = raw.get("cut") or raw.get("edition")
+    cut = cut.strip() if isinstance(cut, str) else None
+    if cut and len(cut) > 128:
+        return None
     official = raw.get("official")
     if not isinstance(official, bool):
         official = None
 
     return {
-        "id": str(provider_id),
+        "id": str(provider_id).strip(),
+        "type": trailer_type.lower(),
+        "cut": cut or None,
         "name": str(name),
         "url": url.strip(),
         "provider": provider.strip() or "metadata",
         "provider_id": str(provider_id) if provider_id is not None else None,
         "site": site,
-        "language": language,
+        "language": language or None,
         "official": official,
         "published_at": _parse_datetime(
             raw.get("published_at") or raw.get("published_date")
@@ -159,11 +166,20 @@ def _trailer_candidates(media_item: MediaItem) -> list[dict]:
             candidates.extend(raw for raw in raw_candidates if isinstance(raw, dict))
 
     normalized = [_normalize_trailer(raw) for raw in candidates]
-    deduped: dict[tuple[str, str], dict] = {}
+    deduped: dict[tuple[str, ...], dict] = {}
     for candidate in normalized:
         if candidate is None:
             continue
-        deduped[(candidate["provider"].lower(), candidate["id"])] = candidate
+        # The parent is fixed for this call. One provider ID can refer to
+        # several languages and cuts. Keep the manually supplied entry first.
+        identity = (
+            candidate["provider"].casefold(),
+            candidate["id"],
+            candidate["language"] or "",
+            candidate["type"],
+            (candidate["cut"] or "").casefold(),
+        )
+        deduped.setdefault(identity, candidate)
     return list(deduped.values())
 
 

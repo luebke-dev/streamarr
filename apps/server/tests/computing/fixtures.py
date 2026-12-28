@@ -78,9 +78,12 @@ def media_runner(monkeypatch, tmp_path):
     host = node()
     grants = {}
 
+    def in_fixture(path):
+        return path.is_file() and path.resolve().is_relative_to(tmp_path.resolve())
+
     async def dispatch(role, action, body, **_kwargs):
         path = Path(body["path"] if action == "files" else body["input_path"])
-        if not path.is_file() or not path.resolve().is_relative_to(tmp_path.resolve()):
+        if not await asyncio.to_thread(in_fixture, path):
             httpx.Response(
                 404, request=httpx.Request("POST", host.url)
             ).raise_for_status()
@@ -106,6 +109,32 @@ def media_runner(monkeypatch, tmp_path):
                 "-of",
                 "json",
                 str(path),
+            ]
+        elif op["kind"] == "check_audio":
+            command = [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-xerror",
+                "-abort_on",
+                "empty_output",
+                "-nostats",
+                "-progress",
+                "pipe:1",
+                "-threads",
+                "1",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                str(path),
+                "-map",
+                "0:a:0",
+                "-af",
+                "asetpts=N/SR/TB",
+                "-f",
+                "null",
+                "-",
             ]
         else:
             assert op["kind"] == "cover"

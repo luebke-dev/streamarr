@@ -7,7 +7,11 @@ from datetime import UTC, datetime
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.media.models.media import AvailabilityStatus, MediaItem, MediaType
+from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
+    MediaItem,
+    MediaType,
+)
 from streamarr.modules.users.models.user import User
 
 
@@ -37,6 +41,64 @@ async def _create_item(
 
 
 class TestBrowseTrailers:
+    async def test_trailer_languages_and_cuts_survive_update_without_becoming_sources(
+        self, client: AsyncClient, db_session: AsyncSession, admin_headers, user_headers
+    ):
+        source = {
+            "id": "test-version",
+            "provider": "Lab",
+            "name": "First",
+            "url": "https://example.test/first.mp4",
+            "language": "de-DE",
+            "cut": "Cinema",
+        }
+        variants = [
+            source,
+            {**source, "language": "en"},
+            {**source, "cut": "TV"},
+            {**source, "type": "teaser"},
+        ]
+        duplicate = {
+            **source,
+            "provider": "lab",
+            "language": "de_DE",
+            "name": "Overwritten",
+            "cut": "cinema",
+        }
+        item = await _create_item(
+            db_session, title="Fixture", extra_data={"remote_trailers": [duplicate]}
+        )
+        path = f"/api/media/{item.guid}/trailers"
+        result = await client.put(path, headers=admin_headers, json={"items": variants})
+        assert result.status_code == 200 and result.json()["total"] == 4
+        data = (await client.get(path, headers=user_headers)).json()
+        assert {
+            (t["name"], t["type"], t["language"], t["cut"]) for t in data["items"]
+        } == {
+            ("First", "trailer", "de-de", "Cinema"),
+            ("First", "trailer", "en", "Cinema"),
+            ("First", "trailer", "de-de", "TV"),
+            ("First", "teaser", "de-de", "Cinema"),
+        }
+        # Identical source IDs in a different parent's metadata
+        # describe an attachment for that parent only.
+        other = await _create_item(
+            db_session,
+            title="Series",
+            media_type=MediaType.SHOWS,
+            extra_data={"remote_trailers": [source]},
+        )
+        assert (
+            await client.get(f"/api/media/{other.guid}/trailers", headers=user_headers)
+        ).json()["total"] == 1
+        catalog = (await client.get("/api/trailers", headers=user_headers)).json()
+        assert {
+            entry["media_item"]["guid"]: entry["trailer_count"]
+            for entry in catalog["items"]
+        } == {str(item.guid): 4, str(other.guid): 1}
+        await db_session.refresh(item, ["files"])
+        assert not item.files
+
     async def test_requires_auth(self, client: AsyncClient):
         resp = await client.get("/api/trailers")
         assert resp.status_code == 401

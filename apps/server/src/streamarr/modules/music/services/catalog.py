@@ -289,6 +289,9 @@ class MusicCatalog:
             **extra,
             ALBUM: group_id,
             "musicbrainz_release": edition,
+            "musicbrainz_artist_ids": rows[0].get("album_artist_mbids")
+            or data.get("artist_mbids")
+            or [],
             **_release_types(data),
         }
         if not album.poster_path:
@@ -328,6 +331,10 @@ class MusicCatalog:
                 }
             if tid := valid_mbid(row.get("track_mbid")):
                 song_extra["musicbrainz_track"] = tid
+            if row.get("artist_mbids"):
+                song_extra["musicbrainz_artist_ids"] = row["artist_mbids"]
+            if row.get("isrcs"):
+                song_extra["isrcs"] = row["isrcs"]
             song.extra_data = song_extra
             if not song.poster_path:
                 song.poster_path = album.poster_path
