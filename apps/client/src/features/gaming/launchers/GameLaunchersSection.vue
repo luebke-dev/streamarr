@@ -4,6 +4,16 @@
       <h4 class="section-title">{{ heading }}</h4>
       <div class="row no-wrap items-center">
         <q-btn
+          v-if="syncAvailable"
+          flat
+          dense
+          round
+          icon="mdi-cloud-sync-outline"
+          :aria-label="t('stores.title')"
+          :title="t('stores.title')"
+          @click="showStores = true"
+        />
+        <q-btn
           v-if="installations.length"
           class="see-all-btn library-button"
           dense
@@ -62,6 +72,24 @@
         <span v-else>{{ t('launchers.' + (captions[item.launcher] || 'wine')) }}</span>
       </button>
     </div>
+    <q-dialog v-if="syncAvailable" v-model="showStores">
+      <q-card class="store-dialog">
+        <q-card-section class="row items-center no-wrap q-pb-none">
+          <h5 class="col q-ma-none">{{ t('stores.title') }}</h5>
+          <q-btn
+            flat
+            round
+            dense
+            icon="mdi-close"
+            :aria-label="t('common.close')"
+            @click="showStores = false"
+          />
+        </q-card-section>
+        <q-card-section>
+          <StoreLibraries v-if="showStores" @launch="launchStore" />
+        </q-card-section>
+      </q-card>
+    </q-dialog>
     <q-dialog v-model="showInstallations" @hide="filter = ''">
       <q-card class="launcher-installations">
         <q-card-section class="row items-center no-wrap q-pb-sm">
@@ -123,7 +151,16 @@
 </template>
 
 <script setup>
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -149,6 +186,15 @@ const { canAdminister } = useLinkAdministration(
 )
 const items = ref([])
 const showInstallations = ref(false)
+const StoreLibraries = defineAsyncComponent(() => import('./StoreLibraries.vue'))
+const showStores = ref(false)
+const syncAvailable = computed(() => items.value.some((item) => item.library_sync))
+function launchStore(store, game) {
+  const launcher = items.value.find((item) => item.launcher === store)
+  if (!launcher) return
+  showStores.value = false
+  return open(launcher, game ? { guid: game.target, title: game.title } : launcher)
+}
 const filter = ref('')
 const installations = computed(() =>
   items.value.flatMap((launcher) => (launcher.games || []).map((game) => ({ game, launcher }))),
@@ -184,6 +230,7 @@ async function load(background = false) {
     reset()
     opening.value = ''
     showInstallations.value = false
+    showStores.value = false
     filter.value = ''
     items.value = []
     failed.value = false
@@ -463,5 +510,9 @@ onBeforeUnmount(() => {
   .library-button {
     margin-right: 2px;
   }
+}
+.store-dialog {
+  width: min(94vw, 620px);
+  max-width: 94vw;
 }
 </style>

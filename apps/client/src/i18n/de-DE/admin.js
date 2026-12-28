@@ -47,6 +47,7 @@ export default {
       system: 'Allgemein',
       oidc: 'Anmeldung',
       permissions: 'Berechtigungen',
+      assistant: 'KI-Assistent',
       automation: 'Automatisierung',
       banners: 'Banner',
       backups: 'Sicherungen',
@@ -99,6 +100,11 @@ export default {
       description: 'Diese Obergrenzen gelten für alle Gruppen und Nutzer.',
       save: 'Berechtigungen speichern',
       invalidLimit: 'Gib eine ganze Zahl ab 0 ein.',
+    },
+    assistant: {
+      title: 'KI-Assistent',
+      description:
+        'Ein gemeinsamer Dienst für Beschreibungen und Spiele. Beim Aktivieren werden die Modelle mit Beispieldaten geprüft.',
     },
     automation: {
       title: 'Automatische Aktualisierungen',

@@ -1,5 +1,10 @@
 <template>
-  <q-card v-if="isGame" flat bordered class="q-mt-xl game-streaming-settings">
+  <q-card
+    v-if="isGame && !readCoordinator(mediaItem).managed_build"
+    flat
+    bordered
+    class="q-mt-xl game-streaming-settings"
+  >
     <q-card-section class="row items-center justify-between q-gutter-sm">
       <div class="text-h6 text-white">{{ $t('mediaDetail.gameStreaming') }}</div>
       <q-chip dense color="blue-grey-8" text-color="white">

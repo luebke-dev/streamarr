@@ -152,7 +152,7 @@ describe('useCoordinatorStreaming gamepad', () => {
     stream.unbindInput()
     expect(globalThis.cancelAnimationFrame).toHaveBeenCalled()
   })
-  async function connect(pad, options) {
+  async function connect(pad, options, iceServers) {
     const { stream, wrapper } = mountStreaming(options)
     const messages = []
     const channel = {
@@ -176,7 +176,8 @@ describe('useCoordinatorStreaming gamepad', () => {
     vi.stubGlobal(
       'RTCPeerConnection',
       class {
-        constructor() {
+        constructor(config) {
+          this.ice = config.iceServers
           peer = this
         }
         close = vi.fn()
@@ -191,7 +192,7 @@ describe('useCoordinatorStreaming gamepad', () => {
     stream.connectWebSocket(
       'test',
       options?.attached ? 'takeover' : '',
-      '',
+      iceServers,
       'wss://streamarr.test/input',
     )
     socket.onmessage({ data: JSON.stringify({ type: 'offer', sdp: 'test' }) })
@@ -203,6 +204,14 @@ describe('useCoordinatorStreaming gamepad', () => {
     messages.length = 0
     return { messages, pad, wrapper, tick, channel, stream, socket, peer }
   }
+
+  it('uses only the ICE servers specified for an attached private stream', async () => {
+    for (const servers of [[], [{ urls: 'turns:relay.test' }]]) {
+      const { peer, wrapper } = await connect(makePad(), { attached: true }, servers)
+      expect(peer.ice).toEqual(servers)
+      wrapper.unmount()
+    }
+  })
 
   it('persists four physical seats across a channel change without sending P2 input to P1', async () => {
     const pads = [0, 1, 2, 3].map((i) => ({ ...makePad({ buttons: { [i]: true } }), index: 3 + i }))

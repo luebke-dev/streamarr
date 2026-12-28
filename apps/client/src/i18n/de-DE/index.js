@@ -11,6 +11,9 @@ import gaming from './gaming.js'
 import parties from './parties.js'
 import acquisition from './acquisition.js'
 import admin from './admin.js'
+import installations from './installations.js'
+import stores from './stores.js'
+import assistant from './assistant.js'
 import adminAccess from './adminAccess.js'
 import libraryAccess from './libraryAccess.js'
 import adminLibrary from './adminLibrary.js'
@@ -31,6 +34,9 @@ export default {
   ...parties,
   ...acquisition,
   ...admin,
+  ...installations,
+  ...stores,
+  ...assistant,
   ...adminAccess,
   ...libraryAccess,
   ...adminLibrary,

@@ -38,6 +38,24 @@ it('sends German physical keys, releases modifiers and keeps no typed text', asy
   view.unmount()
 })
 
+it('uses the setup session layout even when the player prefers a different one', async () => {
+  const view = mount(TouchKeyboard, { props: { fixedLayout: 'us' } })
+  await flushPromises()
+  const key = (label) => view.findAll('button').find((b) => b.text() === label)
+  expect(key('US').element.disabled).toBe(true)
+  await key('z').trigger('click')
+  await key('@').trigger('click')
+  expect(view.emitted('key')).toEqual([
+    ['KeyZ', true],
+    ['KeyZ', false],
+    ['ShiftLeft', true],
+    ['Digit2', true],
+    ['Digit2', false],
+    ['ShiftLeft', false],
+  ])
+  view.unmount()
+})
+
 it('allows dragging with a second finger and clears a held mouse button on blur', async () => {
   const view = mount(TouchTrackpad)
   const surface = view.get('.surface')

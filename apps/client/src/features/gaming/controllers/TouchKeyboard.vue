@@ -6,7 +6,7 @@
       </button>
     </div>
     <div>
-      <button @click="switchLayout">
+      <button :disabled="!!fixedLayout" @click="switchLayout">
         {{ german ? 'DE' : 'US' }}
       </button>
       <button :aria-pressed="shift" @click="shift = !shift">⇧</button>
@@ -24,21 +24,25 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useAuthStore } from 'src/shared/session/auth'
+const props = defineProps({
+  fixedLayout: { type: String, default: '', validator: (v) => ['', 'de', 'us'].includes(v) },
+})
 const emit = defineEmits(['key', 'close'])
 const shift = ref(false)
-const german = ref(false)
+const german = ref(props.fixedLayout === 'de')
 let manual = false
 function switchLayout() {
   manual = true
   german.value = !german.value
 }
-const auth = useAuthStore()
-auth
-  .fetchGamingPreferences()
-  .then((prefs) => {
-    if (!manual) german.value = prefs.keyboard_layout === 'de'
-  })
-  .catch(() => {})
+if (!props.fixedLayout) {
+  useAuthStore()
+    .fetchGamingPreferences()
+    .then((prefs) => {
+      if (!manual) german.value = prefs.keyboard_layout === 'de'
+    })
+    .catch(() => {})
+}
 const letters = (row) => Array.from(row, (c) => 'Key' + c)
 const rows = [
   [...Array.from('1234567890', (c) => 'Digit' + c), 'Minus', 'Equal'],

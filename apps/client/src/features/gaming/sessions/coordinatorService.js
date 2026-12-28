@@ -5,6 +5,10 @@ import { approvalParams, bindApproval } from 'src/features/playback/approval'
 // composables don't import the HTTP client directly (see eslint.config.js — the
 // data layer is the one place allowed to talk to axios).
 
+export async function resetGameMods(game) {
+  await api.post('/api/coordinator/installations/games/' + encodeURIComponent(game) + '/reset-mods')
+}
+
 /**
  * Launch a game-streaming session for a media item.
  * @returns the response payload (session_id, ws_ticket, websocket_url, ice_servers, …)

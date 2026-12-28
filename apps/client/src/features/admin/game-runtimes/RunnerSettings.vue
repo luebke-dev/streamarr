@@ -1,27 +1,29 @@
 <template>
   <div class="runner-settings">
-    <div class="text-subtitle1 text-weight-medium">{{ t('runner.limits') }}</div>
-    <p class="text-caption text-grey-5">{{ t('runner.inherit') }}</p>
-    <div class="row q-col-gutter-md">
-      <div v-for="[key, label, min, max, scale] in limits" :key="key" class="col-12 col-sm-6">
-        <q-input
-          outlined
-          dense
-          dark
-          clearable
-          type="number"
-          step="any"
-          :min="min / scale"
-          :max="max / scale"
-          :label="t('runner.' + label)"
-          :model-value="value(key, scale)"
-          :placeholder="hint(key, scale)"
-          :hint="t('runner.default') + ' · ' + hint(key, scale)"
-          @update:model-value="update(key, $event, scale)"
-        />
+    <template v-if="!allowedOptions">
+      <div class="text-subtitle1 text-weight-medium">{{ t('runner.limits') }}</div>
+      <p class="text-caption text-grey-5">{{ t('runner.inherit') }}</p>
+      <div class="row q-col-gutter-md">
+        <div v-for="[key, label, min, max, scale] in limits" :key="key" class="col-12 col-sm-6">
+          <q-input
+            outlined
+            dense
+            dark
+            clearable
+            type="number"
+            step="any"
+            :min="min / scale"
+            :max="max / scale"
+            :label="t('runner.' + label)"
+            :model-value="value(key, scale)"
+            :placeholder="hint(key, scale)"
+            :hint="t('runner.default') + ' · ' + hint(key, scale)"
+            @update:model-value="update(key, $event, scale)"
+          />
+        </div>
       </div>
-    </div>
-    <p v-if="!validLimits(modelValue)" class="text-negative">{{ t('runner.invalid') }}</p>
+      <p v-if="!validLimits(modelValue)" class="text-negative">{{ t('runner.invalid') }}</p>
+    </template>
     <template v-if="extras.length">
       <div class="text-subtitle1 text-weight-medium q-mt-md">{{ t('runner.compatibility') }}</div>
       <p
@@ -89,6 +91,7 @@ const { t } = useI18n()
 const props = defineProps({
   modelValue: { type: Object, required: true },
   inherited: { type: Object, default: () => ({}) },
+  allowedOptions: Array,
   kind: String,
   profile: String,
   manifest: { type: Object, default: () => ({}) },
@@ -110,6 +113,7 @@ const choices = computed(() =>
 const extras = computed(() =>
   [...runnerFields(props.kind, props.profile, { ...props.inherited, ...props.modelValue })].filter(
     (k) => {
+      if (props.allowedOptions && !props.allowedOptions.includes(k)) return false
       if (k === 'STREAMARR_PROTON_VERSION') {
         return (
           props.manifest?.proton_versions?.length &&

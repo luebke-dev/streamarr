@@ -184,7 +184,20 @@
               :indeterminate="!gameProgress"
             />
           </div>
-          <p v-if="isGame && availability?.status === 'setup_required'" class="text-body2 q-mb-sm">
+          <GameInstallationStatus
+            v-if="
+              isGame && availability?.installation && availability.installation.state !== 'none'
+            "
+            :key="mediaItem.guid"
+            :guid="mediaItem.guid"
+            :summary="availability.installation"
+            :admin="showAdminTools"
+            @manage="adminOpen = true"
+          />
+          <p
+            v-else-if="isGame && availability?.status === 'setup_required'"
+            class="text-body2 q-mb-sm"
+          >
             {{ $t('playPage.gameSetupRequired') }}
           </p>
           <GameVersionSelect
@@ -436,6 +449,7 @@
                 :value="mediaItem.min_age"
                 :save="saveMediaAge"
               />
+              <DescriptionJobs :item="mediaItem.guid" />
               <MediaAdminPanel
                 v-if="!isContainerType"
                 :media-item="mediaItem"
@@ -475,6 +489,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { readDownloadProgress } from 'src/features/downloads/downloadPhase'
 import { useOfflineDownload } from 'src/features/downloads/useOfflineDownload'
 import { useI18n } from 'vue-i18n'
+import GameInstallationStatus from 'src/features/gaming/sessions/GameInstallationStatus.vue'
 import GameSavesButton from 'src/features/gaming/sessions/GameSavesButton.vue'
 import GameVersionSelect from 'src/features/gaming/sessions/GameVersionSelect.vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
@@ -528,10 +543,14 @@ export default {
     MediaHeroSection,
     PlaybackChoices,
     MediaReview,
+    DescriptionJobs: defineAsyncComponent(
+      () => import('src/features/admin/configuration/DescriptionJobs.vue'),
+    ),
     MediaFileHistory: defineAsyncComponent(
       () => import('src/features/acquisition/MediaFileHistory.vue'),
     ),
     MediaActionButtons,
+    GameInstallationStatus,
     GameVersionSelect,
     GameSavesButton,
     RecommendationOptOut,

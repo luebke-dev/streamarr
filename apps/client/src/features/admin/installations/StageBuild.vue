@@ -1,0 +1,193 @@
+<template>
+  <q-form class="q-gutter-y-md" @submit="emit('action', 'stage', stageRequest(plan))">
+    <div v-if="job.package.missing.length" class="text-warning">
+      {{ t('installations.errors.missing_volume') }}
+      <div v-for="name in job.package.missing" :key="name">{{ name }}</div>
+    </div>
+    <div v-if="!engines.length || !options.hosts.length" class="text-warning">
+      {{
+        t(
+          engines.length
+            ? 'installations.errors.host_unavailable'
+            : 'installations.errors.runner_unavailable',
+        )
+      }}
+    </div>
+    <BuildSuggestion
+      v-if="options.suggestions && engines.length"
+      :job="job"
+      :busy="busy"
+      @apply="useSuggestion"
+    />
+    <q-select
+      outlined
+      dense
+      v-model="plan.method"
+      emit-value
+      map-options
+      :options="methods"
+      :label="t('installations.method')"
+    />
+    <div class="row q-col-gutter-x-md q-gutter-y-md q-mt-none">
+      <q-select
+        class="col-12 col-sm-6"
+        outlined
+        dense
+        emit-value
+        map-options
+        v-model="plan.runner"
+        :options="engines"
+        :label="t('installations.runner')"
+      />
+      <q-select
+        class="col-12 col-sm-6"
+        outlined
+        dense
+        emit-value
+        map-options
+        v-model="plan.host"
+        :options="options.hosts"
+        option-label="name"
+        option-value="id"
+        :label="t('installations.host')"
+      />
+      <q-input
+        outlined
+        dense
+        class="col-12 col-sm-6"
+        v-model.trim="plan.edition"
+        maxlength="100"
+        required
+        :label="t('installations.edition')"
+      />
+      <q-input
+        outlined
+        dense
+        class="col-12 col-sm-6"
+        v-if="installer"
+        type="number"
+        step="0.1"
+        :min="0.1"
+        :max="1024"
+        v-model.number="plan.space"
+        required
+        :label="t('installations.space')"
+      />
+    </div>
+    <p class="text-caption text-grey-5">{{ selected?.image }}</p>
+    <q-select
+      v-if="job.package.components.length"
+      v-model="plan.components"
+      :options="job.package.components"
+      outlined
+      multiple
+      use-chips
+      :max-values="100"
+      :label="t('installations.components')"
+    />
+    <StringList v-model="plan.required" :label="t('installations.required')" :limit="512" />
+    <template v-if="installer">
+      <ProgramFields v-model="plan.main" :programs="files" setup />
+      <SetupSteps v-model="plan.before" :programs="files" />
+      <div v-if="options.agent">
+        <q-toggle v-model="plan.agent" :label="t('installations.useAgent')" />
+        <p v-if="plan.agent" class="text-warning text-caption">
+          {{ t('installations.sharingConsent') }}
+        </p>
+      </div>
+    </template>
+    <div v-if="!files.length" class="text-warning">
+      {{ t('installations.errors.archive_requires_extraction') }}
+    </div>
+    <q-banner rounded class="bg-grey-10">
+      <div class="text-caption q-mb-xs">{{ t('installations.trustNotice') }}</div>
+      <q-checkbox v-model="plan.trusted" :label="t('installations.trustSource')" />
+      <q-checkbox v-model="plan.verified_list" :label="t('installations.trustFiles')" />
+    </q-banner>
+    <div class="row items-center justify-between q-gutter-y-sm">
+      <q-btn
+        flat
+        no-caps
+        icon="mdi-file-check-outline"
+        :label="t('installations.action.refresh')"
+        :disable="busy"
+        @click="emit('action', 'refresh')"
+      />
+      <q-btn
+        type="submit"
+        unelevated
+        no-caps
+        color="primary"
+        icon="mdi-package-down"
+        :label="t('installations.action.stage')"
+        :loading="busy"
+        :disable="!ready"
+      />
+    </div>
+  </q-form>
+</template>
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { newPlan, program, programs, stageRequest, suggest } from './buildForms'
+import ProgramFields from './ProgramFields.vue'
+import BuildSuggestion from './BuildSuggestion.vue'
+import StringList from './StringList.vue'
+import SetupSteps from './SetupSteps.vue'
+const props = defineProps({
+  job: { type: Object, required: true },
+  options: { type: Object, required: true },
+  busy: Boolean,
+})
+const emit = defineEmits(['action'])
+const { t } = useI18n()
+const plan = ref(newPlan(props.job, props.options))
+const installer = computed(() => plan.value.method === 'installer')
+const methods = computed(() =>
+  ['portable', 'installer'].map((value) => ({ value, label: t('installations.' + value) })),
+)
+const engines = computed(() =>
+  props.options.runners.map((r) => ({ value: r.id, label: r.id === 'wine' ? 'Wine' : 'Linux' })),
+)
+const selected = computed(() => props.options.runners.find((r) => r.id === plan.value.runner))
+const files = computed(() => programs(props.job.package, plan.value.runner))
+const ready = computed(
+  () =>
+    plan.value.trusted &&
+    plan.value.verified_list &&
+    !!selected.value &&
+    !!plan.value.host &&
+    !props.job.package.missing.length &&
+    files.value.length,
+)
+watch(
+  () => plan.value.runner,
+  (runner) => {
+    plan.value.main = { ...program(), executable: suggest(props.job.package, runner, true) }
+    plan.value.before = []
+  },
+  { immediate: true, flush: 'sync' },
+)
+
+function useSuggestion({ role, runner, program: pick }) {
+  plan.value.runner = runner
+  plan.value.method = role
+  if (role === 'installer') plan.value.main = pick
+  plan.value.trusted = false
+  plan.value.verified_list = false
+}
+// File and command approval only covers the choices on screen.
+watch(
+  () =>
+    JSON.stringify({
+      ...plan.value,
+      verified_list: false,
+      trusted: false,
+      revision: props.job.version,
+    }),
+  () => {
+    plan.value.verified_list = false
+    plan.value.trusted = false
+  },
+)
+</script>

@@ -133,13 +133,10 @@ export function useCoordinatorStreaming({
         setStatus('error', data.error)
         return
       }
-      if (data.ice_servers && data.ice_servers.length > 0) {
-        iceServers = data.ice_servers
-      }
       connectWebSocket(
         data.session_id,
         data.ws_ticket || '',
-        data.ice_servers || [],
+        data.ice_servers,
         data.websocket_url || data.ws_url,
       )
     } catch (e) {
@@ -297,9 +294,9 @@ export function useCoordinatorStreaming({
     resumeWhenVisible = undefined
     if (supported) codecs = [...new Set([...supported, 'h264'])]
     offeredCodec = codecs[0]
-    if (iceServersConfig && iceServersConfig.length > 0) {
-      iceServers = iceServersConfig
-    }
+    // A server can explicitly choose LAN-only ICE for a private session.
+    // Never reintroduce a public STUN service when it supplies an empty list.
+    if (Array.isArray(iceServersConfig)) iceServers = iceServersConfig
     remotePath = isUsingLink()
     recoveringLan = !!(
       reconnectAttempts &&

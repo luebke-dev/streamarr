@@ -47,6 +47,7 @@ export default {
       system: 'General',
       oidc: 'Sign-in',
       permissions: 'Permissions',
+      assistant: 'AI assistant',
       automation: 'Automation',
       banners: 'Banners',
       backups: 'Backups',
@@ -98,6 +99,11 @@ export default {
       description: 'These limits apply to all groups and users.',
       save: 'Save permissions',
       invalidLimit: 'Enter a whole number of 0 or more.',
+    },
+    assistant: {
+      title: 'AI assistant',
+      description:
+        'One service for descriptions and games. Each model is tested with sample data when enabled.',
     },
     automation: {
       title: 'Automatic updates',

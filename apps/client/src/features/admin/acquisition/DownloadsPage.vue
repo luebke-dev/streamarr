@@ -13,6 +13,7 @@
     :always-show-tools="rows.length > 3"
   >
     <template #header>
+      <InstallationQueue />
       <section
         v-if="overview"
         class="overview admin-card"
@@ -103,6 +104,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import InstallationQueue from 'src/features/admin/installations/InstallationQueue.vue'
 import EntryList from 'src/shared/components/lists/EntryList.vue'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import { formatSpeed } from 'src/shared/composables/useMediaFormatters'

@@ -64,6 +64,11 @@ export function useMediaAvailability({
           if (request.again) retryTimers.schedule(refreshAvailability, 0)
           else if (['searching', 'downloading'].includes(availability.value?.status)) {
             retryTimers.schedule(refreshAvailability, 5000)
+          } else if (
+            availability.value?.installation?.state === 'waiting' ||
+            availability.value?.installation?.restriction === 'no_build_seat'
+          ) {
+            retryTimers.schedule(refreshAvailability, 30000)
           }
         }
       }

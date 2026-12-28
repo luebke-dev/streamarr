@@ -117,6 +117,13 @@
           </SettingsForm>
         </div>
       </div>
+      <div v-if="opened.has('assistant')" v-show="active === 'assistant'">
+        <AssistantSettings
+          ref="assistant"
+          :active="active === 'assistant'"
+          @dirty="assistantDirty = $event"
+        />
+      </div>
       <BannersSettings v-if="active === 'banners'" />
       <div v-if="opened.has('backups')" v-show="active === 'backups'">
         <BackupRestoreCard :reload-settings="reloadSettings" />
@@ -144,6 +151,9 @@ import AcquisitionPolicy from 'src/features/admin/configuration/AcquisitionPolic
 import FavoritesAutomationCard from 'src/features/admin/configuration/FavoritesAutomationCard.vue'
 import BackupRestoreCard from 'src/features/admin/configuration/BackupRestoreCard.vue'
 
+const AssistantSettings = defineAsyncComponent(() => import('./AssistantSettings.vue'))
+const assistant = ref(null)
+const assistantDirty = ref(false)
 const BannersSettings = defineAsyncComponent(() => import('../content/BannersSettings.vue'))
 const settings = useSettingsStore()
 const { t } = useI18n()
@@ -154,9 +164,15 @@ const sections = computed(() =>
     ['oidc', 'mdi-login-variant'],
     ['permissions', 'mdi-shield-lock-outline'],
     ['automation', 'mdi-autorenew'],
+    ['assistant', 'mdi-robot-outline'],
     ['banners', 'mdi-bullhorn-outline'],
     ['backups', 'mdi-backup-restore'],
-  ].map(([value, icon]) => ({ value, icon, label: t('adminSettings.tabs.' + value) })),
+  ].map(([value, icon]) => ({
+    value,
+    icon,
+    label: t('adminSettings.tabs.' + value),
+    dirty: value === 'assistant' && assistantDirty.value,
+  })),
 )
 const systemForm = ref(null),
   automation = ref(null),
@@ -235,8 +251,8 @@ async function saveInactivity({ enabled, minutes }) {
 function reloadSettings() {
   return Promise.all([
     ...features.map(loadFlag),
-    ...[systemForm, automation, acquisition, inactivity, oidc, permissions].map((section) =>
-      section.value?.reload(),
+    ...[systemForm, automation, acquisition, inactivity, oidc, permissions, assistant].map(
+      (section) => section.value?.reload(),
     ),
   ])
 }

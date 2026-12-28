@@ -46,6 +46,13 @@
                 </div>
               </dl>
             </AdminPanel>
+            <q-expansion-item
+              :label="t('stores.shared')"
+              icon="mdi-gamepad-variant-outline"
+              v-model="showStores"
+            >
+              <StoreLibraries v-if="showStores" :key="guid" :owner="guid" class="q-px-md" />
+            </q-expansion-item>
           </div>
         </q-tab-panel>
         <q-tab-panel name="access" class="q-pa-none">
@@ -62,7 +69,7 @@
   </q-page>
 </template>
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useClipboard } from 'src/shared/composables/useClipboard'
@@ -79,9 +86,14 @@ import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'
 const route = useRoute()
 const guid = computed(() => route.params.guid)
 const { t, locale } = useI18n()
+const showStores = ref(false)
+const StoreLibraries = defineAsyncComponent(
+  () => import('src/features/gaming/launchers/StoreLibraries.vue'),
+)
 const tabs = ['overview', 'access', 'activity', 'devices']
 const tab = ref(tabs[0])
 watch(guid, () => {
+  showStores.value = false
   tab.value = tabs[0]
 })
 const {

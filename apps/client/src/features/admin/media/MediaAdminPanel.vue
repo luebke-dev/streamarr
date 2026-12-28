@@ -1,4 +1,11 @@
 <template>
+  <InstallationQueue
+    v-if="isGame"
+    :key="mediaItem.guid"
+    :game="mediaItem.guid"
+    @updated="$emit('media-updated')"
+  />
+
   <MediaAdminFilesTable
     :files="files"
     :reprobing-files="reprobingFiles"
@@ -47,6 +54,7 @@
 </template>
 
 <script setup>
+import InstallationQueue from 'src/features/admin/installations/InstallationQueue.vue'
 import MediaDownloadsTable from 'src/features/admin/media/MediaDownloadsTable.vue'
 import MediaMarkerEditor from 'src/features/admin/media/MediaMarkerEditor.vue'
 import MediaAdminFilesTable from 'src/features/admin/media/MediaFilesTable.vue'
