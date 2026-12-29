@@ -176,6 +176,10 @@ For example, one standalone game can use the installed Wine runner.
 Set the in-container executable in the game's profile, for example
 `/opt/game/play.exe`. Use a separate lock group per independent installation.
 
+The optional [Battle.net data store](../administration/advanced/battlenet.md)
+adds a `casc` role to an installation binding. Only the dedicated update
+profile can write to staging. Keep the operator manifest read-only.
+
 ### Multiple games in one launcher
 
 Create one custom game runtime for the collection, for example

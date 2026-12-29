@@ -121,6 +121,7 @@ nav:
       - Maintenance and backups: administration/maintenance.md
       - Monitoring: administration/monitoring.md
     - Advanced:
+      - Battle.net updates: administration/advanced/battlenet.md
       - Kubernetes with Helm (experimental): administration/advanced/helm.md
   - User guide:
     - Signing in: user-guide/account.md

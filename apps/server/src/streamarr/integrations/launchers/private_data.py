@@ -93,6 +93,23 @@ def validate(
     return size
 
 
+def try_reflink(source_fd: int, target_fd: int) -> bool:
+    """Clone without linking the inode. Never hide space or I/O errors."""
+    try:
+        fcntl.ioctl(target_fd, getattr(fcntl, "FICLONE", 0x40049409), source_fd)
+    except OSError as exc:
+        if exc.errno not in {
+            errno.EXDEV,
+            errno.ENOTTY,
+            errno.EINVAL,
+            errno.EOPNOTSUPP,
+            errno.ENOSYS,
+        }:
+            raise
+        return False
+    return True
+
+
 def copy_seed(src: Path, dst: Path) -> None:
     """Try a reflink on a compatible filesystem, never a hard link."""
     if not data_file(src):
@@ -101,18 +118,6 @@ def copy_seed(src: Path, dst: Path) -> None:
         if reader.read(4).startswith((b"MZ", b"\x7fELF", b"#!")):
             raise SetupError("Select private data files only.")
         reader.seek(0)
-        try:
-            fcntl.ioctl(
-                writer.fileno(), getattr(fcntl, "FICLONE", 0x40049409), reader.fileno()
-            )
-        except OSError as exc:
-            if exc.errno not in {
-                errno.EXDEV,
-                errno.ENOTTY,
-                errno.EINVAL,
-                errno.EOPNOTSUPP,
-                errno.ENOSYS,
-            }:
-                raise
+        if not try_reflink(reader.fileno(), writer.fileno()):
             shutil.copyfileobj(reader, writer)
         os.fchmod(writer.fileno(), 0o600)

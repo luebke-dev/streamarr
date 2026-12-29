@@ -176,8 +176,10 @@ def _install_id(path: Path) -> str:
     return hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
 
 
-def _store_games(key: str, home: Path) -> Iterator[Candidate]:
-    drive = home / ".wine/drive_c"
+def game_directories(
+    key: str, home: Path, *, prefix: Path | None = None
+) -> Iterator[Path]:
+    drive = (prefix or home / ".wine") / "drive_c"
     # Restrict directory checks to the stores' game folders. Never recurse
     # through a Wine dosdevices tree or scan credentials, registry or save data.
     roots = {
@@ -194,6 +196,8 @@ def _store_games(key: str, home: Path) -> Iterator[Candidate]:
     if key == "battlenet":
         locations.append(home / "Games")
     for folder in locations:
+        if not folder.is_dir() or folder.resolve() != folder:
+            continue
         for directory in itertools.islice(folder.glob("*"), MAX_GAMES):
             if (
                 not directory.is_dir()
@@ -202,20 +206,23 @@ def _store_games(key: str, home: Path) -> Iterator[Candidate]:
                 in _IGNORE | {"launcher", "social club", "battle.net", "blizzard app"}
             ):
                 continue
-            if key == "battlenet":
-                if (
-                    not (directory / ".build.info").is_file()
-                    or not (directory / "Data").is_dir()
-                ):
-                    continue
-            elif key == "itchio":
-                if not (directory / ".itch/receipt.json.gz").is_file():
-                    continue
-            elif not any(directory.glob("*.exe")) and not any(
-                directory.glob("bin*/*.exe")
+            yield directory
+
+
+def _store_games(key: str, home: Path) -> Iterator[Candidate]:
+    for directory in game_directories(key, home):
+        if key == "battlenet":
+            if (
+                not (directory / ".build.info").is_file()
+                or not (directory / "Data").is_dir()
             ):
                 continue
-            yield key, _install_id(directory), directory.name
+        elif key == "itchio":
+            if not (directory / ".itch/receipt.json.gz").is_file():
+                continue
+        elif not any(directory.glob("*.exe")) and not any(directory.glob("bin*/*.exe")):
+            continue
+        yield key, _install_id(directory), directory.name
 
 
 def _candidates(launcher: Launcher, home: Path) -> Iterator[Candidate]:

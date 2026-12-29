@@ -12,6 +12,7 @@ RUN printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.c
 COPY --chmod=755 install-packages.sh /usr/local/bin/install-packages
 COPY --chmod=755 start.sh /opt/streamarr/start.sh
 COPY --chmod=644 agent.pyz /opt/streamarr/agent.pyz
+LABEL dev.streamarr.installations.casc="1"
 ENV HOME=/home/retro XDG_CONFIG_HOME=/home/retro/.config
 LABEL dev.streamarr.runner.manifest="/opt/streamarr/runner.json" dev.streamarr.runner.version="1" dev.streamarr.inventory.version="1" dev.streamarr.installations.version="1" dev.streamarr.installations.private-data="1"
 COPY --chmod=644 runner.json /opt/streamarr/runner.json

@@ -31,6 +31,10 @@ Managed setup, testing and play run without container network access.
 The Coordinator provides the interactive video, audio and input connection
 separately. Each build uses the Docker host selected when staging.
 
+For Battle.net variants that share large archives, see
+[Battle.net updates](advanced/battlenet.md). The launcher, account and
+Wine prefix stay in each player's personal installation.
+
 See [the installation test guide](../developer-guide/installation-tests.md)
 for reproducible checks and the limits of the test packages.
 

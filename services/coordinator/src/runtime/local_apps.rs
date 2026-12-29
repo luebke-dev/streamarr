@@ -20,6 +20,13 @@ impl std::fmt::Display for ProfileBusy {
 
 impl std::error::Error for ProfileBusy {}
 
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Casc {
+    Play,
+    Update,
+}
+
 #[derive(Deserialize)]
 pub struct LocalApp {
     owner: String,
@@ -29,6 +36,8 @@ pub struct LocalApp {
     pub binds: Vec<String>,
     /// Operator-owned data directory only. Never taken from a request.
     installation: Option<String>,
+    /// Opt in per owner and profile. The live store is always read-only.
+    pub(super) casc: Option<Casc>,
     pub group: String,
 }
 
@@ -83,10 +92,29 @@ fn select(
                 && !source.chars().any(char::is_control),
             "Invalid installation directory"
         );
-        profile.binds.push(format!("{source}:/opt/game:ro"));
+        if let Some(role) = profile.casc {
+            ensure!(
+                repo == "ghcr.io/luebke-dev/streamarr-runner-wine",
+                "Battle.net needs the Wine runner"
+            );
+            // Both variants see the same stable directory for flock. Only
+            // the operator's maintenance profile may see the scratch tree.
+            profile
+                .binds
+                .push(format!("{source}/live:/run/streamarr-casc:ro"));
+            let mount = match role {
+                Casc::Play => format!("{source}/live:/opt/game:ro"),
+                Casc::Update => format!("{source}/update:/opt/game:rw"),
+            };
+            profile.binds.push(mount);
+        } else {
+            profile.binds.push(format!("{source}:/opt/game:ro"));
+        }
     } else {
         ensure!(
-            profile.home.as_ref().is_some_and(|home| !home.is_empty()) && image == profile.image,
+            profile.casc.is_none()
+                && profile.home.as_ref().is_some_and(|home| !home.is_empty())
+                && image == profile.image,
             "private application"
         );
     }
@@ -114,6 +142,44 @@ pub fn resolve(app: &ContainerConfig) -> Result<Option<LocalApp>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bound_wine_updater_can_access_staging() {
+        let wine = "ghcr.io/luebke-dev/streamarr-runner-wine";
+        let linux = "ghcr.io/luebke-dev/streamarr-runner-linux";
+        let entry = |role: &str, repo: &str| {
+            serde_json::json!({
+                "user/alice/game": {"owner":"alice", "image":repo, "group":"wow",
+                                    "installation":"/srv/store", "casc":role}
+            })
+        };
+        let resolve = |role, repo| {
+            let apps = serde_json::from_value(entry(role, repo)).unwrap();
+            select(apps, "alice", "alice-game", &format!("{repo}:main"))
+        };
+        let active = "/srv/store/live:/run/streamarr-casc:ro";
+        assert_eq!(
+            resolve("play", wine).unwrap().unwrap().binds,
+            [active, "/srv/store/live:/opt/game:ro"]
+        );
+        assert_eq!(
+            resolve("update", wine).unwrap().unwrap().binds,
+            [active, "/srv/store/update:/opt/game:rw"]
+        );
+        assert!(resolve("update", linux).is_err());
+        let apps = serde_json::from_value(entry("update", wine)).unwrap();
+        assert!(select(apps, "bob", "bob-game", wine).unwrap().is_none());
+        assert!(serde_json::from_value::<HashMap<String, LocalApp>>(entry("rw", wine)).is_err());
+        for (role, reads) in [("play", 2), ("update", 1)] {
+            let app: LocalApp =
+                serde_json::from_value(entry(role, wine)["user/alice/game"].clone()).unwrap();
+            let info = summary("user/alice/game", &app);
+            assert_eq!(info["read_only"], reads);
+            assert_eq!(info["mount_count"], 2);
+            assert!(!info.to_string().contains("/srv/"));
+        }
+    }
+
     #[test]
     fn private_home_requires_owner_and_image() {
         let profiles = || {
@@ -170,8 +236,8 @@ fn summary(key: &str, app: &LocalApp) -> serde_json::Value {
         .map_or_else(|| key.to_string(), |(_, slug)| format!("user/{slug}"));
     serde_json::json!({
         "key": key, "group": app.group, "image": app.image,
-        "mount_count": app.binds.len() + usize::from(app.installation.is_some()),
-        "read_only": app.binds.iter().filter(|bind| bind.ends_with(":ro")).count() + usize::from(app.installation.is_some())
+        "mount_count": app.binds.len() + usize::from(app.installation.is_some()) + usize::from(app.casc.is_some()),
+        "read_only": app.binds.iter().filter(|bind| bind.ends_with(":ro")).count() + usize::from(app.installation.is_some()) + usize::from(app.casc == Some(Casc::Play))
     })
 }
 

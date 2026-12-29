@@ -29,6 +29,7 @@ SOURCES = (
     "launchers/scanner.py",
     "launchers/agent.py",
     "launchers/bootstrap.py",
+    "launchers/casc.py",
     "launchers/install.py",
     "launchers/startup.py",
     "launchers/recipes.py",

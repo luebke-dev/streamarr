@@ -331,7 +331,7 @@ impl DockerRunner {
         log::info!("Starting game container");
         let valve = super::steam::requested(app, super::steam::permitted())?;
 
-        let (image, runner_pin) = if let Some(build) = &app.build {
+        let (mut image, runner_pin) = if let Some(build) = &app.build {
             let (id, pin) = build
                 .resolve_runner(&self.docker, &app.image, valve)
                 .await?;
@@ -363,6 +363,9 @@ impl DockerRunner {
         } else {
             None
         };
+        if local.as_ref().is_some_and(|profile| profile.casc.is_some()) {
+            image = super::installation::casc_runner(self.docker.inspect_image(&image).await?)?;
+        }
         let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
         let mut env = build_container_env(app, session, container_xdg);
         if let Some(pin) = &runner_pin {

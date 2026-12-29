@@ -11,7 +11,7 @@ import tarfile
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from . import agent, managed, pc, proton, wine
+from . import agent, casc, managed, pc, proton, wine
 from .catalog import BY_KEY, DIRECT_STORES
 from .install import SetupError, ensure_installed
 from .recipes import INSTALLERS
@@ -121,7 +121,7 @@ def session(runner: str, home: Path) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise SetupError("Another game is using this profile.") from exc
-        with _watch_inventory(runner, key):
+        with casc.session(runner, key, home), _watch_inventory(runner, key):
             command = prepare(runner, key, home)
             if not command:
                 return 0

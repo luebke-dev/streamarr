@@ -21,21 +21,35 @@ impl std::fmt::Display for IncompatibleRunner {
 
 impl std::error::Error for IncompatibleRunner {}
 
+fn supports(image: &bollard::models::ImageInspect, key: &str) -> bool {
+    image
+        .config
+        .as_ref()
+        .and_then(|c| c.labels.as_ref())
+        .and_then(|values| values.get(key))
+        .is_some_and(|v| v == "1")
+}
+
+pub(super) fn casc_runner(image: bollard::models::ImageInspect) -> Result<String> {
+    ensure!(
+        supports(&image, "dev.streamarr.installations.casc"),
+        IncompatibleRunner
+    );
+    image
+        .id
+        .filter(|s| super::docker::valid_digest(s))
+        .context("Missing image identity")
+}
+
 fn require_contract(
     image: &bollard::models::ImageInspect,
     proton: bool,
     private_data: bool,
 ) -> Result<()> {
-    let labels = image.config.as_ref().and_then(|c| c.labels.as_ref());
-    let supports = |key: &str| {
-        labels
-            .and_then(|values| values.get(key))
-            .is_some_and(|v| v == "1")
-    };
     ensure!(
-        supports("dev.streamarr.installations.version")
-            && (!proton || supports("dev.streamarr.installations.proton"))
-            && (!private_data || supports("dev.streamarr.installations.private-data")),
+        supports(image, "dev.streamarr.installations.version")
+            && (!proton || supports(image, "dev.streamarr.installations.proton"))
+            && (!private_data || supports(image, "dev.streamarr.installations.private-data")),
         IncompatibleRunner
     );
     Ok(())
@@ -348,6 +362,20 @@ mod tests {
             assert!(require_contract(&info, true, false).is_err());
             assert!(require_contract(&info, false, true).is_err());
         }
+    }
+
+    #[test]
+    fn casc_needs_its_own_contract_and_an_immutable_image_id() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let inspect = |id: &str, version: &str| {
+            serde_json::from_value(serde_json::json!({
+                "Id": id, "Config": {"Labels": {"dev.streamarr.installations.casc": version}}
+            }))
+            .unwrap()
+        };
+        assert!(casc_runner(inspect(&id, "0")).is_err());
+        assert!(casc_runner(inspect("latest", "1")).is_err());
+        assert_eq!(casc_runner(inspect(&id, "1")).unwrap(), id);
     }
 
     #[test]
