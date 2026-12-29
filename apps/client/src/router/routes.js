@@ -118,11 +118,15 @@ const routes = [
         component: () => import('src/features/account/history/ViewingHistoryPage.vue'),
         meta: { requiresAuth: true, pageTitle: 'viewingHistory.title' },
       },
-      {
-        path: '/membership',
-        component: () => import('src/features/account/membership/MembershipPage.vue'),
-        meta: { requiresAuth: true, pageTitle: 'membership.title' },
-      },
+      ...(process.env.STREAMARR_DISTRIBUTION !== 'play'
+        ? [
+            {
+              path: '/membership',
+              component: () => import('src/features/account/membership/MembershipPage.vue'),
+              meta: { requiresAuth: true, pageTitle: 'membership.title' },
+            },
+          ]
+        : []),
       {
         path: '/friends',
         component: () => import('src/features/account/social/FriendsPage.vue'),
@@ -328,24 +332,28 @@ const routes = [
         path: 'settings',
         component: () => import('src/features/admin/configuration/SettingsPage.vue'),
       },
-      {
-        path: 'packages',
-        component: () => import('src/features/admin/billing/PackagesPage.vue'),
-      },
-      {
-        path: 'packages/create',
-        meta: { pageTitle: 'adminPackages.createPackage' },
-        component: () => import('src/features/admin/billing/EditPackagePage.vue'),
-      },
-      {
-        path: 'packages/:guid/edit',
-        meta: { pageTitle: 'adminPackages.editPackage' },
-        component: () => import('src/features/admin/billing/EditPackagePage.vue'),
-      },
-      {
-        path: 'vouchers',
-        component: () => import('src/features/admin/billing/VouchersPage.vue'),
-      },
+      ...(process.env.STREAMARR_DISTRIBUTION !== 'play'
+        ? [
+            {
+              path: 'packages',
+              component: () => import('src/features/admin/billing/PackagesPage.vue'),
+            },
+            {
+              path: 'packages/create',
+              meta: { pageTitle: 'adminPackages.createPackage' },
+              component: () => import('src/features/admin/billing/EditPackagePage.vue'),
+            },
+            {
+              path: 'packages/:guid/edit',
+              meta: { pageTitle: 'adminPackages.editPackage' },
+              component: () => import('src/features/admin/billing/EditPackagePage.vue'),
+            },
+            {
+              path: 'vouchers',
+              component: () => import('src/features/admin/billing/VouchersPage.vue'),
+            },
+          ]
+        : []),
       {
         path: 'smart-collections',
         component: () => import('src/features/admin/collections/SmartCollectionsPage.vue'),

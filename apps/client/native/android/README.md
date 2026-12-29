@@ -4,7 +4,7 @@ The Capacitor app uses the shared Quasar frontend. Media3 plays films and episod
 
 ## Debug build
 
-From `apps/client`, use JDK 21, the Android SDK for API 35, build tools 34 and 35, Node 22 and Yarn Classic. Set ANDROID_HOME and JAVA_HOME before building.
+From `apps/client`, use JDK 21, the Android SDK for API 36, build tools 34 and 35, Node 22 and Yarn Classic. Set ANDROID_HOME and JAVA_HOME before building.
 
 ```sh
 yarn install --frozen-lockfile
@@ -16,7 +16,7 @@ cd src-capacitor/android
 
 The first `yarn build:android` generates the native project with the locked Capacitor version. Later builds sync the existing project. Neither step changes the dependency manifests or lockfiles.
 
-For Firebase and both container builds, see [Android push](../../../../docs/docs/developer-guide/android-push.md). The Capacitor sync hook runs `native/android/shell/prepare.sh`. Edit the source templates and the local `streamarr-player` plugin. Capacitor can regenerate the Android project.
+For the Direct and Firebase APKs and the separate Google Play bundle, see [Android builds](../../../../docs/docs/developer-guide/android-push.md#android-builds). Play uses Firebase and omits checkout. See [release signing and track selection](../../../../docs/docs/developer-guide/releases.md#google-play) before uploading. The Capacitor sync hook runs `native/android/shell/prepare.sh`. Edit the source templates and the local `streamarr-player` plugin. Capacitor can regenerate the Android project.
 
 Install the debug APK on a connected test device from src-capacitor/android. The Android application ID is `dev.luebke.streamarr`. Earlier previews used a different ID. Android installs this build alongside them and requires a fresh sign-in. Back up any local data before removing an older preview. Future updates require the same signing key and a compatible version code.
 

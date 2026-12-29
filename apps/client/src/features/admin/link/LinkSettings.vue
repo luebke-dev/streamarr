@@ -4,6 +4,7 @@
       <p>{{ t('setupGuide.linkServices') }}</p>
       <div class="text-caption text-grey-5">{{ t('setupGuide.linkChoice') }}</div>
       <q-btn
+        v-if="supportsBilling"
         flat
         dense
         no-caps
@@ -41,7 +42,7 @@
             <template v-if="!state.configured">
               <p>{{ t('cloud.configure') }}</p>
               <code>STREAMARR_CLOUD_URL</code>
-              <div class="q-mt-md">
+              <div v-if="supportsBilling" class="q-mt-md">
                 <q-btn
                   flat
                   no-caps
@@ -63,7 +64,7 @@
               </div>
               <p class="text-body2 q-mt-sm q-mb-none">{{ t('cloud.included') }}</p>
               <q-btn
-                v-if="!inSetup && state.account_url"
+                v-if="supportsBilling && !inSetup && state.account_url"
                 class="q-mt-sm q-mr-sm"
                 outline
                 no-caps
@@ -72,7 +73,7 @@
                 @click="openExternalUrl(state.account_url)"
               />
               <q-btn
-                v-if="!inSetup && state.billing_url"
+                v-if="supportsBilling && !inSetup && state.billing_url"
                 class="q-mt-sm"
                 outline
                 no-caps
@@ -83,7 +84,10 @@
             </template>
             <template v-else-if="!state.offline">
               <p class="text-grey-5">{{ t('cloud.intro') }}</p>
-              <div v-if="state.account_url" class="text-caption text-grey-5 cloud-value q-mb-sm">
+              <div
+                v-if="supportsBilling && state.account_url"
+                class="text-caption text-grey-5 cloud-value q-mb-sm"
+              >
                 {{ state.account_url }}
               </div>
               <q-btn
@@ -314,6 +318,7 @@
 </template>
 
 <script setup>
+import { supportsBilling } from 'src/platform/distribution'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import LinkBackups from './LinkBackups.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'

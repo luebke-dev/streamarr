@@ -1,18 +1,9 @@
 /**
  * The Android side of the Streamarr player.
  *
- * Versions are pinned to what Capacitor 7.6.x generates, because this module is compiled
- * inside a Capacitor app (`apps/client/src-capacitor/android`) and Gradle refuses a library
- * whose AGP or Kotlin version disagrees with the root build:
- *
- *   Capacitor 7.6.9 template → AGP 8.7.2, Gradle 8.11.1, Kotlin 1.9.25,
- *                              compileSdk 35, minSdk 23, JDK 21
- *
- * Media3 is pinned to 1.7.1 on purpose. 1.8.0 and later are built against compileSdk 36,
- * and the Capacitor 7 template still generates 35 — the build fails with an AAR metadata
- * check rather than anything readable. Moving to Media3 1.11.x is a two-step change:
- * bump `compileSdkVersion`/`targetSdkVersion` in the generated `variables.gradle` (and
- * check what targetSdk 36 changes at runtime) together with this version.
+ * The Capacitor sync hook aligns the generated root project with this plugin.
+ * Gradle 8.11.1, AGP 8.10.x and JDK 21 support API 36. Keep Media3 upgrades
+ * separate from target SDK changes so the player can be tested independently.
  *
  * The fallbacks below mirror the plugin template (`create-capacitor-plugin`), so the module
  * also builds standalone where no root project properties exist.
@@ -37,7 +28,7 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.7.3'
+        classpath 'com.android.tools.build:gradle:8.10.1'
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
     }
 }
@@ -53,10 +44,10 @@ android {
     sourceSets.debug.manifest.srcFile("src/${pushVariant}/AndroidManifest.xml")
     sourceSets.release.manifest.srcFile("src/${pushVariant}/AndroidManifest.xml")
     namespace "media.streamarr.player"
-    compileSdk project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 35
+    compileSdk project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36
     defaultConfig {
         minSdkVersion project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 23
-        targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 35
+        targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36
         versionCode 1
         versionName "0.1.0"
         // The keep rules travel with the AAR into the app's release build; without this

@@ -58,7 +58,11 @@ export default defineConfig((ctx) => {
         node: 'node20',
       },
 
-      env: { STREAMARR_VERSION: version, STREAMARR_SLOGAN: description },
+      env: {
+        STREAMARR_VERSION: version,
+        STREAMARR_SLOGAN: description,
+        STREAMARR_DISTRIBUTION: process.env.STREAMARR_DISTRIBUTION || 'standard',
+      },
       vueRouterMode: isTauri ? 'hash' : 'history', // available values: 'hash', 'history'
       // vueRouterBase,
       // vueDevtools,

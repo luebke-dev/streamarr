@@ -394,6 +394,8 @@ jobs:
       needs.installation.result == 'success' &&
       (github.ref_type == 'branch' || (needs.sign-desktop.result == 'success' && needs.sign-android.result == 'success'))
     needs: [installation, sign-desktop, sign-android]
+    outputs:
+      published: ${{ steps.release.outputs.published }}
     runs-on: ubuntu-latest
     concurrency:
       group: streamarr-publish-${{ github.ref_type }}
@@ -445,6 +447,7 @@ jobs:
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
           python3 tools/release/images.py --publish "$tags"
       - name: Generate release notes and publish the Compose files
+        id: release
         if: github.ref_type == 'tag' && steps.promote.outputs.tags != ''
         env:
           TAGS: ${{ steps.promote.outputs.tags }}
@@ -467,3 +470,78 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com signed/SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes-file release-notes.md "${flags[@]}" signed/*
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # Releases created with GITHUB_TOKEN don't fire a second release workflow.
+  # Use the same run and the exact bundle that was built alongside the APKs.
+  google-play:
+    needs: promote
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
+      needs.promote.result == 'success' && needs.promote.outputs.published == 'true' &&
+      ((contains(github.ref_name, '-beta.') && vars.PLAY_CLOSED_ENABLED == 'true') ||
+       (!contains(github.ref_name, '-beta.') && vars.PLAY_PRODUCTION_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+    environment: ${{ contains(github.ref_name, '-beta.') && 'play-closed' || 'play-production' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Require protected production approvals
+        if: "!contains(github.ref_name, '-beta.')"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/environments/play-production" |
+            jq -e 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: play-bundle
+          path: play
+      - name: Check the package, version and closed or production track
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o bundletool.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  bundletool.jar" | sha256sum -c
+          java -jar bundletool.jar validate --bundle=play/streamarr-play.aab
+          java -jar bundletool.jar dump manifest --bundle=play/streamarr-play.aab > play/manifest.xml
+          python3 -m tools.release.google_play check
+      - name: Sign with the Google Play upload key
+        env:
+          STORE: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/upload.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf %s "$STORE" | base64 --decode >"$keystore"
+          unset STORE
+          jarsigner -keystore "$keystore" -storepass:env STORE_PASSWORD \
+            -signedjar play/upload.aab play/streamarr-play.aab streamarr-upload
+          jarsigner -verify -strict -keystore "$keystore" -storepass:env STORE_PASSWORD \
+            play/upload.aab streamarr-upload
+      - id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+      - name: Submit the release to Google Play
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: python3 -m tools.release.google_play publish

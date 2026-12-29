@@ -1,3 +1,4 @@
+import { supportsBilling } from 'src/platform/distribution'
 import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/shared/api/client'
@@ -80,7 +81,7 @@ export const useSettingsStore = defineStore('settings', {
     isMusicEnabled: (state) => state.libraries.music,
     isBooksEnabled: (state) => state.libraries.books,
     isGamesEnabled: (state) => state.libraries.games,
-    isSubscriptionsEnabled: (state) => state.subscriptionsEnabled,
+    isSubscriptionsEnabled: (state) => supportsBilling && state.subscriptionsEnabled,
     isInvitesEnabled: (state) => state.invitesEnabled,
     isFriendsEnabled: (state) => state.friendsEnabled,
   },
@@ -204,6 +205,7 @@ export const useSettingsStore = defineStore('settings', {
     },
 
     async fetchSubscriptionSettings() {
+      if (!supportsBilling) return false
       return this._fetchFlag(
         'subscriptions',
         '/api/settings/subscriptions',
@@ -212,6 +214,7 @@ export const useSettingsStore = defineStore('settings', {
     },
 
     async updateSubscriptionSettings(enabled) {
+      if (!supportsBilling) return false
       return this._updateFlag(
         'subscriptions',
         '/api/settings/subscriptions',

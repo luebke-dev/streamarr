@@ -72,3 +72,22 @@ The image workflow calls the existing Android and desktop builds on version tags
 Review the tagged workflow and candidate before approving the separate `android-release` and `desktop-release` environments. The signing jobs run after installation tests and client builds. Android verifies the APK package and version, signs with apksigner and checks the signatures. The [desktop job](desktop-release.md#automatic-updates) verifies versioned package signatures and prepares the updater manifest. Release assets include detached [Sigstore bundles](../user-guide/desktop.md#installation) for the desktop packages and manifest, plus SHA-256 checksums. Both jobs must pass before a version tag is published.
 
 Before rolling back, check migrations and restore the matching database and keys if necessary. See [Compose recovery](../administration/updates.md).
+
+## Google Play
+
+The tag workflow also builds a separate [Android App Bundle](android-push.md#android-builds) for phones and tablets. It uses Firebase notifications and omits the subscription screens and external checkout. GitHub continues to distribute the Direct and Firebase APKs. Play submission is optional and starts only after the same run publishes a new GitHub release.
+
+| Git tag | Repository variable | GitHub environment | Play track |
+|---|---|---|---|
+| `vYYYY.M.PATCH-beta.N` | `PLAY_CLOSED_ENABLED` | `play-closed` | Closed testing (`alpha`) |
+| `vYYYY.M.PATCH` | `PLAY_PRODUCTION_ENABLED` | `play-production` | Production after approval |
+
+1. Create `dev.luebke.streamarr` in Play Console. Complete the app declarations, listing, tester group and first closed release there. Use [Play App Signing](https://developer.android.com/studio/publish/app-signing) with the existing Android app signing certificate to allow updates across channels. Export the encrypted signing key with Google's PEPK tool when prompted. Register a separate upload certificate. Verify both fingerprints in **App integrity**.
+2. Enable the [Android Publisher API](https://developers.google.com/android-publisher/getting_started). Invite dedicated service accounts with access limited to this app. Grant testing-track releases to the closed account. Keep production access on a separate account.
+3. Configure [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) for GitHub Actions. Restrict trust to the owning organization and repository IDs, the tag workflow in `.github/workflows/images.yml`, version tags and the corresponding environment. Give each identity access to its own service account. Set `PLAY_IDENTITY_PROVIDER` and `PLAY_SERVICE_ACCOUNT` in each GitHub environment.
+4. Limit both environments to protected release tags. Require a reviewer for `play-production`. Store the base64-encoded upload keystore as `PLAY_UPLOAD_KEYSTORE_BASE64` and the shared store and key password as `PLAY_UPLOAD_PASSWORD`. The alias is `streamarr-upload`. Keep the app signing key in the separate Android signing environment.
+5. Set the repository variable for the intended track to `true` when it is ready. Keep production disabled until Google grants [production access](https://support.google.com/googleplay/android-developer/answer/14151465). For a stable release, review the tag and bundle before approving the production job.
+
+The job validates the package, version, Firebase service and web assets, then signs with the upload key. It checks the uploaded digest and validates the edit before committing. An existing draft, a staged rollout, a newer version or a pending review stops publication. Resolve these in Play Console. A failed submission leaves the GitHub release intact. Check **Publishing overview** for Google's review status.
+
+Android reserves the final digit of the version code for corrections between tags. Tagged builds use zero. For a corrected manual upload, increment that digit with `STREAMARR_VERSION_CODE` and keep the same version name. Verify the resulting code in the bundle manifest before uploading.

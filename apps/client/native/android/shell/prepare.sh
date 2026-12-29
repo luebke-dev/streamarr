@@ -43,6 +43,17 @@ XML
 # Use the working tree for Kotlin sources and JVM tests, even with cached Yarn file dependencies.
 plugin=../../native/android/streamarr-player/android
 test -f "$1/$plugin/build.gradle"
+
+# Capacitor 7 generates an API 35 project. Align it with the player on
+# every sync, including existing checkouts. Reject unexpected templates.
+agp=$(sed -nE "s/.*'com.android.tools.build:gradle:([0-9.]+)'.*/\1/p" "$1/$plugin/build.gradle")
+test -n "$agp"
+sed -i -E "s/(com\.android\.tools\.build:gradle:)[0-9.]+/\1$agp/" "$1/build.gradle"
+grep -Fq "'com.android.tools.build:gradle:$agp'" "$1/build.gradle"
+for sdk in compileSdkVersion targetSdkVersion; do
+  sed -i "s/$sdk = 35$/$sdk = 36/" "$1/variables.gradle"
+  grep -Eq "^[[:space:]]*$sdk = 36$" "$1/variables.gradle"
+done
 sed -i "s|../node_modules/@streamarr/capacitor-player/android|$plugin|" "$1/capacitor.settings.gradle"
 grep -Fq "$plugin" "$1/capacitor.settings.gradle"
 cp "$assets/MainActivity.java" "$activity"

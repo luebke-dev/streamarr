@@ -12,7 +12,7 @@ The Streamarr API, Taskiq worker and scheduler must run the same code and use th
 
 The Android debug workflow tests and builds the direct APK on pull requests. On `main` it also builds the Firebase APK. Set the GitHub Actions secret `ANDROID_GOOGLE_SERVICES_JSON` to the raw Android client JSON for `dev.luebke.streamarr`. The workflow passes it through a BuildKit secret mount. The resulting app includes the client configuration. Keep the Firebase service account on the bridge host only.
 
-Pull request and branch builds use debug signing. When the [release workflow](releases.md#native-apps-and-rollback) calls the Android build on a version tag, it collects two unsigned release APKs. A separate job signs them with the same release key.
+Pull request and branch builds use debug signing. Version tags build two unsigned release APKs and a separate [Play bundle](releases.md#google-play). A signing job signs the APKs with the same release key. Google Play uses a dedicated upload key.
 
 From the repository root, build and extract the direct APK.
 
@@ -33,6 +33,17 @@ podman run --rm -v "$PWD/dist/apks:/out:Z" streamarr-firebase
 ```
 
 For [native development](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/android), run `yarn build:android` from `apps/client` after installing the locked dependencies in that directory and in `src-capacitor`. In `apps/client/src-capacitor/android` use `./gradlew -PstreamarrPush=direct :app:assembleDebug` or `./gradlew -PstreamarrPush=firebase :app:assembleDebug`. The latter needs the matching client configuration in the generated Android app directory for delivery. Without it, the debug build can exercise the fallback only.
+
+To build the unsigned Play bundle, supply the Android client configuration from a private file outside the checkout. The build disables subscription management and checkout even if the server advertises them.
+
+```sh
+podman build -t streamarr-play -f apps/client/Containerfile.android \
+  --build-arg STREAMARR_DISTRIBUTION=play --build-arg STREAMARR_PUSH=firebase \
+  --build-arg APK_BUILD=release \
+  --secret id=google_services,src="$HOME/.config/streamarr/google-services.json" apps/client
+mkdir -p dist/play
+podman run --rm --network none -v "$PWD/dist/play:/out:Z" streamarr-play
+```
 
 ## Verify delivery
 

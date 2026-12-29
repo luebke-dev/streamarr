@@ -1,4 +1,4 @@
-# Multi-stage Android APK build for streamarr.media
+# Android APKs and the separate Google Play bundle.
 # Usage: podman build -f Containerfile.android -t streamarr-android .
 # Extract APK: podman run --rm -v $(pwd)/dist:/out streamarr-android
 
@@ -14,7 +14,8 @@ COPY . .
 RUN yarn install --frozen-lockfile && cd src-capacitor && yarn install --frozen-lockfile
 
 # Create the Android project with the installed platform before Quasar syncs it.
-RUN yarn build:android
+ARG STREAMARR_DISTRIBUTION=standard
+RUN case "$STREAMARR_DISTRIBUTION" in standard|play) yarn build:android;; *) exit 2;; esac
 
 # Stage 2: Android SDK + Gradle build
 FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS android-build
@@ -38,7 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN yes | sdkmanager --licenses > /dev/null 2>&1 && \
     sdkmanager \
         "platform-tools" \
-        "platforms;android-35" \
+        "platforms;android-36" \
         "build-tools;35.0.0" "build-tools;34.0.0"
 
 # Capacitor sync has already generated the Android project and applied prepare.sh.
@@ -48,19 +49,26 @@ COPY --from=quasar-build /app/native/android /app/native/android
 WORKDIR /app/src-capacitor/android
 ARG STREAMARR_PUSH=direct
 ARG APK_BUILD=debug
+ARG STREAMARR_DISTRIBUTION=standard
 RUN --mount=type=secret,id=google_services,target=/app/src-capacitor/android/app/google-services.json \
     if [ "$STREAMARR_PUSH" = firebase ]; then test -s app/google-services.json || exit 1; fi && \
     grep -Fq '../../native/android/streamarr-player/android' capacitor.settings.gradle && \
     chmod +x gradlew && \
-    case "$APK_BUILD" in debug) task=assembleDebug;; release) task=assembleRelease;; *) exit 2;; esac && \
-    ./gradlew -PstreamarrPush="$STREAMARR_PUSH" :streamarr-capacitor-player:testDebugUnitTest "$task" --no-daemon && \
-    cp app/build/outputs/apk/"$APK_BUILD"/app-*.apk /tmp/client.apk
+    case "$STREAMARR_DISTRIBUTION/$APK_BUILD/$STREAMARR_PUSH" in \
+        standard/debug/direct|standard/debug/firebase) task=assembleDebug;; \
+        standard/release/direct|standard/release/firebase) task=assembleRelease;; \
+        play/release/firebase) task=bundleRelease;; \
+        *) exit 2;; \
+    esac && \
+    ./gradlew -PstreamarrPush="$STREAMARR_PUSH" :streamarr-capacitor-player:testDebugUnitTest ":app:$task" --no-daemon && \
+    mkdir /artifacts && \
+    if [ "$STREAMARR_DISTRIBUTION" = play ]; then \
+        cp app/build/outputs/bundle/release/app-release.aab /artifacts/streamarr-play.aab; \
+    else \
+        cp app/build/outputs/apk/"$APK_BUILD"/app-*.apk "/artifacts/streamarr-$STREAMARR_PUSH.apk"; \
+    fi
 
-# Stage 3: Extract APK
+# Stage 3: Export a single unsigned release artifact or debug APK.
 FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
-ARG STREAMARR_PUSH=direct
-
-COPY --from=android-build /tmp/client.apk /apk/streamarr-${STREAMARR_PUSH}.apk
-
-# Default: copy APK to /out volume
-CMD ["sh", "-c", "cp /apk/*.apk /out/ && echo 'APK copied to /out/' && ls -lh /out/*.apk"]
+COPY --from=android-build /artifacts/ /artifacts/
+CMD ["sh", "-c", "cp /artifacts/* /out/ && ls -lh /artifacts/"]

@@ -132,7 +132,7 @@
       "automerge": false
     },
     {
-      "description": "Keep the player on Capacitor 7's compileSdk 35 and Kotlin 1.9 until the host upgrades.",
+      "description": "Keep AndroidX Core compatible with the player’s Kotlin 1.9 compiler.",
       "matchManagers": [
         "gradle"
       ],
@@ -142,14 +142,14 @@
       "allowedVersions": "<1.17.0"
     },
     {
-      "description": "Keep the Android plugin aligned with the generated Capacitor 7 build.",
+      "description": "AGP 8.10 supports API 36 with the Gradle 8.11.1 wrapper used by Capacitor 7.",
       "matchManagers": [
         "gradle"
       ],
       "matchPackageNames": [
         "com.android.tools.build:gradle"
       ],
-      "allowedVersions": "<8.8.0"
+      "allowedVersions": "<8.11.0"
     },
     {
       "description": "Supported Python versions are a runtime contract shared by the images, CI and documentation.",

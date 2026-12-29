@@ -27,7 +27,8 @@ android {
         def patch = parts.group(3).toInteger()
         // Reserve 01..99 for betas and 100 for the final build.
         def sequence = parts.group(4)?.toInteger() ?: 100
-        def code = ((year - 2000) * 100 + month) * 10000 + patch * 100 + sequence
+        // The last digit leaves room for store corrections between two tags.
+        def code = (((year - 2000) * 100 + month) * 10000 + patch * 100 + sequence) * 10
         versionName name
         versionCode (System.getenv("STREAMARR_VERSION_CODE")?.toInteger() ?: code)
     }

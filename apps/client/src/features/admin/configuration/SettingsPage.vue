@@ -133,6 +133,7 @@
 </template>
 
 <script setup>
+import { supportsBilling } from 'src/platform/distribution'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { computed, ref, reactive, onMounted, defineAsyncComponent } from 'vue'
 import SettingsSections from './SettingsSections.vue'
@@ -209,7 +210,15 @@ function flag(name, load, save) {
 const features = [
   flag('invites', settings.fetchInviteSettings, settings.updateInviteSettings),
   flag('friends', settings.fetchFriendsSettings, settings.updateFriendsSettings),
-  flag('subscriptions', settings.fetchSubscriptionSettings, settings.updateSubscriptionSettings),
+  ...(supportsBilling
+    ? [
+        flag(
+          'subscriptions',
+          settings.fetchSubscriptionSettings,
+          settings.updateSubscriptionSettings,
+        ),
+      ]
+    : []),
 ]
 async function loadFlag(item) {
   pending.add(item.name)

@@ -1,4 +1,4 @@
-name: Android debug builds
+name: Android builds
 
 on:
   push:
@@ -32,31 +32,47 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        push: ${{ fromJSON((github.ref == 'refs/heads/main' || github.ref_type == 'tag') && github.event_name != 'pull_request' && '["direct","firebase"]' || '["direct"]') }}
+        variant: >-
+          ${{ fromJSON(github.ref_type == 'tag' && '["direct","firebase","play"]' ||
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && '["direct","firebase"]' ||
+          '["direct"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Test and build Android client
         env:
-          PUSH_MODE: ${{ matrix.push }}
-          GOOGLE_SERVICES_JSON: ${{ matrix.push == 'firebase' && secrets.ANDROID_GOOGLE_SERVICES_JSON || '' }}
+          VARIANT: ${{ matrix.variant }}
+          GOOGLE_SERVICES_JSON: ${{ matrix.variant != 'direct' && secrets.ANDROID_GOOGLE_SERVICES_JSON || '' }}
         run: |
           set -euo pipefail
+          PUSH_MODE="$VARIANT"
           args=()
+          if [[ $VARIANT == play ]]; then
+            PUSH_MODE=firebase
+            args+=(--build-arg STREAMARR_DISTRIBUTION=play)
+          fi
           if [[ $PUSH_MODE == firebase ]]; then
             test -n "$GOOGLE_SERVICES_JSON"
             args+=(--secret id=google_services,env=GOOGLE_SERVICES_JSON)
           fi
-          docker build -f apps/client/Containerfile.android -t "streamarr-$PUSH_MODE" \
+          docker build -f apps/client/Containerfile.android -t "streamarr-$VARIANT" \
             --build-arg STREAMARR_PUSH="$PUSH_MODE" --build-arg APK_BUILD="$APK_BUILD" "${args[@]}" apps/client
-      - name: Extract APK
+      - name: Extract Android artifacts
         run: |
           mkdir -p dist
-          docker run --rm --network none -v "$PWD/dist:/out" streamarr-${{ matrix.push }}
+          docker run --rm --network none -v "$PWD/dist:/out" streamarr-${{ matrix.variant }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.variant != 'play'
         with:
-          name: streamarr-${{ matrix.push }}-${{ github.ref_type == 'tag' && 'unsigned' || 'debug' }}
-          path: dist/streamarr-${{ matrix.push }}.apk
+          name: streamarr-${{ matrix.variant }}-${{ github.ref_type == 'tag' && 'unsigned' || 'debug' }}
+          path: dist/streamarr-${{ matrix.variant }}.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref_type == 'tag' && matrix.variant == 'play'
+        with:
+          name: play-bundle
+          path: dist/streamarr-play.aab
           if-no-files-found: error
           retention-days: 7
