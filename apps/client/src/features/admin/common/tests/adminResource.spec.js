@@ -1,7 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import * as overlays from 'src/features/admin/overlays/overlayService'
 import * as smart from 'src/features/admin/collections/smartCollectionService'
-import * as mass from 'src/features/admin/collections/massOperationService'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
 vi.mock('src/shared/api/client', () => ({ api }))
@@ -9,7 +8,6 @@ vi.mock('src/shared/api/client', () => ({ api }))
 it.each([
   [overlays, 'OverlayTemplate', '/api/overlays'],
   [smart, 'SmartCollection', '/api/smart-collections'],
-  [mass, 'MassOperation', '/api/mass-operations'],
 ])('preserves the $1 editor contract', async (service, name, base) => {
   const data = { name: 'test' }
   api.get.mockResolvedValueOnce({ data: [data] })

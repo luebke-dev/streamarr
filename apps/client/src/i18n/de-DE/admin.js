@@ -38,7 +38,6 @@ export default {
     packages: 'Abo-Pakete',
     vouchers: 'Gutscheine',
     smartCollections: 'Smart Collections',
-    massOperations: 'Massen-Operationen',
   },
   // Admin Settings Page
   adminSettings: {

@@ -60,7 +60,7 @@ With a limit, unrated movies, series and games need approval. Episodes use their
 
 Check the ratings in your catalog before enabling a limit. For games imported from IGDB, Streamarr uses the USK age when available, then PEGI. A review score is never an age rating. A local game without a matched rating needs an administrator's decision.
 
-Open a movie, show, episode or game, open its administration panel, choose **Minimum age for this title** and save. This local age takes precedence when refreshing metadata. Choose **No individual rating** to clear the override and let the next update import a rating again. Use [mass operations](smart-collections.md) to work on several items.
+Open the administration panel for a movie, show, episode or game, choose **Minimum age for this title** and save. This local age takes precedence when refreshing metadata. Choose **No individual rating** to clear the override and let the next update import a rating again.
 
 ### Title rules
 

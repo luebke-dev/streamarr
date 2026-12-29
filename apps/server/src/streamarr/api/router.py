@@ -16,9 +16,6 @@ from streamarr.modules.auth.routes.api_keys import router as api_keys_router
 from streamarr.modules.auth.routes.auth import router as auth_router
 from streamarr.modules.auth.routes.sessions import router as sessions_router
 from streamarr.modules.automation.routes.assistant import router as assistant_router
-from streamarr.modules.automation.routes.mass_operations import (
-    router as mass_operations_router,
-)
 from streamarr.modules.billing.routes.subscriptions import (
     router as subscriptions_router,
 )
@@ -210,18 +207,13 @@ router.include_router(
 
 router.include_router(webhooks_router, prefix="/webhooks", tags=["webhooks"])
 
-# Smart-collection / overlay / mass-operation admin APIs
+# Smart collections and poster overlays
 router.include_router(
     smart_collections_router,
     prefix="/smart-collections",
     tags=["smart-collections"],
 )
 router.include_router(overlays_router, prefix="/overlays", tags=["overlays"])
-router.include_router(
-    mass_operations_router,
-    prefix="/mass-operations",
-    tags=["mass-operations"],
-)
 
 # WebSocket endpoint (no additional prefix, will be /api/ws)
 router.include_router(ws_router, tags=["websocket"])

@@ -360,10 +360,6 @@ const routes = [
         component: () => import('src/features/admin/collections/SmartCollectionsPage.vue'),
       },
       {
-        path: 'mass-operations',
-        component: () => import('src/features/admin/collections/MassOperationsPage.vue'),
-      },
-      {
         path: 'coordinator',
         name: 'admin-coordinator',
         component: () => import('src/features/admin/coordinator/CoordinatorPage.vue'),

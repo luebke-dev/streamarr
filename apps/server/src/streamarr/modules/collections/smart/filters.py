@@ -1,15 +1,7 @@
-"""Filter DSL for smart collections (and mass-operations).
+"""Filter smart collection candidates after matching them to local media.
 
-Filters apply *after* refs have been resolved to local ``MediaItem``
-rows. The DSL is intentionally flat (no AND/OR boolean tree for MVP) —
-each top-level key combines with AND semantics. Filters are evaluated
-in Python over the resolved item set, which is bounded by the rule's
-``item_limit`` (≤ a few hundred items per run in practice).
-
-Mass-operations need to *select* matching items rather than filter an
-already-resolved set, so the same DSL is translated to SQL by
-``apply_media_filters_to_query``. The keys map 1:1; behaviour matches
-the in-memory version on every overlapping field.
+An item must satisfy every configured filter. The rule's ``item_limit``
+bounds the set evaluated in memory.
 
 Supported keys (all optional):
 
@@ -34,10 +26,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Select, exists, extract, func, select
-
-from streamarr.modules.media.models.genre import Genre
-from streamarr.modules.media.models.media import MediaItem, media_genre_table
+from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.metadata.providers.list_sources import ExternalRef
 
 
@@ -163,69 +152,3 @@ def _as_str_set(value: Any) -> set[str]:
 
 def _as_lower_set(value: Any) -> set[str]:
     return {v.lower() for v in _as_str_set(value)}
-
-
-# ---------------------------------------------------------------------------
-# SQL translation (used by mass operations)
-# ---------------------------------------------------------------------------
-
-
-def apply_media_filters_to_query(
-    stmt: Select,
-    filters: dict[str, Any] | None,
-) -> Select:
-    """Translate the filter DSL to SQL ``WHERE`` clauses on ``MediaItem``.
-
-    Only the keys that map cleanly to columns are honoured. Keys that
-    require provider-level data (``min_rating`` / ``language``) are
-    ignored here — mass operations only see local items.
-
-    Supported keys:
-      * ``media_type_in``           — list[str] (e.g. ["MOVIES", "SHOWS"])
-      * ``min_year`` / ``max_year`` — int (from ``release_date``)
-      * ``min_age`` / ``max_age``   — int
-      * ``availability``            — list[str]
-      * ``genre_in`` / ``genre_not_in`` — list[str], case-insensitive
-      * ``require_files``           — bool, ``EXISTS`` on ``media_file``
-    """
-    if not filters:
-        return stmt
-
-    if media_types := _as_str_set(filters.get("media_type_in")):
-        stmt = stmt.where(MediaItem.media_type.in_(media_types))
-    if (min_year := _as_int(filters.get("min_year"))) is not None:
-        stmt = stmt.where(
-            extract("year", MediaItem.release_date) >= min_year
-        )
-    if (max_year := _as_int(filters.get("max_year"))) is not None:
-        stmt = stmt.where(
-            extract("year", MediaItem.release_date) <= max_year
-        )
-    if (min_age := _as_int(filters.get("min_age"))) is not None:
-        stmt = stmt.where(MediaItem.min_age >= min_age)
-    if (max_age := _as_int(filters.get("max_age"))) is not None:
-        stmt = stmt.where(MediaItem.min_age <= max_age)
-    if availability := _as_str_set(filters.get("availability")):
-        stmt = stmt.where(MediaItem.availability_status.in_(availability))
-    if genre_in := _as_lower_set(filters.get("genre_in")):
-        # MediaItem has matching Genre via media_genre_table.
-        sub = (
-            select(media_genre_table.c.media_item_guid)
-            .join(Genre, Genre.id == media_genre_table.c.genre_id)
-            .where(func.lower(Genre.name).in_(genre_in))
-        ).subquery()
-        stmt = stmt.where(MediaItem.guid.in_(select(sub.c.media_item_guid)))
-    if genre_not_in := _as_lower_set(filters.get("genre_not_in")):
-        sub = (
-            select(media_genre_table.c.media_item_guid)
-            .join(Genre, Genre.id == media_genre_table.c.genre_id)
-            .where(func.lower(Genre.name).in_(genre_not_in))
-        ).subquery()
-        stmt = stmt.where(MediaItem.guid.notin_(select(sub.c.media_item_guid)))
-    if filters.get("require_files"):
-        from streamarr.modules.media.models.media import MediaFile
-
-        stmt = stmt.where(
-            exists().where(MediaFile.media_item_guid == MediaItem.guid)
-        )
-    return stmt

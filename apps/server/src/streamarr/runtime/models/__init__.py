@@ -57,9 +57,6 @@ __all__ = [
     "OverlayMediaScope",
     "OverlayTarget",
     "OverlayTemplate",
-    "MassOperationRule",
-    "MassOperationRun",
-    "MassOperationRunStatus",
     "SmartCollectionMediaType",
     "SmartCollectionRule",
     "SmartCollectionRun",
@@ -106,11 +103,6 @@ from streamarr.modules.auth.models.api_key import ApiKey
 from streamarr.modules.automation.models.assistant import (
     AssistantSettings,
     DescriptionJob,
-)
-from streamarr.modules.automation.models.mass_operation import (
-    MassOperationRule,
-    MassOperationRun,
-    MassOperationRunStatus,
 )
 from streamarr.modules.billing.models.subscription import (
     PaymentHistory,

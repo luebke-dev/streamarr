@@ -38,7 +38,6 @@ export default {
     packages: 'Subscription Packages',
     vouchers: 'Vouchers',
     smartCollections: 'Smart Collections',
-    massOperations: 'Mass Operations',
   },
   // Admin Settings Page
   adminSettings: {

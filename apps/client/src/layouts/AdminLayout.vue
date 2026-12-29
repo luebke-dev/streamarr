@@ -195,11 +195,6 @@ const groups = [
       { to: '/admin/issues', label: 'acquisition.issues', icon: 'mdi-flag-outline' },
       { to: '/admin/lists', label: 'adminMenu.lists', icon: 'mdi-format-list-bulleted' },
       { to: '/admin/smart-collections', label: 'adminMenu.smartCollections', icon: 'mdi-auto-fix' },
-      {
-        to: '/admin/mass-operations',
-        label: 'adminMenu.massOperations',
-        icon: 'mdi-pencil-box-multiple',
-      },
     ],
   },
   {

@@ -16,7 +16,6 @@ from streamarr.modules.metadata.providers.list_sources import (
     ListSourceMediaType,
     source_class,
 )
-from streamarr.modules.automation.schemas.mass_operation import _MassOperationCommon  # noqa: F401
 from streamarr.modules.artwork.schemas.overlay import OverlayTemplateCreate
 from streamarr.modules.collections.schemas.smart_collection import SmartCollectionCreate
 from streamarr.modules.collections.smart import builder_types

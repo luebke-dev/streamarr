@@ -13,7 +13,6 @@ src/streamarr/modules/libraries/types/movies.py
 src/streamarr/modules/libraries/types/shows.py
 src/streamarr/infrastructure/messaging/tick_lock.py
 src/streamarr/modules/acquisition/jobs/rss_sync.py
-src/streamarr/modules/automation/jobs/mass_operation.py
 src/streamarr/modules/collections/jobs/smart_collection.py
 src/streamarr/modules/acquisition/jobs/upgrade_scan.py
 src/streamarr/modules/acquisition/queries.py

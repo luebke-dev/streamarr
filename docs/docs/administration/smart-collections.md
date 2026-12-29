@@ -4,7 +4,7 @@ description: Build automatic Streamarr collections using library rules and exter
 
 # Smart Collections & Overlays
 
-Use **Smart Collections** to populate lists, **Poster Overlays** to add badges to artwork and **Mass Operations** to edit matching metadata. These actions have different scopes. Start with a narrow filter and review a preview or dry run when available.
+Use **Smart Collections** to populate lists automatically and **Poster Overlays** to add badges to artwork. Start with a narrow filter and check which titles appear in the list.
 
 ## Smart Collections
 
@@ -88,20 +88,6 @@ With `STREAMARR_ARTWORK_CACHE_ENABLED=true` (the Compose default), the server sh
 Android and browsers reuse images through their HTTP cache. Authenticated overlay responses are private and vary by authorization. A queued overlay can replace the fallback after 15 seconds. Other overlay responses may be reused for ten minutes.
 
 The local metadata cache uses IndexedDB and separates servers, accounts and interface languages. While signed in, the client syncs metadata for every accessible server file and its parent titles, subject to available device storage. It checks 16 version hashes on startup, reconnection, foregrounding and every 15 minutes while visible. Only changed ranges are fetched. A separate 32 MiB budget applies to transient API responses, with a 2 MiB limit per response. Series hierarchies, album tracks and person credits are fresh for five minutes and can be displayed during a background refresh for up to 24 hours. Details can show a cached preview while the app checks current files, releases and availability. Signing out clears cached metadata. Android uses the catalogue for descriptions and episode labels and saves small covers for downloads. Only permitted, unexpired files downloaded to that device can play offline. The catalogue itself grants no playback rights.
-
-## Mass Operations
-
-Open **Administration → Mass Operations → Add rule**. Select a narrow set of items by type, year, age, availability, genre or file presence. Each rule applies one change.
-
-| Action | Effect |
-|--------|--------|
-| Set genres | Add to or replace an item's genres |
-| Set parental rating | Override `min_age` |
-| Set availability | Override availability status |
-| Set description / poster URL | Override the field |
-| Clear a field | Blank description, tagline, artwork paths, content rating, or `min_age` |
-
-Leave the schedule empty for manual runs or enter a cron schedule. Use **Dry run** first. Review the counts and sample item GUIDs, then apply from the result or choose **Run now** when ready.
 
 ## All Lists
 

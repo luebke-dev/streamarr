@@ -254,9 +254,7 @@ import {
   updateSmartCollection,
 } from 'src/features/admin/collections/smartCollectionService'
 
-// Filter DSL exposed as a static schema (no backend round-trip needed —
-// it doesn't change without code release). Mirrors filter_resolved &
-// apply_media_filters_to_query in backend/smart_collections/filters.py.
+// Keep these fields in sync with filter_resolved in modules/collections/smart/filters.py.
 const filterSchema = {
   min_rating: { type: 'integer', hint: '0–10 (TMDb vote_average)' },
   max_rating: { type: 'integer', hint: '0–10' },
