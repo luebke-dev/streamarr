@@ -3,11 +3,13 @@
 set -euo pipefail
 
 format=${1:?expected deb, appimage or flatpak}
-sandbox=$(mktemp -d)
-trap 'rm -rf -- "$sandbox"' EXIT
+# The document portal can still be unmounting XDG_RUNTIME_DIR/doc when the
+# GUI exits. Let the disposable runner clean up its temp directory afterwards.
+# Flatpak creates additional Unix sockets below this path. Keep it short.
+sandbox=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/test.XXXXXX")
 export GDK_BACKEND=x11 NO_AT_BRIDGE=1
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
-export HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox/runtime"
+export HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox/run"
 export XDG_CONFIG_HOME="$sandbox/.config" XDG_CACHE_HOME="$sandbox/.cache"
 export XDG_DATA_HOME="$sandbox/.local/share"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
