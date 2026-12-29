@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker, worker_task
@@ -352,6 +353,23 @@ async def _refresh_provider(db, media_type):
     return None, None
 
 
+async def _refresh_artist(db: AsyncSession, item: MediaItem) -> None:
+    from streamarr.modules.libraries.services.music_collection import children_changed
+    from streamarr.modules.search.services.search import SearchService
+
+    guid = item.guid
+    service = SearchService(db)
+    updated: bool | None = False
+    try:
+        async with asyncio.timeout(90):
+            updated = await service.refresh_artist(item)
+    finally:
+        await service.close()
+        # A concurrent import owns the notification when it holds the artist lock.
+        if updated is not None:
+            await children_changed(guid, discography_updated=updated)
+
+
 @broker.task(task_name="streamarr.worker:refresh_media_item_metadata")
 async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
     """Own the worker session and provider lifecycle for one metadata refresh."""
@@ -370,29 +388,17 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
             if not item:
                 logger.warning("Media item %s not found", guid)
                 return
-            if item.media_type != MediaType.ARTISTS:
-                refreshed_guid = guid
-            if item.media_type == MediaType.GAMES:
-                if not any(ref.provider == "igdb" for ref in item.external_ids):
-                    await db.rollback()
-                    result = await identify_games([guid], dry_run=False)
-                    refreshed = bool(result["saved"])
-                    return
             if item.media_type == MediaType.ARTISTS:
-                from streamarr.modules.libraries.services.music_collection import (
-                    children_changed,
-                )
-                from streamarr.modules.search.services.search import SearchService
+                await _refresh_artist(db, item)
+                return
 
-                service = SearchService(db)
-                updated: bool | None = False
-                try:
-                    async with asyncio.timeout(90):
-                        updated = await service.refresh_artist(item)
-                finally:
-                    await service.close()
-                    if updated is not None:
-                        await children_changed(guid, discography_updated=updated)
+            refreshed_guid = guid
+            if item.media_type == MediaType.GAMES and not any(
+                ref.provider == "igdb" for ref in item.external_ids
+            ):
+                await db.rollback()
+                result = await identify_games([guid], dry_run=False)
+                refreshed = bool(result["saved"])
                 return
             metadata_plugin, provider = await _refresh_provider(db, item.media_type)
             if not metadata_plugin:

@@ -488,6 +488,10 @@ class MetadataService:
         """Refresh linked games. Partial trending records may only fill missing fields."""
         from streamarr.modules.media.services.media import MediaService
 
+        extra_fields: tuple[str, ...] = ("slug", "igdb_edition_of", "igdb_search_names")
+        if refresh:
+            extra_fields += EXTRA_FIELDS[MediaType.GAMES]
+
         genres = {}
         for item, metadata in entries:
             locked = metadata_locks(item)
@@ -503,14 +507,10 @@ class MetadataService:
                 metadata = replace(metadata, original_title=metadata.title)
             self._apply_normalized(item, metadata, missing_only=not refresh)
             extra = dict(item.extra_data or {})
-            for name in ("slug", "igdb_edition_of", "igdb_search_names"):
+            for name in extra_fields:
                 key = "igdb_slug" if name == "slug" else name
                 if key not in locked and (value := metadata.extra.get(name)):
                     extra[key] = value
-            if refresh:
-                for key in EXTRA_FIELDS[MediaType.GAMES]:
-                    if key not in locked and (value := metadata.extra.get(key)):
-                        extra[key] = value
             item.extra_data = extra
             if "genres" not in locked:
                 genres[item.guid] = {
