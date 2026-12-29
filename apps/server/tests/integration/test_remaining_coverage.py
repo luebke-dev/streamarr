@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # ==========================================================================
-# Shows Plugin (src/streamarr/plugins/shows/__init__.py)
+# Shows library plugin
 # ==========================================================================
 
 
@@ -777,7 +777,7 @@ class TestParsePartialDate:
 
 
 # ==========================================================================
-# Web (src/streamarr/web.py)
+# FastAPI application
 # ==========================================================================
 
 

@@ -60,10 +60,22 @@ async def _worker_ready(_state: TaskiqState) -> None:
     _state.metrics_server = serve_metrics()
 
 
-@broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
-async def _worker_stopped(_state: TaskiqState) -> None:
+async def _close_pools() -> None:
     from streamarr.core.database import sessionmanager
     from streamarr.infrastructure.cache.redis_client import close_redis
+
+    await asyncio.gather(close_redis(), sessionmanager.close())
+
+
+@broker.on_event(TaskiqEvents.CLIENT_SHUTDOWN)
+async def _scheduler_stopped(_state: TaskiqState) -> None:
+    # Other producers share their pools with the enclosing application.
+    if broker.is_scheduler_process:
+        await _close_pools()
+
+
+@broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
+async def _worker_stopped(_state: TaskiqState) -> None:
     from streamarr.modules.settings.services.store import stop_settings_invalidator
 
     WORKER_UP.set(0)
@@ -76,7 +88,7 @@ async def _worker_stopped(_state: TaskiqState) -> None:
         task.cancel()
     await asyncio.gather(*watchers, return_exceptions=True)
     await stop_settings_invalidator()
-    await asyncio.gather(close_redis(), sessionmanager.close())
+    await _close_pools()
     if os.getenv("PROMETHEUS_MULTIPROC_DIR"):
         multiprocess.mark_process_dead(os.getpid())
     elif server := getattr(_state, "metrics_server", None):

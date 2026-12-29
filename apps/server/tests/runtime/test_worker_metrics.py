@@ -86,6 +86,26 @@ async def test_worker_closes_monitor_and_subscriber_before_pools(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_scheduler_closes_pools_but_other_producers_leave_them_open(monkeypatch):
+    from streamarr.core import database
+    from streamarr.infrastructure.cache import redis_client
+    from streamarr.runtime.tasks import broker, scheduler
+
+    pools = [AsyncMock(), AsyncMock()]
+    monkeypatch.setattr(database.sessionmanager, "close", pools[0])
+    monkeypatch.setattr(redis_client, "close_redis", pools[1])
+
+    await broker.shutdown()
+    for pool in pools:
+        pool.assert_not_awaited()
+
+    monkeypatch.setattr(broker, "is_scheduler_process", True)
+    await scheduler.shutdown()
+    for pool in pools:
+        pool.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_one_watcher_per_worker_pool(monkeypatch):
     from types import SimpleNamespace
 
