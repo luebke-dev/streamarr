@@ -256,15 +256,16 @@ jobs:
 
 
   # ── Installable bundles ──
-  # Building the packages is the point: a bundling configuration that no one runs rots
-  # silently. The `.deb` gets built *and installed* into the runner, which is the closest
-  # thing to a real installation available without a VM.
+  # Produce all Linux packages from one build. The Flatpak job reuses the
+  # unpatched standalone executable with its own GNOME runtime and media stack.
   bundles:
     name: Bundles (Linux)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: System dependencies
         run: |
@@ -282,6 +283,19 @@ jobs:
             rpm \
             libmpv-dev \
             libsdl2-dev \
+            patchelf \
+            desktop-file-utils \
+            libfuse2t64 \
+            squashfs-tools \
+            gstreamer1.0-tools \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-libav \
+            gstreamer1.0-gl \
+            gstreamer1.0-nice \
+            gstreamer1.0-pulseaudio \
+            gstreamer1.0-x \
             libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev \
             libgstreamer-plugins-bad1.0-dev
@@ -306,7 +320,9 @@ jobs:
       - name: Build the native Linux app
         working-directory: apps/client
         run: npx tauri build --no-bundle
-      - name: Prepare Debian, RPM and standalone updates
+      - name: Prepare Debian, RPM, AppImage and standalone updates
+        env:
+          NO_STRIP: "1"
         run: python3 -m tools.release.linux
       - name: Inspect the .deb
         run: |
@@ -345,39 +361,13 @@ jobs:
             echo "::error::Doppelte Abhängigkeiten im Paket: $depends"
             exit 1
           fi
-      - name: Install the .deb and run it
+      - name: Launch the installed DEB and the extracted AppImage
         run: |
           set -euo pipefail
-          # `apt-get install -y ./file.deb` resolves the dependencies from the archive.
-          sudo apt-get install -y ./apps/client/src-tauri/target/release/bundle/deb/*.deb
-          # The binary must be where the package says, and it must start. A missing mpv
-          # is expected on the runner and does not stop the app from reaching its window.
-          command -v Streamarr
-          sudo apt-get install -y xvfb dbus-daemon
-          # Give the single-instance plugin a session bus and WebKit a software display.
-          export GDK_BACKEND=x11 NO_AT_BRIDGE=1
-          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
-          sandbox=$(mktemp -d)
-          export HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox/runtime"
-          export XDG_CONFIG_HOME="$sandbox/.config" XDG_CACHE_HOME="$sandbox/.cache"
-          export XDG_DATA_HOME="$sandbox/.local/share"
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-
-          status=0
-          timeout -k 5 45 xvfb-run -a dbus-run-session -- Streamarr > "$sandbox/app.log" 2>&1 || status=$?
-          cat "$sandbox/app.log"
-          applog="$XDG_DATA_HOME/media.streamarr.desktop/logs/streamarr-desktop.log"
-          if [ -f "$applog" ]; then cat "$applog"; fi
-          # A GUI must stay alive until timeout and complete first-run setup.
-          if [ "$status" -ne 124 ]; then
-            echo "::error::Die installierte App endete mit Status $status."
-            exit 1
-          fi
-          if ! grep -q 'Konfiguration:' "$sandbox/app.log" "$applog" 2>/dev/null; then
-            echo "::error::Die App hat ihre Konfiguration nicht gelesen."
-            exit 1
-          fi
-          test -s "$XDG_CONFIG_HOME/media.streamarr.desktop/profiles.json"
+          tauri=apps/client/src-tauri
+          sudo apt-get install -y xvfb xauth dbus-daemon ./$tauri/target/release/bundle/deb/*.deb
+          "$tauri/scripts/check_linux_launch.sh" deb
+          "$tauri/scripts/check_linux_launch.sh" appimage "$tauri"/target/release/bundle/appimage/*.AppImage
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -387,7 +377,39 @@ jobs:
           path: |
             apps/client/src-tauri/target/release/bundle/deb/*.deb
             apps/client/src-tauri/target/release/bundle/rpm/*.rpm
+            apps/client/src-tauri/target/release/bundle/appimage/*.AppImage
             apps/client/src-tauri/target/release/bundle/portable/*_linux-x86_64
+
+  flatpak:
+    name: Bundle (Flatpak)
+    needs: bundles
+    # Flatpak 1.16+ supports game controllers without giving access to all devices.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: streamarr-linux
+          path: builds/streamarr-linux
+      - name: Install the GNOME runtime and SDK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder xvfb xauth dbus-daemon
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install --noninteractive -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+      - name: Bundle the tested executable and launch a fresh Flatpak install
+        run: |
+          python3 -m tools.release.flatpak
+          apps/client/src-tauri/scripts/check_linux_launch.sh flatpak flatpak/*.flatpak
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: streamarr-flatpak
+          if-no-files-found: error
+          retention-days: 14
+          path: flatpak/*.flatpak
 
   # ── Windows bundles ──
   #

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from . import desktop, linux, version
+from . import desktop, flatpak, linux, version
 
 
 class DesktopReleaseTests(unittest.TestCase):
@@ -39,15 +39,43 @@ class DesktopReleaseTests(unittest.TestCase):
             linux.package_versions("2027.1.1"), ("1:2027.1.1", "2027.1.1", "1")
         )
 
-    def test_only_distribute_the_four_tested_packages(self):
+    def test_only_distribute_the_tested_packages(self):
         (self.builds / "unexpected.exe").touch()
         desktop.collect(self.builds, self.output, self.release)
         self.assertSetEqual(
             set(self.output.iterdir()),
             {self.output / name for name in self.packages.values()},
         )
-        self.assertEqual(len(self.packages), 4)
+        self.assertEqual(len(self.packages), 6)
+        self.assertEqual(
+            self.packages["linux-x86_64-appimage"],
+            f"Streamarr_{self.release}_amd64.AppImage",
+        )
+        self.assertEqual(
+            self.packages["linux-x86_64-flatpak"],
+            f"Streamarr_{self.release}_x86_64.flatpak",
+        )
+        self.assertEqual(
+            set(self.packages) - set(desktop.TARGETS), {"linux-x86_64-flatpak"}
+        )
         self.assertEqual(set(desktop.package_names("2027.1.0")), set(self.packages))
+
+    def test_flatpak_reuses_only_the_matching_executable(self):
+        root = self.root / "flatpak-src"
+        manifest = flatpak.prepare(self.builds, root, self.release)
+        self.assertEqual(
+            (root / "Streamarr").read_bytes(), b"test installer linux-x86_64-portable"
+        )
+        self.assertIn(
+            self.release, (root / f"{flatpak.APP_ID}.metainfo.xml").read_text()
+        )
+        permissions = (
+            manifest.read_text().split("cleanup:", 1)[0].split("finish-args:", 1)[1]
+        )
+        self.assertIn("--device=input", permissions)
+        self.assertNotIn("--device=all", permissions)
+        self.assertNotIn("--filesystem=host", permissions)
+        self.assertNotIn("--filesystem=home", permissions)
 
     def test_unrelated_tag_never_reaches_signing(self):
         for ref in [
@@ -127,8 +155,16 @@ class DesktopReleaseTests(unittest.TestCase):
         )
         manifest = json.loads((self.output / "latest.json").read_text())
         self.assertEqual(manifest["version"], self.release)
-        self.assertEqual(set(manifest["platforms"]), set(self.packages))
+        self.assertEqual(set(manifest["platforms"]), set(desktop.TARGETS))
         for target, name in self.packages.items():
+            if target == "linux-x86_64-flatpak":
+                desktop.verify(
+                    self.output / name,
+                    (self.output / f"{name}.sig").read_text().strip(),
+                    public,
+                    self.release,
+                )
+                continue
             platform = manifest["platforms"][target]
             self.assertEqual(
                 platform["url"],
@@ -138,7 +174,9 @@ class DesktopReleaseTests(unittest.TestCase):
                 platform["signature"], (self.output / f"{name}.sig").read_text().strip()
             )
         if os.environ.get("STREAMARR_TEST_DESKTOP_UPGRADE") == "1":
-            self.exercise_plugin(manifest)
+            for target in ("linux-x86_64-portable", "linux-x86_64-appimage"):
+                with self.subTest(target=target):
+                    self.exercise_plugin(manifest, target)
         asset = manifest["platforms"]["linux-x86_64-deb"]
         package = self.output / self.packages["linux-x86_64-deb"]
         with self.assertRaisesRegex(ValueError, "version or filename"):
@@ -147,7 +185,7 @@ class DesktopReleaseTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             desktop.verify(package, asset["signature"], public, self.release)
 
-    def exercise_plugin(self, data):
+    def exercise_plugin(self, data, target):
         """Use a temporary HTTPS origin and a throwaway install path."""
         import http.server
         import ssl
@@ -184,7 +222,6 @@ class DesktopReleaseTests(unittest.TestCase):
             context.load_cert_chain(cert, key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
             origin = f"https://127.0.0.1:{server.server_port}"
-            target = "linux-x86_64-portable"
             package = self.packages[target]
             entry = data["platforms"][target]
             (self.root / "installed").write_bytes(b"old")
@@ -220,6 +257,7 @@ class DesktopReleaseTests(unittest.TestCase):
                     env={
                         **os.environ,
                         "STREAMARR_UPDATE_TEST_URL": origin,
+                        "STREAMARR_UPDATE_TEST_TARGET": target,
                         "STREAMARR_UPDATE_FIXTURE": str(self.root),
                         "SSL_CERT_FILE": str(cert),
                     },

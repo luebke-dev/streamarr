@@ -37,6 +37,7 @@ export const useDesktopUpdates = defineStore('desktopUpdates', {
           ? 'beta'
           : 'stable',
       automatic: saved?.automatic !== false,
+      flatpak: false,
       status: 'idle',
       progress: 0,
       version: null,
@@ -111,6 +112,7 @@ export const useDesktopUpdates = defineStore('desktopUpdates', {
         this.version = result.version
         this.server = server
         this.belowMinimum = result.belowMinimum
+        this.flatpak = !!result.flatpak
         this.status = this.version ? 'ready' : 'current'
         this.nextCheck = Date.now() + CHECK_INTERVAL
         this.confirm = !!this.version && this.version !== this.deferred

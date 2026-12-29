@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.luebke.streamarr</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Streamarr</name>
+  <summary>Play media and games from your Streamarr server</summary>
+  <description>
+    <p>Connect to your self-hosted Streamarr server over HTTPS. Watch films and series,
+    stream games with a controller, listen to music and read books on your desktop.</p>
+    <p>You need a Streamarr server and an account on it. No media or games are included.</p>
+  </description>
+  <launchable type="desktop-id">dev.luebke.streamarr.desktop</launchable>
+  <url type="homepage">https://streamarr.luebke.dev/</url>
+  <url type="bugtracker">https://github.com/luebke-dev/streamarr/issues</url>
+  <developer id="dev.luebke"><name>luebke.dev</name></developer>
+  <releases>
+    <release version="@VERSION@" date="@DATE@" />
+  </releases>
+</component>

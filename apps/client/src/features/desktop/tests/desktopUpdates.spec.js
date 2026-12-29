@@ -72,6 +72,18 @@ beforeEach(() => {
   updates.connection(true)
 })
 
+it('shows the server policy without offering an in-app installer for Flatpak', async () => {
+  mock.invoke.mockResolvedValue({ version: null, belowMinimum: true, flatpak: true })
+  updates.connection(true)
+  await updates.check()
+  const view = show(DesktopUpdatesSection, 'en')
+  expect(view.text()).toContain('Flatpak')
+  expect(view.text()).toContain(server.minimum)
+  expect(view.text()).toContain(server.recommended)
+  expect(view.findAll('button')).toHaveLength(0)
+  expect(updates.confirm).toBe(false)
+})
+
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null

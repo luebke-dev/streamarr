@@ -1,4 +1,4 @@
-"""Bundle the compiled app with correctly ordered Debian and RPM versions."""
+"""Bundle the compiled app for Debian, RPM, AppImage and standalone installs."""
 
 import json
 import os
@@ -53,7 +53,7 @@ def main() -> None:
             desktop.CLIENT / "node_modules/.bin/tauri",
             "bundle",
             "--bundles",
-            "deb,rpm",
+            "deb,rpm,appimage",
             "--config",
             json.dumps(config),
         ],
@@ -70,6 +70,12 @@ def main() -> None:
     if metadata != f"1:{base}-{rpm_release}":
         raise ValueError("Unexpected RPM version")
     package.replace(package.with_name(names["linux-x86_64-rpm"]))
+    image = bundle / "appimage" / desktop.package_names(base)["linux-x86_64-appimage"]
+    with image.open("rb") as stream:
+        header = stream.read(11)
+    if not header.startswith(b"\x7fELF") or header[8:] != b"AI\x02":
+        raise ValueError("Expected a type 2 AppImage")
+    image.replace(image.with_name(names["linux-x86_64-appimage"]))
     if b"__TAURI_BUNDLE_TYPE_VAR_UNK" not in binary.read_bytes():
         raise ValueError("Invalid installer type for standalone Linux binary")
     portable = bundle / "portable" / names["linux-x86_64-portable"]

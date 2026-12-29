@@ -21,7 +21,8 @@ Run the shared checks at the repository root with dependencies installed.
 
 | Target | Packaging and checks |
 | --- | --- |
-| Linux | Run `(cd apps/client && npx tauri build --no-bundle)` and `python3 -m tools.release.linux` from the repository root with `dpkg-deb` and `rpm` installed. The Linux configuration enables `gamestream` and `libmpv`. CI inspects the package contents and dependencies, installs the DEB and tests startup. |
+| Linux | Run `(cd apps/client && npx tauri build --no-bundle)` and `NO_STRIP=1 python3 -m tools.release.linux` from the repository root with the workflow dependencies. Tauri builds DEB, RPM and AppImage packages with `gamestream` and `libmpv`. CI checks the DEB and starts both the installed DEB and the extracted AppImage with fresh profiles. |
+| Flatpak | Put the tested portable Linux executable under `builds/streamarr-linux/` with its release filename. Install Flatpak 1.16 or later, flatpak-builder, `org.gnome.Platform//50` and `org.gnome.Sdk//50`. Run `python3 -m tools.release.flatpak` from the repository root. CI installs the resulting bundle in an isolated user directory and checks startup. |
 | Windows | The Windows job prepares SDL2 and GStreamer, builds an NSIS installer with `gamestream` and the SDL2 DLL, then tests the installed window. |
 | macOS | The [SwiftUI target](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/apple) is in development. It has a separate build process. |
 
@@ -35,9 +36,11 @@ Pushing a version tag triggers the [image workflow](https://github.com/luebke-de
 
 The protected `desktop-release` GitHub environment accepts release tags matching `v20*` and requires a maintainer review. Keep `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in that environment. Keep the public key in `apps/client/src-tauri/tauri.conf.json`. A replacement public key needs a transition build signed with the current key. Keep a secure backup of both credentials.
 
-1. Check the tagged source and installer builds before approving signing. The desktop job reads the expected filenames from `apps/client/src-tauri/update-targets.json`. It collects the x86-64 DEB, RPM, Linux standalone binary and Windows NSIS installer.
+1. Check the tagged source and installer builds before approving signing. The desktop job collects the x86-64 DEB, RPM, AppImage, Linux standalone binary and Windows NSIS installer listed in `apps/client/src-tauri/update-targets.json`, plus the standalone Flatpak.
 2. The job signs each package with the [Tauri updater](https://v2.tauri.app/plugin/updater/) key and the release version. It verifies the signature, version and filename with Minisign before writing `latest.json`. The workflow publishes the manifest and detached signatures alongside the packages and Sigstore bundles.
 3. Test an upgrade from the previous updater-enabled build. Confirm that the prompt waits for idle playback, **Later** keeps the app running, and accepting restarts into the new version with the existing profile. Check each supported package format on its target platform.
+
+AppImage has a dedicated updater target. Flatpak gets both detached signatures and stays out of `latest.json`. In its sandbox Streamarr only reports the server's version policy. Test [installing a newer bundle](../user-guide/desktop.md#updates) and check that the Flatpak profile survives. The Flatpak manifest pins the sources for libmpv and its extra dependencies under `apps/client/src-tauri/flatpak/`.
 
 The Linux packaging step uses epoch 1 to migrate existing installs. Debian represents prereleases with `~beta.N`. RPM uses release `0.beta.N` for betas and `1` for the final build. This lets both package managers move from a beta to the corresponding final version. Download filenames, the executable and the signed manifest keep the public CalVer.
 

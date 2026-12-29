@@ -8,6 +8,11 @@ use tauri_plugin_updater::UpdaterExt;
 fn signed_upgrade() {
     let dir = PathBuf::from(std::env::var_os("STREAMARR_UPDATE_FIXTURE").unwrap());
     let endpoint = std::env::var("STREAMARR_UPDATE_TEST_URL").unwrap();
+    let target = std::env::var("STREAMARR_UPDATE_TEST_TARGET").unwrap();
+    assert!(matches!(
+        target.as_str(),
+        "linux-x86_64-portable" | "linux-x86_64-appimage"
+    ));
     assert!(endpoint.starts_with("https://127.0.0.1:"));
     // The test may update only a dummy file, never a package installed on the host.
     assert!(tauri::utils::platform::bundle_type().is_none());
@@ -33,7 +38,7 @@ fn signed_upgrade() {
                 .updater_builder()
                 .executable_path(&installed)
                 .pubkey(public.trim())
-                .target("linux-x86_64-portable")
+                .target(target.clone())
                 .endpoints(vec![format!("{endpoint}/{case}.json").parse().unwrap()])
                 .unwrap()
                 .configure_client(|c| c.https_only(true).no_proxy())

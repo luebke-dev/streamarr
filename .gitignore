@@ -47,6 +47,9 @@ venv/
 *.tmp
 .DS_Store
 apps/client/src-tauri/target/
+/.flatpak-builder/
+/flatpak/*.flatpak
+/builds/streamarr-linux/
 apps/client/src-tauri/gen/apple/
 apps/client/src-capacitor/android/
 apps/client/src-capacitor/ios/

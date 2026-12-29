@@ -26,7 +26,7 @@ The detached signature verifies the release workflow and the file. Windows may s
 
 ### Linux
 
-Choose the `.deb` for Debian or Ubuntu, or the `.rpm` for Fedora. In a directory containing just the selected installer, run the command for your distribution.
+Use a package for your distribution, run the AppImage from a writable folder or install the Flatpak for your account. Choose an x86-64 download available on the release you selected. Run these commands in a directory containing just that installer.
 
 === "Debian or Ubuntu"
 
@@ -40,7 +40,25 @@ Choose the `.deb` for Debian or Ubuntu, or the `.rpm` for Fedora. In a directory
     sudo dnf install ./Streamarr*.rpm
     ```
 
-The Linux build uses **libmpv** and a Wayland surface to display movies and episodes in the app window. Use a Wayland session for this player. The packages declare the linked libraries. Games also need GStreamer runtime plugins for WebRTC and a decoder for the chosen codec.
+=== "AppImage"
+
+    ```bash
+    chmod +x ./Streamarr_*.AppImage
+    ./Streamarr_*.AppImage
+    ```
+
+    Keep the file in a folder you can write to so Streamarr can replace it during an update. Use a recent distribution with FUSE support.
+
+=== "Flatpak"
+
+    ```bash
+    flatpak install --user --bundle ./Streamarr_*.flatpak
+    flatpak run dev.luebke.streamarr
+    ```
+
+    Use Flatpak 1.16 or later. Allow Flatpak to install the GNOME runtime from Flathub if prompted. The app comes from the GitHub release. It stores its own profile in `~/.var/app/dev.luebke.streamarr/config/media.streamarr.desktop`.
+
+The Linux build uses **libmpv** and a Wayland surface to display movies and episodes in the app window. Use a Wayland session for this player. For DEB and RPM installations, make sure GStreamer has the WebRTC plugins and a decoder for the chosen game stream codec. AppImage and Flatpak include the playback libraries or supply them through their runtime.
 
 ### Windows
 
@@ -188,7 +206,9 @@ See the [development setup](../developer-guide/overview.md) and [desktop playbac
 
 Open **Settings → Desktop updates** to check the installed version, the server's recommendation and the minimum version it supports. If the section is missing, install the first updater-enabled build manually from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases) using the [installation instructions](#installation). Your server also needs an update if it cannot provide a version range.
 
-Streamarr checks after sign-in and every six hours while idle. It downloads the newest compatible signed package for your installation, up to the version recommended by the connected server. You can turn off automatic checks and downloads on this computer and use **Check now** instead.
+**Flatpak** shows the server's version recommendation. To update the standalone bundle, download and verify the new `.flatpak` from GitHub Releases. Close Streamarr and run `flatpak install --user --reinstall --bundle ./Streamarr_*.flatpak` in the folder containing only the new bundle. This preserves your Flatpak profile.
+
+**Other installers, including AppImage**, check after sign-in and every six hours while idle. Streamarr downloads the newest compatible signed package for your installation, up to the version recommended by the connected server. You can turn off automatic checks and downloads on this computer and use **Check now** instead.
 
 - **Stable** offers stable releases only.
 - **Beta** also offers prereleases. Switching back to Stable keeps the current app until a newer compatible stable version is available.

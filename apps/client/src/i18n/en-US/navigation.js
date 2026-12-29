@@ -58,6 +58,7 @@ export default {
     scope: 'Enlarge text, posters and controls on this device only.',
   },
   desktopUpdates: {
+    flatpak: 'To update, install the matching Flatpak from Streamarr’s GitHub releases.',
     required:
       'This server needs a newer app. A compatible update is not yet available on this channel.',
     disconnected: 'Connect to your Streamarr server to check for updates.',

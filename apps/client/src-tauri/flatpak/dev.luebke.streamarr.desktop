@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Streamarr
+Comment=Play media and games from your Streamarr server
+Type=Application
+Exec=Streamarr %U
+Icon=dev.luebke.streamarr
+Categories=AudioVideo;Player;
+MimeType=x-scheme-handler/streamarr;
+Terminal=false
+StartupWMClass=Streamarr

@@ -28,20 +28,12 @@
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self' blob: https://js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self' https: wss: ipc: ipc://localhost http://ipc.localhost; media-src 'self' blob: https:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://js.stripe.com https://hooks.stripe.com;",
-      "capabilities": [
-        "main",
-        "player"
-      ]
+      "capabilities": ["main", "player"]
     }
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "appimage",
-      "deb",
-      "rpm",
-      "nsis"
-    ],
+    "targets": ["appimage", "deb", "rpm", "nsis"],
     "category": "Video",
     "publisher": "Sebastian L\u00fcbke",
     "homepage": "https://streamarr.luebke.dev/",
@@ -60,6 +52,9 @@
       }
     },
     "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
       "deb": {
         "depends": [
           "libcairo2",
@@ -108,9 +103,7 @@
     },
     "deep-link": {
       "desktop": {
-        "schemes": [
-          "streamarr"
-        ]
+        "schemes": ["streamarr"]
       }
     }
   }

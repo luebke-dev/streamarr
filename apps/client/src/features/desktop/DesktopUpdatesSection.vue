@@ -16,7 +16,10 @@
       </div>
     </q-card-section>
     <q-separator />
-    <q-card-section>
+    <q-card-section v-if="updates.flatpak">
+      {{ t('desktopUpdates.flatpak') }}
+    </q-card-section>
+    <q-card-section v-else>
       <div class="row items-center justify-between q-gutter-sm">
         <div class="text-subtitle1">{{ t('desktopUpdates.channel') }}</div>
         <q-btn-toggle
@@ -42,8 +45,8 @@
       />
       <div class="text-caption text-grey-5">{{ t('desktopUpdates.approval') }}</div>
     </q-card-section>
-    <q-separator />
-    <q-card-section>
+    <q-separator v-if="!updates.flatpak" />
+    <q-card-section v-if="!updates.flatpak">
       <div class="row items-center justify-between q-gutter-sm">
         <div class="col-grow update-result" role="status" aria-live="polite">
           {{ status }}

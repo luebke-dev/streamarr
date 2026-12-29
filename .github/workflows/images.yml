@@ -319,6 +319,10 @@ jobs:
           path: builds/streamarr-linux
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: streamarr-flatpak
+          path: builds/streamarr-linux/flatpak
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: streamarr-windows
           path: builds/streamarr-windows
       - name: Bind each package to its version and create the update manifest

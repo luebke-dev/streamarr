@@ -18,25 +18,32 @@ REPOSITORY = "luebke-dev/streamarr"
 
 def package_names(release: str) -> dict[str, str]:
     version.parse(release)
-    return {key: template.format(version=release) for key, template in TARGETS.items()}
+    return {
+        **{key: template.format(version=release) for key, template in TARGETS.items()},
+        "linux-x86_64-flatpak": f"Streamarr_{release}_x86_64.flatpak",
+    }
+
+
+def artifact(builds: Path, target: str, name: str) -> Path:
+    platform = target.split("-")[0]
+    sources = list((builds / f"streamarr-{platform}").rglob(name))
+    if len(sources) != 1:
+        raise ValueError(f"Expected one {name}")
+    source = sources[0]
+    if (
+        not source.is_file()
+        or source.stat().st_size == 0
+        or source.is_symlink()
+        or not source.resolve().is_relative_to(builds.resolve())
+    ):
+        raise ValueError(f"Invalid installer {name}")
+    return source
 
 
 def collect(builds: Path, output: Path, release: str) -> None:
     """Only copy the named packages. Do not execute anything in a build artifact."""
     for target, name in package_names(release).items():
-        platform = target.split("-")[0]
-        sources = list((builds / f"streamarr-{platform}").rglob(name))
-        if len(sources) != 1:
-            raise ValueError(f"Expected one {name}")
-        source = sources[0]
-        if (
-            not source.is_file()
-            or source.stat().st_size == 0
-            or source.is_symlink()
-            or not source.resolve().is_relative_to(builds.resolve())
-        ):
-            raise ValueError(f"Invalid installer {name}")
-        shutil.copyfile(source, output / name)
+        shutil.copyfile(artifact(builds, target, name), output / name)
 
 
 def verify(package: Path, signature: str, public_key: str, release: str) -> None:
@@ -85,6 +92,10 @@ def sign(
         )
         signature = (output / f"{name}.sig").read_text().strip()
         verify(package, signature, public_key, release)
+        # A standalone Flatpak is signed like every installer, but only Flatpak
+        # can replace a deployed application inside its sandbox.
+        if target not in TARGETS:
+            continue
         platforms[target] = {
             "url": f"https://github.com/{REPOSITORY}/releases/download/v{release}/{name}",
             "signature": signature,

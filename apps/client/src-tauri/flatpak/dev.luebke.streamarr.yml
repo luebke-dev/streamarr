@@ -1,0 +1,108 @@
+id: dev.luebke.streamarr
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: Streamarr
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --device=input
+  - --filesystem=/run/udev:ro
+  - --own-name=media.streamarr.desktop.SingleInstance
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - '*.la'
+  - '*.a'
+modules:
+  - name: libass
+    config-opts: [--disable-static, --enable-fontconfig]
+    post-install:
+      - install -Dm644 COPYING /app/share/licenses/libass/COPYING
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+  - name: libplacebo
+    buildsystem: meson
+    config-opts: [-Ddemos=false, -Dopengl=enabled, -Dvulkan=enabled, -Dshaderc=enabled]
+    post-install:
+      - install -Dm644 "$FLATPAK_BUILDER_BUILDDIR/LICENSE" /app/share/licenses/libplacebo/LICENSE
+      - install -Dm644 "$FLATPAK_BUILDER_BUILDDIR/3rdparty/glad/LICENSE" /app/share/licenses/glad/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz
+        sha256: f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5
+      - type: archive
+        dest: 3rdparty/glad
+        url: https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz
+        sha256: 33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a
+  # mpv needs libdisplay-info to build the DRM path used by VA-API with libmpv.
+  - name: libdisplay-info
+    buildsystem: meson
+    post-install:
+      - install -Dm644 "$FLATPAK_BUILDER_BUILDDIR/LICENSE" /app/share/licenses/libdisplay-info/LICENSE
+    cleanup:
+      - /bin
+    sources:
+      - type: archive
+        url: https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.4.0/downloads/libdisplay-info-0.4.0.tar.xz
+        sha256: 43b180baa143e2035654759d84e2b2f5ee77d5fe817c423838c7fe59c0d68459
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dgpl=false
+      - -Dlibmpv=true
+      - -Dcplayer=true
+      - -Dbuild-date=false
+      - -Dmanpage-build=disabled
+      - -Dlua=disabled
+      - -Dwayland=enabled
+      - -Dplain-gl=enabled
+      - -Ddrm=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
+    post-install:
+      - cd "$FLATPAK_BUILDER_BUILDDIR" && install -Dm644 -t /app/share/licenses/mpv Copyright LICENSE.LGPL
+    cleanup:
+      - /share/applications
+      - /share/icons
+      - /share/metainfo
+      - /share/bash-completion
+      - /share/zsh
+      - /share/doc
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+        sha256: bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+  - name: streamarr
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 Streamarr /app/bin/Streamarr
+      - install -Dm644 LICENSE /app/share/licenses/streamarr/LICENSE
+      - install -Dm644 dev.luebke.streamarr.desktop /app/share/applications/dev.luebke.streamarr.desktop
+      - install -Dm644 dev.luebke.streamarr.metainfo.xml /app/share/metainfo/dev.luebke.streamarr.metainfo.xml
+      - install -Dm644 streamarr.png /app/share/icons/hicolor/512x512/apps/dev.luebke.streamarr.png
+      - desktop-file-validate /app/share/applications/dev.luebke.streamarr.desktop
+      - ldd /app/bin/Streamarr > deps && ! grep 'not found' deps
+      - mpv --version
+      - gst-inspect-1.0 webrtcbin > /dev/null
+      - gst-inspect-1.0 nicesrc > /dev/null
+    sources:
+      - type: file
+        path: Streamarr
+      - type: file
+        path: LICENSE
+      - type: file
+        path: dev.luebke.streamarr.desktop
+      - type: file
+        path: dev.luebke.streamarr.metainfo.xml
+      - type: file
+        path: streamarr.png

@@ -58,6 +58,8 @@ export default {
     scope: 'Text, Poster und Bedienelemente nur auf diesem Gerät vergrößern.',
   },
   desktopUpdates: {
+    flatpak:
+      'Installiere zum Aktualisieren das passende Flatpak aus den GitHub-Releases von Streamarr.',
     required:
       'Dieser Server benötigt eine neuere App. Für den gewählten Kanal ist noch kein passendes Update verfügbar.',
     disconnected: 'Verbinde dich zum Prüfen mit deinem Streamarr-Server.',

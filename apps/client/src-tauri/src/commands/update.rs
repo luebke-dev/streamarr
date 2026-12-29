@@ -71,6 +71,7 @@ fn package(os: &str, arch: &str, bundle: Option<BundleType>) -> Result<&'static 
     match (os, arch, bundle) {
         ("linux", "x86_64", Some(BundleType::Deb)) => Ok("linux-x86_64-deb"),
         ("linux", "x86_64", Some(BundleType::Rpm)) => Ok("linux-x86_64-rpm"),
+        ("linux", "x86_64", Some(BundleType::AppImage)) => Ok("linux-x86_64-appimage"),
         ("linux", "x86_64", None) => Ok("linux-x86_64-portable"),
         ("windows", "x86_64", Some(BundleType::Nsis)) => Ok("windows-x86_64-nsis"),
         _ => Err(UpdateError::Unsupported),
@@ -164,6 +165,13 @@ fn verify_target(update: &Update) -> Result<(), UpdateError> {
 pub struct CheckResult {
     version: Option<String>,
     below_minimum: bool,
+    flatpak: bool,
+}
+
+// A Flatpak runs the standalone binary inside a read-only deployment. Never offer
+// the portable updater to it, even if the caller requests a manual check.
+fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && std::path::Path::new("/.flatpak-info").is_file()
 }
 
 fn policy(
@@ -184,16 +192,18 @@ pub async fn check_for_update(
     progress: tauri::ipc::Channel<u8>,
 ) -> Result<CheckResult, UpdateError> {
     let mut pending = updates.0.try_lock().map_err(|_| UpdateError::Busy)?;
-    let target = package(std::env::consts::OS, std::env::consts::ARCH, bundle_type())?;
     let policy = policy(&app, channel, &server)?;
+    let flatpak = in_flatpak();
     let result = |version| CheckResult {
         version,
         below_minimum: policy.below_minimum(),
+        flatpak,
     };
-    if !policy.can_upgrade() {
+    if flatpak || !policy.can_upgrade() {
         *pending = None;
         return Ok(result(None));
     }
+    let target = package(std::env::consts::OS, std::env::consts::ARCH, bundle_type())?;
     if pending.as_ref().is_some_and(|p| p.channel != channel) {
         *pending = None;
     }
@@ -379,6 +389,7 @@ mod tests {
         for (os, bundle, suffix) in [
             ("linux", Some(BundleType::Deb), ".deb"),
             ("linux", Some(BundleType::Rpm), ".rpm"),
+            ("linux", Some(BundleType::AppImage), ".AppImage"),
             ("linux", None, "_linux-x86_64"),
             ("windows", Some(BundleType::Nsis), ".exe"),
         ] {
@@ -398,7 +409,7 @@ mod tests {
         }
         assert!(package("linux", "aarch64", None).is_err());
         assert!(package("windows", "x86_64", None).is_err());
-        assert!(package("linux", "x86_64", Some(BundleType::AppImage)).is_err());
+        assert!(package("linux", "x86_64", Some(BundleType::Nsis)).is_err());
     }
 
     #[test]
