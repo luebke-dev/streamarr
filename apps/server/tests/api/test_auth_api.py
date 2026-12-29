@@ -2,7 +2,7 @@
 
 import secrets
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -11,8 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.config import settings
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
-from streamarr.modules.libraries.models.library import Library
-from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.users.models.invite import Invite
 from streamarr.modules.users.models.user import User
 
@@ -226,82 +224,6 @@ class TestLogout:
     async def test_logout_unauthenticated(self, client: AsyncClient):
         resp = await client.post("/api/auth/logout")
         assert resp.status_code in (401, 403)
-
-
-# ---------------------------------------------------------------------------
-# GET /api/auth/background
-# ---------------------------------------------------------------------------
-class TestBackground:
-    async def test_background_with_media(self, client: AsyncClient, db_session: AsyncSession):
-        _now = datetime.now(UTC)
-        library = Library(
-            guid=uuid.uuid4(),
-            name="Test Movies",
-            type="MOVIES",
-            plugin_id="movies",
-            path="/library/movies",
-            enabled=True,
-            created_at=_now,
-            updated_at=_now,
-        )
-        db_session.add(library)
-        await db_session.flush()
-
-        media = MediaItem(
-            guid=uuid.uuid4(),
-            title="Test Movie",
-            media_type=MediaType.MOVIES,
-            backdrop_path="/testbackdrop.jpg",
-            release_date=datetime(2024, 1, 15),
-            library_guid=library.guid,
-        )
-        db_session.add(media)
-        await db_session.commit()
-
-        resp = await client.get("/api/auth/background")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data == {"url": None, "title": None, "year": None}
-        assert resp.headers["cache-control"] == "no-store"
-
-    async def test_background_empty_db(self, client: AsyncClient):
-        resp = await client.get("/api/auth/background")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["url"] is None
-        assert data["title"] is None
-        assert data["year"] is None
-
-    async def test_background_no_release_date(self, client: AsyncClient, db_session: AsyncSession):
-        _now = datetime.now(UTC)
-        library = Library(
-            guid=uuid.uuid4(),
-            name="Test Movies 2",
-            type="MOVIES",
-            plugin_id="movies",
-            path="/library/movies2",
-            enabled=True,
-            created_at=_now,
-            updated_at=_now,
-        )
-        db_session.add(library)
-        await db_session.flush()
-
-        media = MediaItem(
-            guid=uuid.uuid4(),
-            title="No Date Movie",
-            media_type=MediaType.MOVIES,
-            backdrop_path="/nodate.jpg",
-            release_date=None,
-            library_guid=library.guid,
-        )
-        db_session.add(media)
-        await db_session.commit()
-
-        resp = await client.get("/api/auth/background")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data == {"url": None, "title": None, "year": None}
 
 
 # ---------------------------------------------------------------------------

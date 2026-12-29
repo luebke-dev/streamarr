@@ -29,7 +29,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
 import AuthFrame from './AuthFrame.vue'
-import { buildServerUrl } from 'src/platform/authStorage'
 import { sanitizeRedirect } from 'src/shared/navigation/redirect'
 
 export default defineComponent({
@@ -55,26 +54,9 @@ export default defineComponent({
           throw new Error(route.query.error_description || route.query.error)
         }
 
-        // Compatibility path: older OIDC provider configs may still redirect
-        // directly to the frontend /auth/callback with code/state. Hand that
-        // authorization response to the backend callback, which verifies state
-        // and exchanges the code for streamarr tokens.
-        if (
-          route.query.code &&
-          route.query.state &&
-          !window.location.hash.includes('access_token')
-        ) {
-          const { url: callbackUrl, toHref } = buildServerUrl('/api/auth/callback')
-          callbackUrl.search = window.location.search
-          window.location.href = toHref()
-          return
-        }
-
-        // Handle the OIDC callback
         await authStore.handleLoginCallback()
 
-        // Redirect to intended page or home
-        const redirectTo = sanitizeRedirect(route.query.return_to || route.query.state)
+        const redirectTo = sanitizeRedirect(route.query.return_to)
         redirectTimer.value = setTimeout(() => {
           router.push(redirectTo)
         }, 1500)
@@ -105,10 +87,3 @@ export default defineComponent({
   },
 })
 </script>
-
-<style scoped>
-.q-page {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  min-height: 100vh;
-}
-</style>

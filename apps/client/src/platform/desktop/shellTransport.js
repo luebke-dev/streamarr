@@ -89,12 +89,8 @@ export function isTauriIpc(url) {
  * cannot redirect the app's credentials — the shell refuses a foreign host.
  */
 export function toBridgePath(url) {
-  // A request to a different origin is a bug in this adapter, not a feature: the shell
-  // always talks to the configured server.
-  // **Any** scheme, not just http(s). The desktop origin is `tauri://localhost`, and a URL that
-  // slipped through unchanged reached the shell, which then treated `tauri://localhost` as a host
-  // name: the log said `NameResolution — failed to lookup address`, which sends every reader to
-  // DNS instead of to this adapter. Measured on `/api/auth/background`.
+  // The shell connects to the configured server. Strip the webview origin
+  // even when it uses a desktop scheme such as tauri://localhost.
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
     try {
       const parsed = new URL(url)

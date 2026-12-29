@@ -21,9 +21,7 @@ describe('toBridgePath', () => {
   it('keeps the query string, which carries the play capabilities', () => {
     // Spike 0.3: these parameters are query parameters, and losing them makes the
     // server transcode needlessly.
-    const path = toBridgePath(
-      '/api/play/abc?supported_video_codecs=h264&client_max_resolution=4k',
-    )
+    const path = toBridgePath('/api/play/abc?supported_video_codecs=h264&client_max_resolution=4k')
     expect(path).toBe('/api/play/abc?supported_video_codecs=h264&client_max_resolution=4k')
   })
 
@@ -176,10 +174,7 @@ describe('describeError hat eine Obergrenze', () => {
 
 describe('toBridgePath', () => {
   it('strips any origin, including the desktop scheme', () => {
-    // Measured defect: `tauri://localhost/api/auth/background` went through unchanged, and the
-    // shell turned `tauri://localhost` into a host name. The resulting
-    // "NameResolution — failed to lookup address" points at DNS, not at this function.
-    expect(toBridgePath('tauri://localhost/api/auth/background')).toBe('/api/auth/background')
+    expect(toBridgePath('tauri://localhost/api/auth/status')).toBe('/api/auth/status')
     expect(toBridgePath('https://streamarr.example/api/items?page=2')).toBe('/api/items?page=2')
   })
 

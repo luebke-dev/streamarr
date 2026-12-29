@@ -61,12 +61,6 @@ class AuthStatus(BaseModel):
     auth_methods: list[str]
 
 
-class BackgroundImageResponse(BaseModel):
-    url: str | None
-    title: str | None
-    year: int | None
-
-
 class ForgotPasswordRequest(BaseModel):
     email: str
 

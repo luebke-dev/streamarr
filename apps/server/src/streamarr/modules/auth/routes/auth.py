@@ -17,7 +17,6 @@ from streamarr.core.config import get_app_url, settings
 from streamarr.core.database import get_db_session
 from streamarr.modules.auth.schemas.auth import (
     AuthStatus,
-    BackgroundImageResponse,
     ForgotPasswordRequest,
     RegistrationResult,
     ResetPasswordRequest,
@@ -275,13 +274,6 @@ async def get_auth_status(
         require_password_complexity=settings.oidc.require_password_complexity,
         auth_methods=auth_methods,
     )
-
-
-@router.get("/background", response_model=BackgroundImageResponse)
-async def get_background_image(response: Response):
-    """Compatibility response for older sign-in screens. Never query the library."""
-    response.headers["Cache-Control"] = "no-store"
-    return BackgroundImageResponse(url=None, title=None, year=None)
 
 
 @router.get("/login")
