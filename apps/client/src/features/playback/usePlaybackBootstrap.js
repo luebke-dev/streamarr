@@ -95,7 +95,11 @@ export function usePlaybackBootstrap({
             loading.value = false
             return
           }
-          selectedResolution.value = remote.resolution
+          // Auto fits the game viewport. A saved split layout reserves the
+          // other half for video, even when the game is launched remotely.
+          if (remote.resolution !== 'auto' || selectedResolution.value !== 'side-by-side') {
+            selectedResolution.value = remote.resolution
+          }
           platform = installed[0]?.platform ?? null
         }
         await launchGameStream(platform)

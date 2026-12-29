@@ -121,6 +121,30 @@ it.each([true, false])('only prompts for resolution on new games (joining=%s)', 
   }
 })
 
+async function remoteLaunch(platforms, saved, requested) {
+  getMediaItem.mockResolvedValueOnce({ title: 'Installed game' })
+  const status = ref('idle')
+  const selectedResolution = ref()
+  const launchGameStream = vi.fn()
+  const { checkContent } = usePlaybackBootstrap({
+    uuid: ref('id'),
+    contentType: ref('game'),
+    contentInfo: ref(),
+    status,
+    loading: ref(),
+    errorMessage: ref(),
+    remoteGame: () => ({ resolution: requested }),
+    selectedResolution,
+    fetchGamePlatforms: async () => {
+      selectedResolution.value = saved
+      return platforms
+    },
+    launchGameStream,
+  })
+  await checkContent()
+  return { launchGameStream, status: status.value, resolution: selectedResolution.value }
+}
+
 it.each([
   [[], [null]],
   [
@@ -142,26 +166,32 @@ it.each([
 ])(
   'uses a one-shot resolution only for an unambiguous remote launch (%j)',
   async (platforms, expected) => {
-    getMediaItem.mockResolvedValueOnce({ title: 'Installed game' })
-    const status = ref('idle')
-    const selectedResolution = ref('1920x1080')
-    const launchGameStream = vi.fn()
-    const { checkContent } = usePlaybackBootstrap({
-      uuid: ref('id'),
-      contentType: ref('game'),
-      contentInfo: ref(),
-      status,
-      loading: ref(),
-      errorMessage: ref(),
-      remoteGame: () => ({ resolution: '2560x1440' }),
-      selectedResolution,
-      fetchGamePlatforms: async () => platforms,
-      launchGameStream,
-    })
-    await checkContent()
+    const { launchGameStream, resolution, status } = await remoteLaunch(
+      platforms,
+      '1920x1080',
+      '2560x1440',
+    )
     expect(launchGameStream.mock.calls.flat()).toEqual(expected)
-    expect(selectedResolution.value).toBe(expected.length ? '2560x1440' : '1920x1080')
-    if (!expected.length) expect(status.value).toBe('game-platform-select')
+    expect(resolution).toBe(expected.length ? '2560x1440' : '1920x1080')
+    if (!expected.length) expect(status).toBe('game-platform-select')
+  },
+)
+
+it.each([
+  ['side-by-side', 'auto', 'side-by-side'],
+  ['side-by-side', '5120x1440', '5120x1440'],
+  ['1920x1080', 'auto', 'auto'],
+  ['auto', 'side-by-side', 'side-by-side'],
+])(
+  'uses the saved %s layout for an automatic launch unless overridden by %s',
+  async (saved, requested, expected) => {
+    const { launchGameStream, resolution } = await remoteLaunch(
+      [{ platform: 'pc', downloaded: true }],
+      saved,
+      requested,
+    )
+    expect(launchGameStream).toHaveBeenCalledWith('pc')
+    expect(resolution).toBe(expected)
   },
 )
 

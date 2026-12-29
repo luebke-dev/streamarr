@@ -65,7 +65,7 @@ Keep approval prompts enabled in your MCP client. The server requires an explici
 Give your assistant **Activity** and **Games**. Add **Control** to switch from a video. Try “Start my game on the living room PC” or “Start it at 2560 × 1440”.
 
 1. Use `my_devices` to find the connected player and its `game_resolutions`. Use `search_library` to find the installed game.
-2. Call `play_game` with `device_guid` and `game_guid`. The default `resolution` is `auto`, which fits the target display. An explicit size such as `2560x1440` applies to this launch only. A running session keeps its size. If multiple versions are installed, choose one on the target.
+2. Call `play_game` with `device_guid` and `game_guid`. The default `resolution` is `auto`. It fits the target display or the game pane if the player has saved **Game and video side by side**. An explicit size such as `2560x1440` applies to this launch only. A running session keeps its size. If multiple versions are installed, choose one on the target.
 3. Streamarr saves a paused video before switching. If the video is playing, approve the change on the target device. A group session stays open. Remote game launches skip automatic public broadcasts.
 4. Check `my_game_sessions` for the connected device count and the latest reported resolution. A `sent` response confirms delivery to the connection only.
 

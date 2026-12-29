@@ -170,8 +170,8 @@ async def play_game(
     session_id: str | None = None,
     resolution: GameResolution = "auto",
 ) -> dict[str, Any]:
-    """Open an installed game. Default auto fits the target display. For a requested size use
-    my_devices.game_resolutions (e.g. 2560x1440). Existing games keep their resolution.
+    """Open an installed game. Auto fits the display or the saved side-by-side game pane.
+    For a specific size use my_devices.game_resolutions. Existing games keep their resolution.
     A paused video resumes later from its saved position. A playing video needs approval
     on the device. Sent only confirms dispatch. Check my_game_sessions before reporting success.
     """
