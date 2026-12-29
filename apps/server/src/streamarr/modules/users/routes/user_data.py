@@ -12,22 +12,31 @@ from streamarr.modules.users.services import media_state as media_state
 from streamarr.modules.users.services.media_state import (
     MediaUserData,
     MediaUserDataUpdate,
+    MediaUserDataWithDescription,
     apply_media_user_data_update,
 )
 
 router = APIRouter()
 
 
-@router.get("/{item_guid}/user-data", response_model=MediaUserData)
+@router.get(
+    "/{item_guid}/user-data",
+    response_model=MediaUserDataWithDescription | MediaUserData,
+)
 async def get_media_user_data(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
+    include_description: bool = False,
 ):
-    """Get the current user's per-item favorite and playstate data."""
+    """Get favorites and playstate, optionally including the localized poster description."""
     return await media_state.get_media_user_data(
-        db, current_user, permissions, item_guid
+        db,
+        current_user,
+        permissions,
+        item_guid,
+        include_description=include_description,
     )
 
 

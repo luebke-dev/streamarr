@@ -8,11 +8,14 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.automation.jobs.descriptions import now, source_key
+from streamarr.modules.automation.models.assistant import DescriptionJob
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaItem,
     MediaType,
 )
+from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.users.models.user import User
 
@@ -49,12 +52,65 @@ class TestMediaUserData:
         assert resp.status_code == 200
         data = resp.json()
         assert data["media_item_guid"] == str(item.guid)
+        assert "description" not in data
         assert data["is_favorite"] is False
         assert "is_liked" not in data and "liked_at" not in data
         assert data["is_recommendation_hidden"] is False
         assert data["is_played"] is False
         assert data["playback_position_seconds"] == 0
         assert data["progress_percentage"] == 0.0
+
+    async def test_poster_description_matches_detail_across_metadata_changes(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_user: User,
+        user_headers,
+    ):
+        test_user.ui_language = "de-DE"
+        item = await _create_media_item(db_session, description="Original")
+        url = f"/api/media/{item.guid}"
+
+        async def check_description(expected):
+            preview = await client.get(
+                url + "/user-data",
+                params={"include_description": True},
+                headers=user_headers,
+            )
+            detail = await client.get(url, headers=user_headers)
+            assert preview.status_code == detail.status_code == 200
+            assert (
+                preview.json()["description"]
+                == detail.json()["description"]
+                == expected
+            )
+            assert preview.json()["is_favorite"] is False
+
+        await check_description("Original")
+        db_session.add(
+            DescriptionJob(
+                item_guid=item.guid,
+                language="de",
+                source_revision=source_key(item.description, {}, "de"),
+                due_at=now(),
+                model="fake",
+                prompt_revision="fake",
+                state="complete",
+                description="Übersetzt",
+            )
+        )
+        await db_session.commit()
+        await check_description("Übersetzt")
+        item.description = "Revised source"
+        await db_session.commit()
+        await check_description("Revised source")
+        db_session.add(
+            MediaItemTranslation(
+                media_item_guid=item.guid, language="de", description="Eigene Fassung"
+            )
+        )
+        await db_session.commit()
+        await check_description("Eigene Fassung")
 
     async def test_update_favorite_and_playstate(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
@@ -222,6 +278,11 @@ class TestMediaUserData:
         resp = await client.get(f"/api/media/{item.guid}/user-data", headers=user_headers)
 
         assert resp.status_code == 403
+        preview = await client.get(
+            f"/api/media/{item.guid}/user-data?include_description=true",
+            headers=user_headers,
+        )
+        assert preview.status_code == 403
 
     async def test_respects_parental_controls(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
@@ -233,3 +294,8 @@ class TestMediaUserData:
         resp = await client.get(f"/api/media/{item.guid}/user-data", headers=user_headers)
 
         assert resp.status_code == 404
+        preview = await client.get(
+            f"/api/media/{item.guid}/user-data?include_description=true",
+            headers=user_headers,
+        )
+        assert preview.status_code == 404

@@ -191,8 +191,9 @@ export async function getMediaDownloads(guid) {
   return response.data || []
 }
 
-export async function getMediaUserData(guid) {
-  const response = await api.get(`/api/media/${guid}/user-data`)
+export async function getMediaUserData(guid, { includeDescription = false } = {}) {
+  const url = `/api/media/${guid}/user-data`
+  const response = await api.get(includeDescription ? `${url}?include_description=true` : url)
   return response.data
 }
 

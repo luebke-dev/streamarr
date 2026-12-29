@@ -15,6 +15,7 @@ from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
 )
+from streamarr.modules.metadata.services.translation import TranslationService
 from streamarr.modules.playback.services.playthroughs import PlaybackEvent
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.playback.services.viewing_history import (
@@ -47,6 +48,10 @@ class MediaUserData(BaseModel):
     selected_subtitle_track_id: str | None = None
     selected_audio_language: str | None = None
     selected_subtitle_language: str | None = None
+
+
+class MediaUserDataWithDescription(MediaUserData):
+    description: str | None
 
 
 class MediaUserDataUpdate(BaseModel):
@@ -170,9 +175,19 @@ async def get_media_user_data(
     current_user: User,
     permissions: EffectivePermissions,
     item_guid: uuid.UUID,
-):
+    *,
+    include_description: bool = False,
+) -> MediaUserData:
     media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
-    return await _build_user_data(db, current_user, media_item)
+    state = await _build_user_data(db, current_user, media_item)
+    if not include_description:
+        return state
+    fields = await TranslationService(db).get_translated_fields(
+        media_item, current_user.ui_language
+    )
+    return MediaUserDataWithDescription(
+        **state.model_dump(), description=fields["description"]
+    )
 
 
 async def update_media_user_data(

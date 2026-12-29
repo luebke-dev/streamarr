@@ -9,7 +9,7 @@
         <div class="col">
           <div class="text-h6">{{ title }}</div>
           <div v-if="media.year" class="text-caption text-grey-5">{{ media.year }}</div>
-          <p class="preview-summary q-mt-sm">{{ media.overview || media.description }}</p>
+          <p v-if="description" class="preview-summary q-mt-sm">{{ description }}</p>
         </div>
         <q-btn v-close-popup round flat dense icon="mdi-close" :aria-label="$t('common.close')" />
       </div>
@@ -46,7 +46,7 @@
   </q-dialog>
 </template>
 <script setup>
-import { inject, watch } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useMediaUserData } from '../useMediaUserData'
@@ -74,8 +74,19 @@ const {
 } = useMediaUserData(
   () => props.guid,
   () => ({ typePrefix: props.library.toLowerCase(), guid: props.guid }),
+  { includeDescription: true },
 )
-watch(() => props.guid, load, { immediate: true })
+// PosterFrame mounts one dialog per item. Cached rows may have an older language or no text.
+const loading = ref(true)
+onMounted(async () => {
+  await load()
+  loading.value = false
+})
+const description = computed(() => {
+  if (loading.value) return null
+  if (userData.value && 'description' in userData.value) return userData.value.description
+  return props.media.description || props.media.overview
+})
 let dirty = false
 let closed = false
 function changed(feedback) {

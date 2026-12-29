@@ -4,7 +4,11 @@ import { getMediaUserData, setMediaPlayed } from './mediaService'
 import { useFavorite } from './useFavorite'
 
 // Cards and details share one read for progress, feedback and favorite state.
-export function useMediaUserData(guid, favoriteTarget, { initial = null } = {}) {
+export function useMediaUserData(
+  guid,
+  favoriteTarget,
+  { initial = null, includeDescription = false } = {},
+) {
   const data = ref(initial)
   const favorite = useFavorite(favoriteTarget)
   const isPlayed = computed(() => Boolean(data.value?.is_played))
@@ -27,7 +31,7 @@ export function useMediaUserData(guid, favoriteTarget, { initial = null } = {}) 
     if (!id || togglingPlayed.value) return
     const version = ++revision
     try {
-      const user = await getMediaUserData(id)
+      const user = await getMediaUserData(id, { includeDescription })
       if (version !== revision || (user.media_item_guid && user.media_item_guid !== id)) return
       data.value = user
       favorite.fromUserData(user)

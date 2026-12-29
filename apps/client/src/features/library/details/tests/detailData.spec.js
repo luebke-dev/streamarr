@@ -102,7 +102,7 @@ it('ignores a failed parent lookup after switching to another title', async () =
   parent.reject(new Error('late parent error'))
   await flushPromises()
   expect(getMediaAvailability).toHaveBeenCalledExactlyOnceWith('film')
-  expect(getMediaUserData).toHaveBeenCalledExactlyOnceWith('film')
+  expect(getMediaUserData).toHaveBeenCalledExactlyOnceWith('film', { includeDescription: false })
   expect(detail.loading.value).toBe(false)
   expect(detail.parentItem.value).toBeNull()
   expect(detail.mediaItem.value.guid).toBe('film')

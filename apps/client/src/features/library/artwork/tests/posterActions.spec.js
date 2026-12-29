@@ -53,7 +53,9 @@ it('loads feedback only on demand and refreshes the rows once after editing', as
   await wrapper.trigger('contextmenu')
   await vi.waitFor(() => expect(wrapper.text()).toContain('Story'))
   await flushPromises()
-  expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/' + guid + '/user-data')
+  expect(api.get).toHaveBeenCalledExactlyOnceWith(
+    '/api/media/' + guid + '/user-data?include_description=true',
+  )
   await wrapper.get('[aria-pressed="false"].q-btn').trigger('click')
   await flushPromises()
   expect(api.post).toHaveBeenCalledWith('/api/favorites/shows/' + guid)
@@ -66,6 +68,46 @@ it('loads feedback only on demand and refreshes the rows once after editing', as
   expect(reload).toHaveBeenCalledOnce()
   wrapper.unmount()
 })
+it.each([
+  ['cached home', { overview: 'English overview', description: 'English description' }],
+  ['compact library', {}],
+])('uses the localized description for a %s row without flashing the original', async (_, row) => {
+  const pending = Promise.withResolvers()
+  api.get.mockClear().mockReturnValueOnce(pending.promise)
+  const wrapper = render({ ...row, media_type: 'GAMES', guid })
+  expect(api.get).not.toHaveBeenCalled()
+  await wrapper.trigger('contextmenu')
+  await vi.waitFor(() => expect(api.get).toHaveBeenCalledOnce())
+  expect(wrapper.text()).not.toContain('English')
+  pending.resolve({ data: { ...neutral, description: 'Deutsche Geschichte' } })
+  await flushPromises()
+  expect(wrapper.get('.preview-summary').text()).toBe('Deutsche Geschichte')
+  expect(api.get).toHaveBeenCalledOnce()
+  wrapper.unmount()
+})
+
+it('does not resurrect a removed description from a stale row', async () => {
+  api.get.mockResolvedValueOnce({ data: { ...neutral, description: null } })
+  const wrapper = render({ media_type: 'MOVIES', guid, overview: 'Obsolete' })
+  await wrapper.trigger('contextmenu')
+  await vi.waitFor(() => expect(wrapper.find('.recommendation-opt-out').exists()).toBe(true))
+  expect(wrapper.text()).not.toContain('Obsolete')
+  wrapper.unmount()
+})
+
+it('falls back to the cached description if the preview request fails', async () => {
+  api.get.mockRejectedValueOnce(new Error('offline'))
+  const wrapper = render({
+    media_type: 'SHOWS',
+    guid,
+    overview: 'Original',
+    description: 'Gespeichert',
+  })
+  await wrapper.trigger('contextmenu')
+  await vi.waitFor(() => expect(wrapper.get('.preview-summary').text()).toBe('Gespeichert'))
+  wrapper.unmount()
+})
+
 it('reopens during the closing animation without fetching the same preview twice', async () => {
   api.get.mockClear().mockResolvedValue({ data: neutral })
   const wrapper = render({ media_type: 'MOVIES', guid })
