@@ -43,8 +43,7 @@ from streamarr.shared.age_rating import CatalogLimit
 logger = logging.getLogger(__name__)
 
 # Full eager-load for detail pages that read files/releases/external_ids.
-# Public so other services (api/v1/media.py, api/v1/users.py, worker.py)
-# can import the same shape instead of redefining selectinload chains.
+# Share the same loading strategy across API handlers and background tasks.
 MEDIA_ITEM_LOAD_OPTIONS = (
     selectinload(MediaItem.genres),
     selectinload(MediaItem.platforms),

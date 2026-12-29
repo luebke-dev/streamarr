@@ -75,6 +75,7 @@ def create_scheduler():
 
 def worker_task(name: str):
     """Resolve the registered task, keeping its retry policy and middleware."""
+    # Taskiq persists this identifier in Redis independently of Python module paths.
     task = broker.find_task(name if ":" in name else f"streamarr.worker:{name}")
     if task is None:
         raise LookupError(f"Unregistered worker task: {name}")

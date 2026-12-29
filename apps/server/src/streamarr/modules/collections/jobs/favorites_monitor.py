@@ -1,6 +1,6 @@
-"""Favorites monitoring + backwards-search orchestrator (Subsystem 2).
+"""Monitor favorites and search for missing releases.
 
-Three impls (registered as @broker.task wrappers in worker.py):
+The collections module registers three Taskiq tasks:
 
   * ``backfill_favorite_monitored`` — on favorite, monitor the whole
     subtree of the favorited root and fan out search + auto-download for
@@ -10,8 +10,7 @@ Three impls (registered as @broker.task wrappers in worker.py):
   * ``tick_favorites_reconcile`` — 6h sweep: pick up newly-appeared
     children of favorited roots and re-acquire lost monitored leaves.
 
-Impls are exposed (not decorated) so tests can drive them without taskiq.
-Mirrors the lock/session/event shape of smart_collection_worker.py.
+The functions here can also run directly in tests.
 """
 
 from __future__ import annotations

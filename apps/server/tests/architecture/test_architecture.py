@@ -25,17 +25,6 @@ def test_backend_layers_do_not_import_api_or_invert_model_dependencies():
     violations = []
     for path in (ROOT / "streamarr").rglob("*.py"):
         parts = path.relative_to(ROOT / "streamarr").parts
-        if len(parts) == 1 and path.name in {
-            "server.py",
-            "taskiq_worker.py",
-            "worker.py",
-            "web.py",
-        }:
-            # Previously installed deployments reference these launchers directly.
-            assert all(
-                name.startswith("streamarr.runtime.") for _, name in imports(path)
-            )
-            continue
         if parts[0] in {"api", "runtime"} or "routes" in parts:
             continue
         forbidden = {"api", "runtime", "routes"}

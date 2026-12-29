@@ -734,11 +734,11 @@ class TestShowPluginSuggestFileName:
 
 
 # ==========================================================================
-# Worker (src/streamarr/worker.py) - key functions
+# Shared date parsing
 # ==========================================================================
 
 
-class TestWorkerParsePartialDate:
+class TestParsePartialDate:
     def test_parse_full_date(self):
         from streamarr.shared.dates import parse_partial_date
 
