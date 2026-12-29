@@ -126,7 +126,10 @@ impl DockerJobs {
                 host.device_requests = Some(vec![request]);
                 env = vec![
                     "HOME=/tmp".into(),
-                    "NVIDIA_DRIVER_CAPABILITIES=compute,video,utility".into(),
+                    format!(
+                        "NVIDIA_DRIVER_CAPABILITIES={}",
+                        work.plan.nvidia_capabilities()
+                    ),
                 ];
             } else if let Some(node) = card.render.as_ref() {
                 let gid = std::fs::metadata(node)?.gid();

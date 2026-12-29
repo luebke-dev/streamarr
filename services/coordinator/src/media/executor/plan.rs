@@ -29,6 +29,14 @@ pub(in crate::media) enum Plan {
 }
 
 impl Plan {
+    pub(super) fn nvidia_capabilities(&self) -> &'static str {
+        if matches!(self, Self::Hls { settings, .. } if settings.needs_dovi_mapping()) {
+            "compute,video,utility,graphics"
+        } else {
+            "compute,video,utility"
+        }
+    }
+
     pub(super) fn input_required(&self) -> bool {
         !matches!(self, Self::Encoders | Self::Codecs { .. })
     }

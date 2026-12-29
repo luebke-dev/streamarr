@@ -40,6 +40,7 @@ class TranscodingSessionCreate(RunnerContext[UUID]):
 
     input_path: str | None = None
     hdr_source: bool = False
+    dolby_vision_profile: int | None = Field(default=None, ge=0, le=127)
 
 
 class TranscodingSession(RunnerContext[str]):
@@ -47,6 +48,7 @@ class TranscodingSession(RunnerContext[str]):
 
     input_path: str | None = None
     hdr_source: bool = False
+    dolby_vision_profile: int | None = Field(default=None, ge=0, le=127)
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     last_accessed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     is_active: bool = True

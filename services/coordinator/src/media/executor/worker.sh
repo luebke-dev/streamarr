@@ -38,6 +38,13 @@ if [[ -n "$input" ]]; then
     ln -s /proc/self/fd/8 /tmp/streamarr-input
 fi
 
+# The headless image has no NVIDIA ICD manifest. Use only the EGL driver
+# injected for this job on the GPU selected by the runtime.
+if [[ ",${NVIDIA_DRIVER_CAPABILITIES:-}," == *,graphics,* ]]; then
+    export VK_DRIVER_FILES=/tmp/streamarr-nvidia.json
+    printf '%s\n' '{"file_format_version":"1.0.0","ICD":{"api_version":"1.4.0","library_path":"libEGL_nvidia.so.0"}}' >"$VK_DRIVER_FILES"
+fi
+
 if [[ "$tool" == codecs ]]; then
     # All checks for a card share one short-lived worker and its private tmpfs.
     # No test frames are sent over the API or stored in the library.

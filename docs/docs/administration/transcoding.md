@@ -48,6 +48,12 @@ Pass your GPU to Coordinator in [Docker or Kubernetes](coordinator.md#give-docke
 
 Test with a file that actually needs conversion. Check the encoder used under **Active Sessions** and **Logs**. A file that direct plays does not exercise the hardware encoder.
 
+### HDR conversion
+
+Streamarr checks the first video track for PQ, HLG and Dolby Vision Profile 5. Profile 5 can lack the usual HDR color tags. During video transcoding the worker applies its Dolby Vision metadata with [FFmpeg's libplacebo filter](https://ffmpeg.org/ffmpeg-filters.html#libplacebo) before adding borders or subtitles. The resulting SDR video uses BT.709.
+
+For Profile 5, use the bundled FFmpeg image or a compatible build with libplacebo and Vulkan. On NVIDIA, Coordinator requests the graphics driver for these conversions in addition to the video encoder. Software Vulkan can be too slow for real-time playback. If a custom image fails, clear the image override and start a new playback session.
+
 ## Trickplay
 
 Timeline thumbnails are available for both movies and episodes. The server can start generation for a direct playback or a transcode. Completed sheets are cached by source file so subsequent sessions can reuse them. A partial set from an interrupted job is generated again.

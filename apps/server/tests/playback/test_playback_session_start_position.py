@@ -2,7 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from streamarr.modules.playback.services.session import _normalize_transcode_start_position
+from streamarr.modules.playback.services.session import (
+    _normalize_transcode_start_position,
+)
 
 
 def _media_file(duration):
@@ -26,7 +28,8 @@ def test_normalize_transcode_start_preserves_unknown_duration_positions():
 
 
 @pytest.mark.asyncio
-async def test_seek_preserves_initial_transcode_parameters():
+@pytest.mark.parametrize("dv_profile", [None, 5])
+async def test_seek_preserves_initial_transcode_parameters(dv_profile):
     import json
     from unittest.mock import AsyncMock, patch
     from uuid import uuid4
@@ -38,23 +41,25 @@ async def test_seek_preserves_initial_transcode_parameters():
 
     service = PlaybackSessionService(db=object(), capability_resolver=None)
     probe = {"video_streams": [{"color_transfer": "smpte2084"}]}
-    codecs = dict(video_codec="h264", audio_codec="aac", resolution="1920x1080")
+    if dv_profile:
+        probe = {"video_streams": [{"side_data_list": [{"dv_profile": dv_profile}]}]}
+    codecs = {"video_codec": "h264", "audio_codec": "aac", "resolution": "1920x1080"}
     selection = StreamSelection(2, 1, True)
-    media = dict(
-        current_user=SimpleNamespace(guid=uuid4(), preferred_username="Test"),
-        media_item=SimpleNamespace(title="Movie"),
-        media_id=uuid4(),
-        content_type="movie",
-        file=SimpleNamespace(
+    media = {
+        "current_user": SimpleNamespace(guid=uuid4(), preferred_username="Test"),
+        "media_item": SimpleNamespace(title="Movie"),
+        "media_id": uuid4(),
+        "content_type": "movie",
+        "file": SimpleNamespace(
             file_path="/movie.mkv",
             width=3840,
             height=2160,
             codec="hevc",
             probe_data=json.dumps(probe),
         ),
-        video_bitrate="5M",
-        audio_bitrate="128k",
-    )
+        "video_bitrate": "5M",
+        "audio_bitrate": "128k",
+    }
     decision = SimpleNamespace(
         probe_data=probe,
         codec_result=SimpleNamespace(**codecs),
@@ -82,6 +87,7 @@ async def test_seek_preserves_initial_transcode_parameters():
         )
     initial, seek = [call.kwargs for call in launch.await_args_list]
     assert initial["hdr_source"] and initial["burn_subtitles"]
+    assert initial["dolby_vision_profile"] == dv_profile
     assert initial["source_size"] == (3840, 2160)
     assert (initial["audio_stream_index"], initial["subtitle_stream_index"]) == (2, 1)
     assert seek == {
@@ -106,13 +112,19 @@ def test_client_budget_and_hevc_aliases():
         capped_video_bitrate(100_000, None, "128k")
     source = {"video_codec": "hevc", "audio_codec": "aac", "height": 1080}
     assert is_direct_playable(source, "hevc", "aac")
-    options = dict(
-        source_info=source, file=SimpleNamespace(codec="hevc", height=1080),
-        probe_data=source, supported_video_codecs="hevc", supported_audio_codecs="aac",
-        client_max_resolution=None,
-    )
+    options = {
+        "source_info": source,
+        "file": SimpleNamespace(codec="hevc", height=1080),
+        "probe_data": source,
+        "supported_video_codecs": "hevc",
+        "supported_audio_codecs": "aac",
+        "client_max_resolution": None,
+    }
     assert negotiate_codecs(**options).video_codec == "copy"
-    assert negotiate_codecs(**options, requested_resolution="1280x720").video_codec == "h265"
+    assert (
+        negotiate_codecs(**options, requested_resolution="1280x720").video_codec
+        == "h265"
+    )
 
 
 def test_resolution_limits_preserve_smaller_requests_and_map_admin_presets():

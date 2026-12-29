@@ -91,6 +91,7 @@ class ComputingService:
         content_title: str | None,
         audio_only: bool = False,
         hdr_source: bool = False,
+        dolby_vision_profile: int | None = None,
         preferred_host: str | None = None,
         replacing: str | None = None,
         source_size: tuple[int, int] | None = None,
@@ -138,6 +139,8 @@ class ComputingService:
             "burn_subtitles": burn_subtitles,
             "hdr_source": hdr_source,
         }
+        if dolby_vision_profile is not None:
+            hls["dolby_vision_profile"] = dolby_vision_profile
         session_service = get_transcoding_session_service()
         # Validate IDs and playback state before a runner can start writing.
         session = TranscodingSessionCreate(
@@ -157,6 +160,7 @@ class ComputingService:
             start_position=start_position,
             input_path=str(input_path),
             hdr_source=hdr_source,
+            dolby_vision_profile=dolby_vision_profile,
             audio_only=audio_only,
             audio_stream_index=audio_stream_index,
             subtitle_stream_index=subtitle_stream_index,

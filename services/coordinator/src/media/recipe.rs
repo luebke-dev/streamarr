@@ -21,6 +21,7 @@ pub(super) struct Hls {
     burn_subtitles: bool,
     pub audio_only: bool,
     hdr_source: bool,
+    dolby_vision_profile: Option<u8>,
     hls_time: Option<u16>,
     thread_count: u16,
     default_crf: Option<u8>,
@@ -296,6 +297,35 @@ pub(super) fn decoder_probe(gpu: &Gpu, codec: &str) -> Result<Vec<String>, &'sta
 }
 
 impl Hls {
+    // Profile 5 has an IPT base layer. Treating its planes as YCbCr before
+    // the RPU is applied permanently changes the colours.
+    pub fn needs_dovi_mapping(&self) -> bool {
+        self.dolby_vision_profile == Some(5) && self.codec().is_ok_and(|c| c != "copy")
+    }
+
+    fn configure_filters(
+        &self,
+        cmd: &mut Vec<String>,
+        gpu: Option<&Gpu>,
+    ) -> Result<(), &'static str> {
+        if !self.needs_dovi_mapping() {
+            return configure_device(cmd, gpu);
+        }
+        let vulkan = match gpu {
+            Some(card) if card.engine() == "nvenc" => "vulkan=vk:NVIDIA",
+            Some(card) => {
+                // Derive Vulkan from the selected render node. The final
+                // hwupload derives its encoder from that same device chain.
+                let node = card.render.as_ref().ok_or("Missing render device")?;
+                push(cmd, &["-init_hw_device", &format!("vaapi=va:{node}")]);
+                "vulkan=vk@va"
+            }
+            None => "vulkan=vk:0",
+        };
+        push(cmd, &["-init_hw_device", vulkan, "-filter_hw_device", "vk"]);
+        Ok(())
+    }
+
     pub fn codec(&self) -> Result<&'static str, &'static str> {
         if self.audio_only {
             return Ok("copy");
@@ -399,13 +429,26 @@ impl Hls {
             .map(resolution)
             .transpose()?;
         let mut filters = Vec::new();
-        if let Some((w, h)) = size {
+        let dovi = self.needs_dovi_mapping();
+        if dovi {
+            // Map the original frames (including their per-frame metadata)
+            // and resize on the same device, before padding and subtitles.
+            let mut filter = String::from("libplacebo=apply_dolbyvision=1:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p:tonemapping=bt.2390");
+            if let Some((w, h)) = size {
+                filter.push_str(&format!(
+                    ":w={w}:h={h}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+                ));
+            }
+            filters.push(filter);
+        } else if let Some((w, h)) = size {
             filters.push(format!(
                 "scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2"
             ));
         }
-        if self.hdr_source && codec == "h264" {
+        if self.hdr_source && !dovi {
             filters.push("format=yuv420p10le,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=2,zscale=t=bt709:m=bt709:r=limited,format=yuv420p".into());
+        }
+        if self.hdr_source || dovi {
             push(
                 cmd,
                 &[
@@ -428,7 +471,11 @@ impl Hls {
                 filters.push(format!("subtitles='{CONTAINER_INPUT}':si={si}"));
             }
         }
-        if matches!(engine, Some("vaapi" | "qsv")) {
+        if let Some(engine @ ("vaapi" | "qsv")) = engine.filter(|_| dovi) {
+            filters.push(format!(
+                "format=nv12,hwupload=derive_device={engine}:extra_hw_frames=64"
+            ));
+        } else if matches!(engine, Some("vaapi" | "qsv")) {
             filters.push("format=nv12,hwupload=extra_hw_frames=64".into());
         } else if codec == "h264" {
             push(cmd, &["-pix_fmt", "yuv420p"]);
@@ -460,7 +507,7 @@ impl Hls {
                 &["-threads", &self.thread_count.min(128).to_string()],
             );
         }
-        configure_device(&mut cmd, gpu)?;
+        self.configure_filters(&mut cmd, gpu)?;
         if let Some(offset) = self.start_position {
             if !offset.is_finite() || !(0.0..=31_536_000.0).contains(&offset) {
                 return Err("Invalid position");
@@ -883,15 +930,71 @@ mod tests {
     }
 
     #[test]
+    fn profile_5_maps_before_padding_and_subtitles_even_for_hevc() {
+        let card = Gpu::new("NVIDIA", "pci", "gpu".into());
+        let request = Hls {
+            video_codec: Some("hevc".into()),
+            dolby_vision_profile: Some(5),
+            hdr_source: true,
+            resolution: Some("1920x1080".into()),
+            burn_subtitles: true,
+            subtitle_stream_index: Some(0),
+            ..Default::default()
+        };
+        let cmd = recipe(&request, Some(&card)).unwrap();
+        assert_eq!(option(&cmd, "-init_hw_device"), Some("vulkan=vk:NVIDIA"));
+        assert_eq!(option(&cmd, "-c:v"), Some("hevc_nvenc"));
+        assert_eq!(option(&cmd, "-color_trc"), Some("bt709"));
+        let filters = option(&cmd, "-vf").unwrap();
+        assert!(filters.starts_with("libplacebo=apply_dolbyvision=1"));
+        assert!(filters.contains(":w=1920:h=1080:"));
+        assert!(filters.contains(",pad=1920:1080:(ow-iw)/2:(oh-ih)/2,subtitles="));
+        assert!(!filters.contains("zscale"));
+        let cmd = recipe(&request, None).unwrap();
+        assert_eq!(option(&cmd, "-init_hw_device"), Some("vulkan=vk:0"));
+        for (vendor, engine) in [("Intel", "qsv"), ("AMD", "vaapi")] {
+            let mut gpu = Gpu::new(vendor, "pci", vendor.into());
+            gpu.render = Some("/dev/dri/renderD129".into());
+            let cmd = recipe(&request, Some(&gpu)).unwrap();
+            assert!(cmd.iter().any(|a| a == "vulkan=vk@va"));
+            assert!(option(&cmd, "-vf")
+                .unwrap()
+                .contains(&format!("derive_device={engine}")));
+        }
+    }
+
+    #[test]
+    fn hdr_mapping_depends_on_source_and_encoding_not_output_codec() {
+        for codec in ["h264", "hevc", "vp9", "av1"] {
+            let request = Hls {
+                video_codec: Some(codec.into()),
+                hdr_source: true,
+                ..Default::default()
+            };
+            let cmd = recipe(&request, None).unwrap();
+            assert!(option(&cmd, "-vf")
+                .unwrap()
+                .contains("tonemap=tonemap=hable"));
+            assert_eq!(option(&cmd, "-colorspace"), Some("bt709"));
+            assert_eq!(option(&cmd, "-init_hw_device"), None);
+        }
+    }
+
+    #[test]
     fn copy_and_music_do_not_start_video_encoders() {
         let request = Hls {
             video_codec: Some("copy".into()),
+            hdr_source: true,
+            dolby_vision_profile: Some(5),
             audio_codec: Some("opus".into()),
             audio_stream_index: Some(1),
             ..Default::default()
         };
         let cmd = recipe(&request, None).unwrap();
         assert_eq!(option(&cmd, "-c:v"), Some("copy"));
+        assert_eq!(option(&cmd, "-vf"), None);
+        assert_eq!(option(&cmd, "-init_hw_device"), None);
+        assert_eq!(option(&cmd, "-colorspace"), None);
         assert_eq!(option(&cmd, "-force_key_frames"), None);
         let audio = recipe(
             &Hls {

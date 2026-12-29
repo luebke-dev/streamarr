@@ -355,6 +355,7 @@ def launch_spec():
         "resolution": "1280x720",
         "burn_subtitles": True,
         "hdr_source": True,
+        "dolby_vision_profile": 5,
     }
 
 
@@ -399,10 +400,12 @@ async def test_recovery_checks_original_dimensions_and_reapplies_the_new_hosts_p
         )
         assert session.runner_id == a.id
         assert session.source_size == (1920, 1080)
+        assert session.dolby_vision_profile == 5
         a.policy.transcoding.max_resolution = "720p"
         await TranscodeMonitorWorker._restart_fn(object())(session)
     assert record.create_session.await_args.args[0].runner_id == b.id
     before, after = [call.kwargs["json"]["hls"] for call in request.await_args_list]
+    assert before["dolby_vision_profile"] == after["dolby_vision_profile"] == 5
     assert before["thread_count"] == 4 and before["default_crf"] == 24
     assert after["thread_count"] == 8 and after["default_crf"] == 18
     assert "source_size" not in after
@@ -465,6 +468,7 @@ async def test_hls_uses_stable_job_address_and_rolls_back_untracked_launch(
         and spec["hls"]["subtitle_stream_index"] == 1
     )
     assert spec["hls"]["hdr_source"] and spec["hls"]["burn_subtitles"]
+    assert spec["hls"]["dolby_vision_profile"] == 5
     assert (
         not {"user_guid", "user_name", "content_title", "command", "volumes", "output"}
         & spec.keys()

@@ -108,7 +108,7 @@ impl Template {
             if let Some(id) = card.nvidia_id() {
                 limits["nvidia.com/gpu"] = json!("1");
                 env.push(
-                    json!({"name":"NVIDIA_DRIVER_CAPABILITIES","value":"compute,video,utility"}),
+                    json!({"name":"NVIDIA_DRIVER_CAPABILITIES","value":work.plan.nvidia_capabilities()}),
                 );
                 if id.starts_with("GPU-") {
                     env.push(json!({"name":"CUDA_VISIBLE_DEVICES","value":id}));

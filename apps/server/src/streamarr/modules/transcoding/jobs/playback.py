@@ -117,6 +117,7 @@ class TranscodeMonitorWorker:
                 db=db,
                 input_path=session.input_path,
                 hdr_source=session.hdr_source,
+                dolby_vision_profile=session.dolby_vision_profile,
                 source_size=session.source_size,
                 preferred_host=session.runner_id,
                 replacing=session.container_id,

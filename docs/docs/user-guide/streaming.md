@@ -28,7 +28,7 @@ If only one combination fails, try another audio or subtitle track. Administrato
 
 ### HDR playback
 
-A compatible player and display can show HDR when the original video plays directly. For H.264 transcoding, Streamarr can convert PQ or HLG video to SDR. A 10-bit file alone does not trigger conversion.
+A compatible player and display can show HDR when the original video plays directly. Streamarr keeps the original colors when it copies the video track. When it re-encodes video for playback, it maps PQ, HLG and Dolby Vision Profile 5 to SDR. A 10-bit file alone does not trigger conversion.
 
 The embedded Linux desktop player tone-maps HDR to SDR. If a film looks washed out, check the selected file and ask an administrator to inspect [how the server is playing it](../administration/dashboard.md#active-playbacks). [Game streaming](games.md#availability-and-limits) uses a separate video path.
 

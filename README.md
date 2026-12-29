@@ -37,7 +37,7 @@ See the [getting started guide](https://streamarr.luebke.dev/getting-started/ove
 
 - **One library.** Search across movies, TV series, music, games, books and audiobooks. Save favourites and build lists across libraries.
 - **On-demand downloads.** With your own indexers and downloaders, Streamarr can fetch movies, TV episodes and music when you press Play. A fast connection lets you keep a smaller library on disk and save your favourites for the long term.
-- **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
+- **Media playback.** Play HDR video directly on compatible devices. Streamarr can tone-map HDR to SDR during video transcoding. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Coordinator. Play with a controller, mouse and keyboard or touch controls.
 - **[Shared installations](https://streamarr.luebke.dev/administration/shared-games/).** Install compatible PC games once. Players share the game files and keep their own saves and settings.
 - **[Game releases](https://streamarr.luebke.dev/user-guide/games/#playing-a-game).** Search your indexers for PC and console game releases across supported platforms.

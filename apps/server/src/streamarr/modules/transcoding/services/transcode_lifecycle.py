@@ -207,6 +207,7 @@ async def start_transcode_container(
     content_title: str | None = None,
     audio_only: bool = False,
     hdr_source: bool = False,
+    dolby_vision_profile: int | None = None,
     preferred_host: str | None = None,
     replacing: str | None = None,
     source_size: tuple[int, int] | None = None,
@@ -239,4 +240,5 @@ async def start_transcode_container(
             source_size=source_size,
             audio_only=audio_only,
             hdr_source=hdr_source,
+            dolby_vision_profile=dolby_vision_profile,
         )

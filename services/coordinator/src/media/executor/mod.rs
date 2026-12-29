@@ -18,7 +18,7 @@ use std::{fs::File, os::unix::fs::MetadataExt, path::Path, sync::Arc, time::Dura
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-const DEFAULT_IMAGE: &str = "lscr.io/linuxserver/ffmpeg:9.0.2-cli-ls93@sha256:81b3bce203e02a7f8b1e031de6f54ad8581293ac3d85fb27bc9edd97c17913db";
+const DEFAULT_IMAGE: &str = "lscr.io/linuxserver/ffmpeg:9.1-cli-ls96@sha256:03edd818f750c2b144872eac9de11396efec9502fecebe4ad3491c84382dd07d";
 const TIME_LIMIT: u64 = 86400;
 const SCRIPT: &str = include_str!("worker.sh");
 pub(super) const LOG_BYTES: usize = 16384;
@@ -289,6 +289,24 @@ fn unavailable(error: impl std::fmt::Display) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_dolby_vision_transcode_enables_nvidia_graphics() {
+        for (settings, graphics) in [
+            (r#"{"hdr_source":true}"#, false),
+            (r#"{"dolby_vision_profile":5,"video_codec":"hevc"}"#, true),
+            (r#"{"dolby_vision_profile":5,"video_codec":"copy"}"#, false),
+            (r#"{"dolby_vision_profile":5,"audio_only":true}"#, false),
+            (r#"{"dolby_vision_profile":8,"hdr_source":true}"#, false),
+        ] {
+            let plan = Plan::Hls {
+                settings: serde_json::from_str(settings).unwrap(),
+                session: "test".into(),
+                fast: false,
+            };
+            assert_eq!(plan.nvidia_capabilities().contains("graphics"), graphics);
+        }
+    }
+
     #[test]
     fn repository_is_pinned_before_pulling() {
         assert!(image_allowed(DEFAULT_IMAGE));
