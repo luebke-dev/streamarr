@@ -47,6 +47,15 @@ The version numbers are examples. Check [published releases](https://github.com/
 
 Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you keep the original version for rollback. Review the new file and preserve the matching overrides, then run `sudo bash streamarr.sh update`.
 
+### Upgrading from Beta 5
+
+Beta 6 adds no database migrations. Back up the current installation before replacing the Compose files. If you are coming from Beta 4 or earlier, also review the steps below for your version.
+
+1. **Check sign-in first.** For [OpenID Connect](system-configuration.md), register the public server address followed by `/api/auth/callback` at the identity provider and in Streamarr. Keep a working local administrator account during the change. Remove any custom calls to `/api/auth/background`.
+2. **Update custom service commands.** The supplied Compose and Helm files already use `streamarr.runtime.api:app` for the API, `python -m streamarr.runtime.worker` for the worker and `taskiq scheduler streamarr.runtime.tasks:scheduler` for scheduled jobs. For the standalone server, use `python -m streamarr.runtime.server`.
+3. **Finish active sessions and conversions.** Update the server, Coordinator, gaming override and runners together. If a Docker game cannot read a virtual controller, [check the input group](game-streaming.md#controllers) before starting a new session.
+4. **Update the clients.** Check sign-in, invitations and password recovery. A private server can leave **Public registration** off and keep **Invitations** on. Verify that your mail service can deliver account confirmation and recovery links.
+
 ### Upgrading from Beta 4
 
 Beta 5 adds a downloader service, new game storage and 21 database migrations. Changing `IMAGE_TAG` alone leaves the old service definitions and mounts in place.

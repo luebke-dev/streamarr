@@ -5,6 +5,68 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
+## [2026.12.0-beta.6] - 2026-12-29
+
+### Upgrade notes
+
+- [Back up the server](docs/docs/administration/maintenance.md#backups) and
+  finish active games and conversions. Follow the [Beta 5 upgrade steps](docs/docs/administration/updates.md#upgrading-from-beta-5)
+  to update the server, Coordinator, runners and clients. Beta 6 adds no
+  database migrations over Beta 5.
+- **OIDC administrators** should check the redirect URI at the identity
+  provider and in Streamarr before upgrading. Use `/api/auth/callback` on
+  the public server address. The browser no longer forwards authorization
+  codes from `/auth/callback`. The empty `/api/auth/background` endpoint
+  has been removed.
+- **Custom process commands** must use the `streamarr.runtime` package.
+  The current Compose and Helm definitions already use these entry points.
+  Existing queued jobs keep their identifiers.
+
+### Added
+
+- Choose [Wine 11.23 or Wine Staging 11.16](docs/docs/administration/game-streaming.md#wine-versions)
+  for a runner, launcher, game or installation. Streamarr verifies and
+  caches each build once per server. Each player keeps a private prefix.
+- On a single Docker host, administrators can opt into
+  [shared Battle.net updates](docs/docs/administration/advanced/battlenet.md).
+  A dedicated updater stages changes separately, checks free space and
+  keeps the previous version available for rollback. Active and parked
+  sessions block updates to shared archives.
+
+### Changed
+
+- Sign-in, registration, email verification and password recovery share
+  a new layout. Registration and password reset show the server's password
+  requirements. First and last names have separate fields.
+- [Public registration and invitations](docs/docs/administration/system-configuration.md#general)
+  have independent switches. Public registration defaults to off. On an
+  invite-only server, the link opens the form directly and the sign-in
+  screen hides **Register**. Both paths require email verification.
+- The Google Play build uses Firebase and omits billing. Beta releases go
+  to the closed test after GitHub publication. The two signed GitHub APKs
+  remain available separately.
+- Library scans, RSS matching and download decisions share more code.
+  The server groups related database queries and the API and worker use
+  one task registry.
+
+### Fixed
+
+- [HDR conversion](docs/docs/administration/transcoding.md#hdr-conversion)
+  now recognizes Dolby Vision Profile 5 even without conventional HDR
+  tags and applies its metadata before rendering SDR subtitles and borders.
+- Game containers can read their assigned virtual controllers when the
+  Docker host's input group is configured. The game runner can also
+  inspect installed firmware through the approved directory.
+- Library navigation follows account permissions. MCP and the player use
+  the same playback and on-demand download rules, including time limits
+  and request-only access.
+- The scheduler releases database and cache connections when it shuts down.
+
+### Security
+
+- Firmware uploads use server-defined directories. The media extractor
+  receives requests over standard input to keep them out of command lines.
+
 ## [2026.12.0-beta.5] - 2026-12-28
 
 ### Upgrade notes

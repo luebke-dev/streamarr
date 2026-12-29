@@ -361,6 +361,8 @@ Only **directory** names count, so a game legitimately called `System.nes` is no
 
 ## Controllers
 
+If a controller works on the client but a Docker game cannot read its virtual device, check the device's numeric group on the gaming host with `stat -c %g /dev/input/eventN`. Replace `eventN` with the virtual controller's event node. Set `COORDINATOR_VIRTUAL_PAD_GID` to that group in the Compose environment, recreate `coordinator-runtime` with the updated gaming override and start a new session. Coordinator adds this group only to sessions with validated virtual controllers.
+
 Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Coordinator sends RetroPad packets to the session IP assigned by the container runtime. Keep UDP ports 55400–55403 private to the session network. Each port corresponds to one player, starting at 55400 for player 1. The development stack has a separate internal bridge for RetroArch.
 
 For [Parties](../user-guide/watch-parties.md#play-a-game-together), RetroArch uses its built-in network gamepads. PC games and standalone emulators require [virtual pads](../developer-guide/coordinator.md) on the runner.
