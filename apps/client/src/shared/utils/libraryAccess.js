@@ -1,4 +1,5 @@
 export const libraryKeys = ['movies', 'series', 'games', 'books', 'music']
+export const libraryPermissionKey = (type) => (type === 'SHOWS' ? 'series' : type.toLowerCase())
 export const libraryLabel = (t, key) => t(key === 'series' ? 'shows' : key)
 export function timeNotice(event, t, locale) {
   const { library, remaining_seconds: seconds } = event || {}

@@ -1,3 +1,5 @@
+import { libraryPermissionKey } from 'src/shared/utils/libraryAccess'
+
 const libraryIcons = {
   MOVIES: 'mdi-movie',
   SHOWS: 'mdi-television-classic',
@@ -10,7 +12,10 @@ const libraryIcons = {
 export function libraryPages(settings, allowed, t) {
   if (!settings.availableLibrariesLoaded) return []
   return (settings.availableLibraries ?? [])
-    .filter(({ type, enabled }) => enabled && (!allowed?.length || allowed.includes(type)))
+    .filter(
+      ({ type, enabled }) =>
+        enabled && (allowed == null || allowed.includes(libraryPermissionKey(type))),
+    )
     .map(({ type }) => ({
       type,
       title: t(type.toLowerCase()),
