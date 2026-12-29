@@ -707,6 +707,12 @@ impl StreamSession {
         let sdp = gst_sdp::SDPMessage::parse_buffer(sdp_text.as_bytes())
             .map_err(|e| anyhow::anyhow!("Failed to parse SDP answer: {e}"))?;
 
+        if let Some(encoder) = webrtc.pipeline.by_name("streamarr_nvenc") {
+            if !webrtc::has_picture_feedback(&sdp) {
+                log::info!("No PLI/FIR negotiated, using periodic recovery frames");
+                encoder.set_property("gop-size", inner.fps.max(1) as i32);
+            }
+        }
         log::info!(
             "TWCC answer: {}",
             sdp_text.contains("transport-wide-cc") && sdp_text.contains(" transport-cc")
@@ -1018,12 +1024,8 @@ impl StreamSession {
                 .as_ref()
                 .and_then(|w| video::tunable_encoder(&w.pipeline))
             {
-                if encoder.find_property("vbv-buffer-size").is_some() {
-                    encoder.set_property(
-                        "vbv-buffer-size",
-                        crate::pipeline::encoder::vbv(bitrate, fps),
-                    );
-                }
+                // NVENC can tune bitrate in place. Changing VBV as well
+                // tears down the encoder and forces a blurry intra frame.
                 encoder.set_property("bitrate", bitrate);
                 inner.webrtc_bitrate_kbps = bitrate;
             }
@@ -1040,12 +1042,10 @@ impl StreamSession {
             return;
         }
         inner.last_keyframe = Some(Instant::now());
-        if let Some(webrtc) = inner.webrtc.as_ref() {
-            let structure = gst::Structure::builder("GstForceKeyUnit")
-                .field("all-headers", true)
-                .build();
-            let event = gst::event::CustomUpstream::new(structure);
-            webrtc.pipeline.send_event(event);
+        let pipeline = inner.webrtc.as_ref().map(|w| w.pipeline.clone());
+        drop(inner);
+        if let Some(pipeline) = pipeline {
+            webrtc::force_keyframe(&pipeline);
         }
     }
 

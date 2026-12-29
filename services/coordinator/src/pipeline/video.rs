@@ -1,6 +1,8 @@
 //! Select capture, scaling and the video encoder once per peer.
 use super::{bridge::Frames, vulkan::Direct};
-use crate::pipeline::encoder::{build_encoder_pipeline, Codec, VideoPreference, H264_MAX_WIDTH};
+use crate::pipeline::encoder::{
+    build_encoder_pipeline, Codec, VideoPreference, VideoUse, H264_MAX_WIDTH,
+};
 use gst::prelude::*;
 use gstreamer as gst;
 
@@ -29,7 +31,7 @@ impl Plan {
             (width, height),
             fps,
             bitrate_kbps,
-            busy,
+            VideoUse::Interactive { busy },
             direct,
         )
     }
@@ -43,7 +45,7 @@ impl Plan {
             size,
             fps,
             bitrate_kbps,
-            true,
+            VideoUse::Preview,
             None,
         )
     }
@@ -54,7 +56,7 @@ impl Plan {
         (width, height): (u32, u32),
         fps: u32,
         bitrate_kbps: u32,
-        busy: bool,
+        usage: VideoUse,
         direct: Option<Direct>,
     ) -> Self {
         let (encoder_name, codec) = if let Some(vk) = direct.as_ref() {
@@ -108,7 +110,7 @@ impl Plan {
                 fps,
                 full,
                 cuda.then_some((out_w, out_h)),
-                busy,
+                usage,
             )
         } else {
             build_encoder_pipeline(&encoder_name, bitrate_kbps, fps, codec == Codec::Hevc)

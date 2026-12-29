@@ -248,6 +248,28 @@ pub fn create_offer(webrtcbin: &gst::Element, inner_arc: &Arc<Mutex<SessionInner
     webrtcbin.emit_by_name::<()>("create-offer", &[&None::<gst::Structure>, &promise]);
 }
 
+/// Send a complete upstream event directly to the video encoder. The
+/// WebRTC bin also has audio and data branches which cannot handle it.
+pub(super) fn force_keyframe(pipeline: &gst::Pipeline) {
+    let encoder = crate::pipeline::video::tunable_encoder(pipeline);
+    let target = encoder.as_ref().unwrap_or_else(|| pipeline.upcast_ref());
+    if !target.send_event(gstreamer_video::UpstreamForceKeyUnitEvent::builder().build()) {
+        log::warn!("Could not request a recovery frame");
+    }
+}
+
+/// Clients without picture loss feedback still need periodic recovery.
+/// Payload 96 is the primary video stream for every supported codec.
+pub(super) fn has_picture_feedback(sdp: &gstreamer_sdp::SDPMessageRef) -> bool {
+    sdp.medias()
+        .filter(|m| m.media() == Some("video"))
+        .filter_map(|m| m.caps_from_media(96))
+        .any(|caps| {
+            caps.iter()
+                .any(|s| s.has_field("rtcp-fb-nack-pli") || s.has_field("rtcp-fb-ccm-fir"))
+        })
+}
+
 /// Register all WebRTC signal handlers: negotiation, ICE candidates,
 /// connection state, and bus message watch.
 pub fn setup_signals(
@@ -306,35 +328,23 @@ pub fn setup_signals(
         });
     }
 
-    // ICE connection state → force keyframe ONCE on first connect
-    {
-        let pipeline_weak = pipeline.downgrade();
-        let keyframe_sent = Arc::new(AtomicBool::new(false));
-        webrtcbin.connect_notify(Some("ice-connection-state"), move |webrtcbin, _| {
-            let state: gst_webrtc::WebRTCICEConnectionState =
-                webrtcbin.property("ice-connection-state");
-            log::info!("ICE connection state: {:?}", state);
+    webrtcbin.connect_notify(Some("ice-connection-state"), |webrtcbin, _| {
+        let state: gst_webrtc::WebRTCICEConnectionState =
+            webrtcbin.property("ice-connection-state");
+        log::info!("ICE connection state: {:?}", state);
+    });
 
-            if (state == gst_webrtc::WebRTCICEConnectionState::Connected
-                || state == gst_webrtc::WebRTCICEConnectionState::Completed)
-                && !keyframe_sent.swap(true, Ordering::SeqCst)
-            {
-                log::info!("ICE connected — forcing initial keyframe");
-                if let Some(pipeline) = pipeline_weak.upgrade() {
-                    let structure = gst::Structure::builder("GstForceKeyUnit")
-                        .field("all-headers", true)
-                        .build();
-                    let event = gst::event::CustomUpstream::new(structure);
-                    pipeline.send_event(event);
-                }
-            }
-        });
-    }
-
-    // Peer connection state
-    webrtcbin.connect_notify(Some("connection-state"), |webrtcbin, _| {
+    // ICE may connect before DTLS is ready to deliver the first frame.
+    // A reconnected receiver also needs a fresh reference picture.
+    let pipeline_weak = pipeline.downgrade();
+    webrtcbin.connect_notify(Some("connection-state"), move |webrtcbin, _| {
         let state: gst_webrtc::WebRTCPeerConnectionState = webrtcbin.property("connection-state");
         log::info!("WebRTC connection state: {:?}", state);
+        if state == gst_webrtc::WebRTCPeerConnectionState::Connected {
+            if let Some(pipeline) = pipeline_weak.upgrade() {
+                pipeline.call_async(force_keyframe);
+            }
+        }
     });
 
     // NOTE: bus observation is handled by an actively-polled watch thread
@@ -519,6 +529,53 @@ pub fn enable_gcc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_needs_feedback_for_the_video_payload() {
+        gst::init().unwrap();
+        for (feedback, expected) in [
+            ("a=rtcp-fb:96 nack pli", true),
+            ("a=rtcp-fb:* ccm fir", true),
+            ("a=rtcp-fb:96 nack", false),
+            ("a=rtcp-fb:97 nack pli", false),
+            ("a=rtcp-fb:96 transport-cc", false),
+        ] {
+            let answer = format!(
+                "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n{feedback}\r\n\
+                 m=audio 9 UDP/TLS/RTP/SAVPF 97\r\na=rtpmap:97 OPUS/48000/2\r\na=rtcp-fb:* nack pli\r\n"
+            );
+            let sdp = gstreamer_sdp::SDPMessage::parse_buffer(answer.as_bytes()).unwrap();
+            assert_eq!(has_picture_feedback(&sdp), expected, "{feedback}");
+        }
+    }
+
+    #[test]
+    fn recovery_targets_the_encoder_with_an_immediate_header_request() {
+        gst::init().unwrap();
+        let pipeline =
+            gst::parse::launch("fakesrc num-buffers=1 ! identity name=streamarr_nvenc ! fakesink")
+                .unwrap()
+                .downcast::<gst::Pipeline>()
+                .unwrap();
+        let encoder = pipeline.by_name("streamarr_nvenc").unwrap();
+        let pad = encoder.static_pad("src").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        pad.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
+            if let Some(event) = info.event() {
+                if let Ok(request) = gstreamer_video::UpstreamForceKeyUnitEvent::parse(event) {
+                    tx.send(request).unwrap();
+                    return gst::PadProbeReturn::Handled;
+                }
+            }
+            gst::PadProbeReturn::Ok
+        });
+        pipeline.set_state(gst::State::Paused).unwrap();
+        force_keyframe(&pipeline);
+        pipeline.set_state(gst::State::Null).unwrap();
+        let request = rx.try_recv().unwrap();
+        assert!(request.all_headers);
+        assert!(request.running_time.is_none());
+    }
 
     #[test]
     fn lan_gathering_only_shortens_the_initial_timeout() {

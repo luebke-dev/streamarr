@@ -153,11 +153,20 @@ fn respects_client_codecs_and_missing_plugins() {
 }
 
 pub fn nv_pipeline(codec: &str, bitrate: u32, fps: u32, full_chroma: bool) -> String {
-    nv_video(codec, bitrate, fps, full_chroma, None, false)
+    nv_video(
+        codec,
+        bitrate,
+        fps,
+        full_chroma,
+        None,
+        VideoUse::Interactive { busy: false },
+    )
 }
 
-pub fn vbv(kbps: u32, fps: u32) -> u32 {
-    kbps.saturating_mul(2).div_ceil(fps.max(1)).max(1)
+#[derive(Clone, Copy)]
+pub enum VideoUse {
+    Interactive { busy: bool },
+    Preview,
 }
 
 pub fn nv_video(
@@ -166,7 +175,7 @@ pub fn nv_video(
     fps: u32,
     full_chroma: bool,
     cuda_size: Option<(u32, u32)>,
-    busy: bool,
+    usage: VideoUse,
 ) -> String {
     let (format, caps) = match (codec, full_chroma) {
         ("nvh264enc", _) => ("NV12", "video/x-h264,profile=constrained-baseline"),
@@ -179,9 +188,16 @@ pub fn nv_video(
         Some((w,h)) => format!("cudaupload ! cudaconvertscale ! capsfilter name=streamarr_size caps=\"video/x-raw(memory:CUDAMemory),format={format},width={w},height={h},pixel-aspect-ratio=1/1\""),
         None => format!("videoconvert n-threads=4 ! video/x-raw,format={format}"),
     };
-    let preset = if busy { "p2" } else { "p4" };
-    let buffer = vbv(bitrate, fps);
-    format!("{input} ! {codec} bitrate={bitrate} gop-size={fps} vbv-buffer-size={buffer} name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset={preset} tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! {caps} ! ")
+    // At low latency an IDR must fit in a few frames' budget. Repeating
+    // it every second briefly blurs fine detail, even on a static screen.
+    // WebRTC can request recovery frames. Shared preview readers need
+    // periodic entry points because they can join an existing feed.
+    let (preset, gop) = match usage {
+        VideoUse::Interactive { busy } => (if busy { "p2" } else { "p4" }, -1),
+        VideoUse::Preview => ("p2", fps.max(1) as i32),
+    };
+    let buffer = bitrate.saturating_mul(2).div_ceil(fps.max(1)).max(1);
+    format!("{input} ! {codec} bitrate={bitrate} gop-size={gop} vbv-buffer-size={buffer} name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset={preset} tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! {caps} ! ")
 }
 
 /// Pick the best encoder for the given width.
@@ -252,10 +268,27 @@ mod tests {
 
     #[test]
     fn gpu_path_preserves_dimensions_and_budget() {
-        let path = nv_video("nvav1enc", 15000, 60, false, Some((2404, 1080)), true);
+        let path = nv_video(
+            "nvav1enc",
+            15000,
+            60,
+            false,
+            Some((2404, 1080)),
+            VideoUse::Interactive { busy: true },
+        );
         assert!(path.contains("CUDAMemory),format=NV12,width=2404,height=1080"));
         assert!(path.contains("vbv-buffer-size=500") && path.contains("preset=p2"));
+        assert!(path.contains("gop-size=-1 "));
         assert!(!path.contains("videoconvert"));
+    }
+
+    #[test]
+    fn preview_keeps_one_entry_point_per_second_even_on_a_busy_gpu() {
+        for fps in [12, 30] {
+            let path = nv_video("nvh264enc", 6000, fps, false, None, VideoUse::Preview);
+            assert!(path.contains(&format!("gop-size={fps} ")));
+            assert!(path.contains("preset=p2"));
+        }
     }
 
     #[test]
@@ -263,6 +296,7 @@ mod tests {
         for (name, hevc) in [("nvh264enc", false), ("nvh265enc", true)] {
             let pipeline = build_encoder_pipeline(name, 6000, 60, hevc);
             assert!(pipeline.contains("format=NV12"));
+            assert!(pipeline.contains("gop-size=-1 vbv-buffer-size=200 "));
             assert!(pipeline.contains("name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset=p4 tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true"));
         }
     }
