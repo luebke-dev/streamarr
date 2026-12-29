@@ -1397,6 +1397,37 @@ it.each([{ rtt_ms: 180 }, { jitter_ms: 44 }, { decode_ms: 42, fps: 25 }])(
   },
 )
 
+it('paces a slow desktop decoder without cutting bitrate on a clean connection', () => {
+  const nativeQuality = vi.fn()
+  const { stream, wrapper } = mountStreaming({
+    quality: { value: { fps: 120, bitrate: 69, adaptive: true, dynamicResolution: true } },
+    nativeQuality,
+  })
+  let i = 0
+  const report = (decode, jitter = 1) =>
+    stream.sampleNativeStats({
+      frames: ++i * 72,
+      packets_received: i * 3200,
+      packets_lost: 0,
+      rtt_ms: 3,
+      jitter_ms: jitter,
+      fps: 72,
+      decode_ms: decode,
+    })
+  try {
+    // At 13 ms per frame, 90 FPS is within budget but 120 FPS is not.
+    for (let n = 0; n < 30; n++) report(13)
+    expect(nativeQuality.mock.calls).toEqual([[{ bitrate: 69000, fps: 90, scale: 100 }]])
+    for (let n = 0; n < 6; n++) report(4)
+    expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 69000, fps: 120, scale: 100 })
+    report(13, 45)
+    report(13, 45)
+    expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 52000, fps: 120, scale: 100 })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('reduces Android high refresh rates before scaling and respects manual control', () => {
   const send = vi.fn()
   vi.stubGlobal(

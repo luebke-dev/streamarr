@@ -83,6 +83,19 @@ describe('playback quality', () => {
     expect(adaptVideo({ ...sample, report: { decode: 4, fps: 24 } }, state).strained).toBe(false)
     expect(adaptVideo({ ...sample, hidden: true, report: {} }, state).healthy).toBe(0)
   })
+  it('restores full resolution even if the decoder cannot return to 120 FPS yet', () => {
+    const sample = {
+      report: { decode: 13, fps: 72 },
+      quality: { fps: 120, bitrate: 69, dynamicResolution: true },
+      native: true,
+      progressing: true,
+      loss: 0,
+      target: 69,
+    }
+    let state = { bad: 0, healthy: 0, pressure: 0, stable: 0, targetFps: 90, scaleIndex: 1 }
+    for (let i = 0; i < 12; i++) state = adaptVideo(sample, state)
+    expect(state).toMatchObject({ targetFps: 90, scaleIndex: 0 })
+  })
   it('reduces high frame rates before scaling and ignores hidden-tab pressure', () => {
     const sample = {
       report: {},

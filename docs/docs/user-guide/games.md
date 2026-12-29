@@ -208,6 +208,8 @@ Use **Media** for video or music and **Volume** to balance game and media audio.
 At 60 FPS the automatic bitrate starts at 10 Mbit/s for 720p, 20 Mbit/s for 1080p and 40 Mbit/s for 1440p. A manual target overrides this calculation. Leave adaptive quality enabled for an unstable connection. The client can lower the bitrate during packet loss and gradually restore it when the stream recovers. Live changes require a compatible host encoder.
 
 ??? info "How bitrate recovery works"
+    Above 60 FPS, the native player can lower the frame rate when the decoder falls behind. If the connection is healthy, it keeps the bitrate so movement stays clear. It checks decoding time before raising the frame rate again.
+
     Two consecutive samples with at least 2% packet loss or one with at least 10% trigger a reduction. The client waits two samples before cutting again. A healthy sample has less than 0.5% loss and advancing frames when frame counts are available.
 
     Below 75% of the target, six healthy samples restore a quarter of the gap. Closer to the target, 12 healthy samples increase the bitrate by 5% of the configured target.
