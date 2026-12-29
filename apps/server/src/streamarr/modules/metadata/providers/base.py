@@ -50,6 +50,8 @@ class NormalizedMetadata:
     seasons: list[dict] = field(default_factory=list)
     # All remaining provider-specific data (stored as extra_data JSON)
     extra: dict = field(default_factory=dict)
+    # A provider may already have fetched these to resolve missing local text.
+    translations: dict[str, dict] | None = None
 
 
 class MetadataBase(ABC):

@@ -10,6 +10,7 @@ from streamarr.modules.metadata.providers.base import (
     NormalizedMetadata,
     translation_fields,
 )
+from streamarr.shared.media_languages import metadata_language
 from streamarr.shared.retry import http_with_retries
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,10 @@ logger = logging.getLogger(__name__)
 # configured system locale (SettingsService.get_locale) should pass it; this is
 # only the last-resort default. (metadata stays free of a services import.)
 _DEFAULT_LANGUAGE = "de-DE"
+
+
+def _text(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _country_of(language: str | None) -> str:
@@ -250,7 +255,13 @@ class TMDB(MetadataBase):
             ),
         }
 
-    async def get_movie_details(self, id: str | int, include_external_ids: bool = True):
+    async def get_movie_details(
+        self,
+        id: str | int,
+        include_external_ids: bool = True,
+        *,
+        include_translations: bool = False,
+    ):
         logger.info(f"Fetching details for movie {id}")
         params = {}
         append_parts = []
@@ -259,6 +270,8 @@ class TMDB(MetadataBase):
         append_parts.append("credits")
         append_parts.append("release_dates")
         append_parts.append("videos")
+        if include_translations:
+            append_parts.append("translations")
         params["append_to_response"] = ",".join(append_parts)
         params["include_video_language"] = self._video_languages()
         result = await self._request(
@@ -296,7 +309,13 @@ class TMDB(MetadataBase):
             endpoint=f"tv/{id}/recommendations", params={"page": page}
         )
 
-    async def get_show_details(self, id: str | int, include_external_ids: bool = True):
+    async def get_show_details(
+        self,
+        id: str | int,
+        include_external_ids: bool = True,
+        *,
+        include_translations: bool = False,
+    ):
         params = {}
         append_parts = []
         if include_external_ids:
@@ -304,6 +323,8 @@ class TMDB(MetadataBase):
         append_parts.append("aggregate_credits")
         append_parts.append("content_ratings")
         append_parts.append("videos")
+        if include_translations:
+            append_parts.append("translations")
         params["append_to_response"] = ",".join(append_parts)
         params["include_video_language"] = self._video_languages()
         result = await self._request(
@@ -364,7 +385,7 @@ class TMDB(MetadataBase):
             return self._normalize(await self.get_details(media_id), media_type)
 
         fetch = self.get_show_details if show else self.get_movie_details
-        raw = await fetch(media_id)
+        raw = await fetch(media_id, include_translations=True)
         if not raw or ("id" in raw and str(raw["id"]) != str(media_id)):
             return NormalizedMetadata()
         cert = self.extract_certification(
@@ -372,11 +393,26 @@ class TMDB(MetadataBase):
         )
         extra = dict(raw)
         extra.update(_trailer_data(extra.pop("videos", None)))
+        description = _text(raw.get("overview"))
+        bundle = extra.pop("translations", None)
+        translations = (
+            self._translations(bundle, media_id) if bundle is not None else None
+        )
+        if description:
+            extra["description_language"] = self.language
+        elif translations:
+            # TMDB returns an empty overview when the requested locale is missing.
+            for locale in (self.language, raw.get("original_language"), "en"):
+                language = metadata_language(locale)
+                if text := translations.get(language, {}).get("description"):
+                    description = text
+                    extra["description_language"] = language
+                    break
         return NormalizedMetadata(
             title=raw.get("name" if show else "title"),
             original_title=raw.get("original_name" if show else "original_title"),
-            description=raw.get("overview"),
-            tagline=raw.get("tagline"),
+            description=description,
+            tagline=_text(raw.get("tagline")),
             release_date=raw.get("first_air_date" if show else "release_date"),
             poster_path=raw.get("poster_path"),
             backdrop_path=raw.get("backdrop_path"),
@@ -384,7 +420,8 @@ class TMDB(MetadataBase):
             min_age=parse_min_age(cert),
             credits=raw.get("aggregate_credits" if show else "credits") or {},
             seasons=(raw.get("seasons") or []) if show else [],
-            extra=self._localized(extra),
+            extra=extra,
+            translations=translations,
         )
 
     def _localized(self, fields: dict) -> dict:
@@ -501,10 +538,20 @@ class TMDB(MetadataBase):
             e.g. {"de": {"title": "...", "description": "..."}, "en": {...}}
         """
         endpoint = f"{media_type}/{tmdb_id}/translations"
-        data = await self._request(endpoint)
+        return self._translations(await self._request(endpoint), tmdb_id)
 
+    @staticmethod
+    def _translations(data: object, tmdb_id: int | str) -> dict[str, dict]:
+        if not isinstance(data, dict) or (
+            "id" in data and str(data["id"]) != str(tmdb_id)
+        ):
+            return {}
+
+        entries = data.get("translations")
+        if not isinstance(entries, list):
+            return {}
         translations = []
-        for entry in data.get("translations") or []:
+        for entry in entries:
             if not isinstance(entry, dict):
                 continue
             fields = entry.get("data")

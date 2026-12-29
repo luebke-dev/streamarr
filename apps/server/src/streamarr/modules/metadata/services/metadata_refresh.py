@@ -264,7 +264,7 @@ class MetadataService:
             for existing in item.external_ids:
                 secondary.pop(existing.provider, None)
 
-        self._merge_extra_data(item, details.extra)
+        self._merge_extra_data(item, details)
         await media.add_external_id(
             media_item_guid=item.guid,
             provider=provider_name,
@@ -331,9 +331,11 @@ class MetadataService:
             seasons, episodes = await self._refresh_seasons(
                 item, plugin, external_id, details.seasons, only_missing=True
             )
-        if translations and media_type in (MediaType.MOVIES, MediaType.SHOWS):
-            await self._refresh_translations(item, plugin, external_id, kind)
-        if translations:
+        if translations or details.translations:
+            if media_type in (MediaType.MOVIES, MediaType.SHOWS):
+                await self._refresh_translations(
+                    item, plugin, external_id, kind, prefetched=details.translations
+                )
             await queue_descriptions(self.db, [item])
         return MediaImport(item, created, seasons, episodes)
 
@@ -380,7 +382,7 @@ class MetadataService:
 
         # Update core fields
         self._apply_normalized(media_item, normalized)
-        self._merge_extra_data(media_item, normalized.extra)
+        self._merge_extra_data(media_item, normalized)
 
         # Credits (top-level only)
         if media_item.parent_guid is None and normalized.credits:
@@ -406,7 +408,11 @@ class MetadataService:
             and media_item.parent_guid is None
         ):
             await self._refresh_translations(
-                media_item, plugin, external_id, media_type_str
+                media_item,
+                plugin,
+                external_id,
+                media_type_str,
+                prefetched=normalized.translations,
             )
 
         # Genres and platforms (refresh from extra data)
@@ -554,7 +560,7 @@ class MetadataService:
                 or (attribute == "description" and protected(extra))
             ):
                 continue
-            if missing_only and getattr(media_item, attribute) is not None:
+            if missing_only and getattr(media_item, attribute) not in (None, ""):
                 continue
             setattr(media_item, attribute, value)
             provenance[attribute] = "remote"
@@ -563,7 +569,7 @@ class MetadataService:
         media_item.updated_at = datetime.now(UTC)
 
     @staticmethod
-    def _merge_extra_data(media_item: MediaItem, extra: dict) -> None:
+    def _merge_extra_data(media_item: MediaItem, details: NormalizedMetadata) -> None:
         existing: dict = {}
         ed = media_item.extra_data
         if ed:
@@ -586,7 +592,9 @@ class MetadataService:
             *metadata_locks(media_item),
             "coordinator",
         }
-        for key, value in extra.items():
+        if protected(existing) or media_item.description != details.description:
+            skip.add("description_language")
+        for key, value in details.extra.items():
             if key == "tmdb_trailers":
                 if "trailers" in (existing.get("locked_fields") or ()):
                     continue
@@ -780,15 +788,19 @@ class MetadataService:
         plugin,
         external_id,
         media_type_str,
+        *,
+        prefetched: dict[str, dict] | None = None,
     ) -> None:
         try:
             from streamarr.modules.metadata.services.translation import (
                 TranslationService,
             )
 
-            translations = await plugin.get_translations(
-                int(external_id), media_type_str
-            )
+            translations = prefetched
+            if translations is None:
+                translations = await plugin.get_translations(
+                    int(external_id), media_type_str
+                )
             if not translations:
                 return
 
