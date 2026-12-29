@@ -99,8 +99,15 @@ patch is larger than expected.
   Unchanged blocks can remain shared until a write.
 - If the probe fails, plan for a full copy plus the patch. Only after
   checking free space, add `--allow-copy` to the preparation command.
-  On ext4 a writable OverlayFS layer may also grow to nearly the full
-  size of the installation when an updater opens archives for writing.
+
+!!! note "Slow launch with a private OverlayFS layer"
+    A game can open its archives for writing during a normal launch.
+    On ext4, [OverlayFS can copy each entire archive](https://docs.kernel.org/filesystems/overlayfs.html#non-directories)
+    into the private layer even if its contents stay the same. A single
+    launch can therefore copy almost the whole installation. Compare
+    disk reads and writes at launch with the growth of the private layer.
+    Keep that layer across sessions. Removing identical copies can make
+    the next launch repeat the work. Never edit a mounted layer directly.
 
 Launch the dedicated maintenance profile in Streamarr. Update the game,
 run Battle.net's **Scan and Repair**, and test each installed edition.
