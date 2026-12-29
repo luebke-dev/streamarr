@@ -397,7 +397,8 @@ jobs:
       - name: Install the GNOME runtime and SDK
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder xvfb xauth dbus-daemon
+          # flatpak-builder runs eu-strip on the host after each native module.
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils xvfb xauth dbus-daemon
           sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           sudo flatpak install --noninteractive -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
       - name: Bundle the tested executable and launch a fresh Flatpak install
