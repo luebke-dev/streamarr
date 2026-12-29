@@ -25,6 +25,7 @@ for gaming in false true; do
   manifest=$(helm template streamarr "$chart" "${args[@]}" \
     --set coordinator.gaming="$gaming" --set persistence.mode="$mode")
   grep -q 'name: COORDINATOR_K8S_POD_NAME' <<<"$manifest"
+  grep -Fq 'proxy_set_header X-Streamarr-HEVC $http_x_streamarr_hevc;' <<<"$manifest"
   grep -q 'serviceAccountName: streamarr-coordinator' <<<"$manifest"
   grep -Fq 'resources: ["jobs"]' <<<"$manifest"
   grep -Fq 'policyTypes: [Ingress, Egress]' <<<"$manifest"

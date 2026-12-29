@@ -37,6 +37,12 @@ write_docker_compose
 cd "$INSTALL_DIR"
 cmp compose.yaml "$deployment/docker/docker-compose.yml"
 cmp streamarr.sh "$tmp/streamarr.sh"
+# Native codec selection must reach the game host through both proxy variants.
+for proxy in compose.yaml "$deployment/../images/proxy/nginx.conf"; do
+    signaling=$(sed -n '/location \/api\/coordinator-ws\//,/^ *}/p' "$proxy" | sed 's/[$][$]/$/g')
+    grep -Fq 'proxy_pass_request_headers off;' <<<"$signaling"
+    grep -Fq 'proxy_set_header X-Streamarr-HEVC $http_x_streamarr_hevc;' <<<"$signaling"
+done
 # A tagged release embeds the freshly signed pins instead of the preview.
 mkdir "$tmp/tag"
 for file in compose.yaml runner.yaml; do
