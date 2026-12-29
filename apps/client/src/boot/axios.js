@@ -71,6 +71,7 @@ export default defineBoot(async ({ app, router }) => {
         originalRequest?.url?.includes('/auth/refresh') ||
         originalRequest?.url?.includes('/auth/status') ||
         originalRequest?.url?.includes('/auth/login') ||
+        originalRequest?.url?.includes('/auth/local/login') ||
         originalRequest?.url?.includes('/auth/qr/exchange') ||
         originalRequest?.url?.includes('/auth/logout')
 

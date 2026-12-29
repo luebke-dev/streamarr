@@ -124,6 +124,11 @@ export default defineRouter(function (/* { store, ssrContext } */) {
       const requiresAuth = to.matched.some((record) => record.meta.requiresAuth !== false)
       const requiresAdmin = to.matched.some((record) => record.meta.requiresAdmin === true)
 
+      // An invitation is validated by the server, independently of public sign-up.
+      if (to.name === 'register' && to.query.invite === undefined && !authStore.openRegistration) {
+        return next({ path: '/auth/login', replace: true })
+      }
+
       // Allow access to auth routes without authentication
       if (to.path.startsWith('/auth/')) {
         // If already authenticated and trying to access login, redirect to home

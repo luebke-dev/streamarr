@@ -1,177 +1,161 @@
 <template>
-  <q-page class="flex flex-center login-page">
-    <div class="login-wrapper q-pa-md">
-      <StreamarrBrand class="justify-center" />
-      <h1 class="text-center text-h4 q-my-lg text-white">{{ $t('auth.loginTitle') }}</h1>
+  <AuthFrame :title="$t(showServerUrl ? 'auth.chooseServer' : 'auth.loginTitle')">
+    <template #context>
+      <q-btn
+        v-if="!showServerUrl && serverHost"
+        class="server-button"
+        flat
+        no-caps
+        icon="mdi-server-network"
+        icon-right="mdi-chevron-down"
+        :aria-label="$t('auth.useOtherServer') + ' · ' + serverHost"
+        :disable="loading || oidcLoading"
+        @click="editServer"
+      >
+        <span class="ellipsis">{{ serverHost }}</span>
+        <q-tooltip>{{ $t('auth.useOtherServer') }}</q-tooltip>
+      </q-btn>
+    </template>
 
-      <q-card dark class="login-card">
-        <q-card-section class="no-padding">
-          <div class="login-columns">
-            <!-- Login Form (left) -->
-            <div class="form-column q-pa-xl">
-              <FormBanner v-if="error" :message="error" />
+    <p v-if="error" class="auth-error" role="alert">
+      <q-icon name="mdi-alert-circle-outline" size="20px" />{{ error }}
+    </p>
 
-              <!-- Local Login Form -->
-              <q-form
-                v-if="authStore.localAuthEnabled !== false"
-                @submit="handleLocalLogin"
-                class="q-gutter-y-md"
-              >
-                <q-input
-                  v-show="showServerUrl"
-                  v-model="serverUrl"
-                  type="url"
-                  :label="$t('auth.serverAddressLabel')"
-                  outlined
-                  dark
-                  dense
-                  :disable="loading"
-                  :rules="
-                    showServerUrl
-                      ? [
-                          (val) => !!val || $t('auth.serverAddressRequired'),
-                          (val) => isValidUrl(val) || $t('auth.serverAddressInvalid'),
-                        ]
-                      : []
-                  "
-                  placeholder="https://streamarr.example.com"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-server" />
-                  </template>
-                </q-input>
+    <q-form v-if="showServerUrl" class="auth-form" @submit="connectServer">
+      <q-input
+        v-model.trim="serverUrl"
+        type="url"
+        :label="$t('auth.serverAddressLabel')"
+        outlined
+        dark
+        lazy-rules
+        hide-bottom-space
+        autocomplete="url"
+        autocapitalize="off"
+        spellcheck="false"
+        :disable="loading"
+        :rules="[
+          (val) => !!val || $t('auth.serverAddressRequired'),
+          (val) => isValidUrl(val) || $t('auth.serverAddressInvalid'),
+        ]"
+        placeholder="https://streamarr.example.com"
+      >
+        <template #prepend><q-icon name="mdi-server-network" /></template>
+      </q-input>
+      <q-btn
+        type="submit"
+        class="auth-primary"
+        unelevated
+        :loading="loading"
+        :label="$t('auth.connectServer')"
+      />
+      <q-btn
+        v-if="selectedServer"
+        flat
+        class="auth-link"
+        no-caps
+        type="button"
+        :label="$t('common.cancel')"
+        :disable="loading"
+        @click="cancelServerChange"
+      />
+    </q-form>
 
-                <q-input
-                  v-model.trim="email"
-                  type="text"
-                  autocomplete="username"
-                  autocapitalize="off"
-                  spellcheck="false"
-                  :label="$t('auth.loginName')"
-                  outlined
-                  dark
-                  dense
-                  :disable="loading"
-                  :rules="[(val) => !!val || $t('auth.loginNameRequired')]"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-at" />
-                  </template>
-                </q-input>
-
-                <q-input
-                  v-model="password"
-                  type="password"
-                  :label="$t('auth.passwordLabel')"
-                  outlined
-                  dark
-                  dense
-                  :disable="loading"
-                  :rules="[(val) => !!val || $t('auth.passwordRequired')]"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-lock" />
-                  </template>
-                </q-input>
-
-                <q-btn
-                  type="submit"
-                  color="primary"
-                  size="lg"
-                  class="full-width"
-                  :loading="loading"
-                  :disable="loading"
-                  icon="mdi-login"
-                  :label="$t('auth.loginButton')"
-                />
-
-                <div v-if="!showServerUrl" class="text-center">
-                  <q-btn
-                    flat
-                    dense
-                    size="sm"
-                    color="grey-5"
-                    icon="mdi-server-network"
-                    :label="$t('auth.useOtherServer')"
-                    :disable="loading"
-                    @click="showServerUrl = true"
-                  />
-                </div>
-              </q-form>
-
-              <!-- OIDC Login (if enabled) -->
-              <div v-if="authStore.oidcEnabled" class="q-mt-lg">
-                <q-separator dark class="q-my-md" />
-
-                <q-btn
-                  @click="handleOidcLogin"
-                  color="secondary"
-                  size="lg"
-                  class="full-width"
-                  :loading="oidcLoading"
-                  :disable="oidcLoading"
-                  icon="mdi-login"
-                  :label="$t('auth.oidcLoginButton')"
-                  outline
-                />
-
-                <div class="text-center q-mt-md">
-                  <p class="text-grey-4 text-caption">
-                    {{ $t('auth.oidcRedirectNote') }}
-                  </p>
-                </div>
-              </div>
-              <div v-if="$q.platform.is.mobile || $q.platform.is.capacitor" class="q-mt-md">
-                <QrScanner />
-              </div>
-              <q-btn
-                v-if="qrAvailable"
-                flat
-                no-caps
-                class="full-width q-mt-md"
-                color="grey-4"
-                icon="mdi-qrcode"
-                :aria-expanded="showQr"
-                :label="$t(showQr ? 'auth.hideQr' : 'auth.showQr')"
-                @click="showQr = !showQr"
-              />
-            </div>
-
-            <!-- Divider -->
-            <template v-if="qrAvailable && showQr">
-              <q-separator dark class="col-divider" />
-              <div class="qr-column flex flex-center q-px-lg q-py-xl">
-                <PairingCode :login="handleQrLogin" />
-              </div>
-            </template>
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <div class="text-center q-mt-lg q-gutter-md bottom-links">
+    <template v-else>
+      <q-form
+        v-if="authStore.localAuthEnabled !== false"
+        class="auth-form"
+        @submit="handleLocalLogin"
+      >
+        <q-input
+          v-model.trim="email"
+          autocomplete="username"
+          autocapitalize="off"
+          spellcheck="false"
+          :label="$t('auth.loginName')"
+          outlined
+          dark
+          lazy-rules
+          hide-bottom-space
+          :disable="loading"
+          :rules="[(val) => !!val || $t('auth.loginNameRequired')]"
+        >
+          <template #prepend><q-icon name="mdi-account-outline" /></template>
+        </q-input>
+        <PasswordField
+          v-model="password"
+          autocomplete="current-password"
+          :label="$t('auth.passwordLabel')"
+          lazy-rules
+          hide-bottom-space
+          :disable="loading"
+          :rules="[(val) => !!val || $t('auth.passwordRequired')]"
+        >
+          <template #prepend><q-icon name="mdi-lock-outline" /></template>
+        </PasswordField>
         <q-btn
-          v-if="authStore.localAuthEnabled !== false"
+          class="auth-link forgot-link"
           flat
-          color="grey-4"
-          icon="mdi-account-plus"
-          :label="$t('auth.registerLink')"
-          @click="$router.push('/register')"
-        />
-        <q-btn
-          v-if="authStore.localAuthEnabled !== false"
-          flat
-          color="grey-4"
-          icon="mdi-lock-question"
+          no-caps
           :label="$t('auth.forgotPassword')"
-          @click="$router.push('/auth/forgot-password')"
+          to="/auth/forgot-password"
         />
+        <q-btn
+          type="submit"
+          class="auth-primary"
+          unelevated
+          :loading="loading"
+          :label="$t('auth.loginButton')"
+        />
+      </q-form>
+
+      <q-btn
+        v-if="authStore.oidcEnabled"
+        :class="authStore.localAuthEnabled ? 'auth-alternative q-mt-md' : 'auth-primary'"
+        :flat="authStore.localAuthEnabled"
+        unelevated
+        :loading="oidcLoading"
+        :disable="loading"
+        icon="mdi-openid"
+        :label="$t('auth.oidcLoginButton')"
+        @click="handleOidcLogin"
+      />
+    </template>
+
+    <template v-if="qrAvailable">
+      <div
+        v-if="showServerUrl || authStore.oidcEnabled || authStore.localAuthEnabled"
+        class="auth-divider"
+      >
+        {{ $t('auth.or') }}
       </div>
-    </div>
-  </q-page>
+      <q-btn
+        flat
+        class="auth-alternative"
+        :icon="showQr ? 'mdi-chevron-up' : 'mdi-qrcode'"
+        :disable="loading || oidcLoading"
+        :aria-expanded="showQr"
+        :label="$t(showQr ? 'auth.hideQr' : 'auth.showQr')"
+        @click="toggleQr"
+      />
+      <div v-if="showQr" ref="qrPanel" class="row justify-center q-mt-md">
+        <PairingCode :login="handleQrLogin" />
+      </div>
+    </template>
+    <template #footer>
+      <div v-if="!showServerUrl && authStore.openRegistration">
+        {{ $t('auth.noAccount') }}
+        <q-btn flat no-caps class="auth-link" :label="$t('auth.registerLink')" to="/register" />
+      </div>
+      <div v-if="$q.platform.is.mobile || $q.platform.is.capacitor" class="controller-action">
+        <QrScanner icon="mdi-gamepad-variant-outline" align="center" />
+      </div>
+    </template>
+  </AuthFrame>
 </template>
 
 <script>
-import { computed, defineComponent, ref, onMounted } from 'vue'
+import { computed, defineComponent, nextTick, ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
@@ -183,8 +167,8 @@ import { selectPairingProfile } from 'src/platform/desktop/desktopConnection'
 import QrScanner from 'src/features/devices/QrScanner.vue'
 import PairingCode from 'src/features/auth/PairingCode.vue'
 import { sanitizeRedirect } from 'src/shared/navigation/redirect'
-import FormBanner from 'src/shared/components/FormBanner.vue'
-import StreamarrBrand from 'src/shared/components/StreamarrBrand.vue'
+import PasswordField from 'src/shared/components/PasswordField.vue'
+import AuthFrame from './AuthFrame.vue'
 
 // Axios errors include the posted credentials. Only use the HTTP status
 // here. The auth store already records the status for failed sign-ins.
@@ -197,7 +181,7 @@ const loginErrors = {
 
 export default defineComponent({
   name: 'LoginPage',
-  components: { FormBanner, PairingCode, QrScanner, StreamarrBrand },
+  components: { AuthFrame, PairingCode, PasswordField, QrScanner },
   setup() {
     const router = useRouter()
     const route = useRoute()
@@ -207,53 +191,94 @@ export default defineComponent({
     const loading = ref(false)
     const oidcLoading = ref(false)
     const error = ref('')
-    const serverUrl = ref(getConfiguredServerUrl())
-    const serverUrlLocked = ref(false)
-    const serverUrlSource = ref(null) // 'origin' | 'qr'
-    // Show the server URL field only when there's no known server yet
-    const showServerUrl = ref(!serverUrl.value)
+    const packaged = isNativePlatform() || isDesktopApp()
+    const selectedServer = ref(getConfiguredServerUrl())
+    const serverUrl = ref(selectedServer.value)
+    const isValidUrl = (value) => isServerAddress(value, { requireHttps: packaged })
+    const serverHost = computed(() =>
+      isValidUrl(selectedServer.value) ? new URL(selectedServer.value).host : '',
+    )
+    const showServerUrl = ref(!selectedServer.value && packaged)
+    const qrPanel = ref(null)
     const email = ref('')
     const password = ref('')
     // On a fresh app the signed-in scanner supplies the registered server address.
-    const qrAvailable = computed(
-      () =>
-        authStore.qrLoginEnabled || (!serverUrl.value && (isNativePlatform() || isDesktopApp())),
-    )
+    const qrAvailable = computed(() => (showServerUrl.value ? packaged : authStore.qrLoginEnabled))
     const showQr = ref(
       (isDesktopApp() && !serverUrl.value) ||
         /SmartTV|Smart-TV|Android TV|HbbTV|Tizen|webOS/i.test(navigator.userAgent),
     )
 
-    const lockServerUrl = (url, source = 'manual') => {
-      const normalized = url.replace(/\/+$/, '')
-      serverUrl.value = normalized
-      serverUrlLocked.value = true
-      serverUrlSource.value = source
+    async function toggleQr() {
+      showQr.value = !showQr.value
+      if (showQr.value) {
+        await nextTick()
+        qrPanel.value?.scrollIntoView?.({ block: 'nearest' })
+      }
+    }
+
+    function editServer() {
+      showQr.value = false
+      email.value = password.value = error.value = ''
+      showServerUrl.value = true
+    }
+
+    function cancelServerChange() {
+      serverUrl.value = selectedServer.value
       showServerUrl.value = false
-      setServerUrl(normalized)
+      error.value = ''
     }
 
-    const isValidUrl = (value) => {
-      return isServerAddress(value, { requireHttps: isNativePlatform() || isDesktopApp() })
+    // Only keep the new server after the status check or QR exchange succeeds.
+    async function withServer(server, connect) {
+      if (!isValidUrl(server)) throw new Error(t('auth.serverAddressInvalid'))
+      const previous = getConfiguredServerUrl()
+      let rollback
+      try {
+        if (isDesktopApp()) rollback = await selectPairingProfile(server)
+        setServerUrl(server)
+        await connect()
+        selectedServer.value = server
+        serverUrl.value = server
+      } catch (e) {
+        setServerUrl(previous)
+        await rollback?.()
+        throw e
+      }
     }
 
-    const prepareLoginServer = async () => {
-      if (!isValidUrl(serverUrl.value)) {
+    const connectServer = async () => {
+      if (loading.value || oidcLoading.value) return
+      error.value = ''
+      showQr.value = false
+      loading.value = true
+      try {
+        await withServer(serverUrl.value.replace(/\/+$/, ''), () =>
+          authStore.fetchAuthStatus({ strict: true }),
+        )
+        showServerUrl.value = false
+      } catch {
+        error.value = t('auth.loginOffline')
+      } finally {
+        loading.value = false
+      }
+    }
+
+    function readyToSignIn() {
+      if (loading.value || oidcLoading.value) return false
+      if (!isValidUrl(serverUrl.value) || serverUrl.value !== selectedServer.value) {
         error.value = t('auth.serverAddressInvalid')
         return false
       }
-      if (isDesktopApp()) await selectPairingProfile(serverUrl.value.replace(/\/+$/, ''))
-      lockServerUrl(serverUrl.value)
+      showQr.value = false
+      error.value = ''
       return true
     }
 
     const handleLocalLogin = async () => {
+      if (!readyToSignIn()) return
       try {
-        showQr.value = false
         loading.value = true
-        error.value = ''
-
-        if (!(await prepareLoginServer())) return
 
         await authStore.localLogin(email.value, password.value)
 
@@ -271,12 +296,9 @@ export default defineComponent({
     }
 
     const handleOidcLogin = async () => {
+      if (!readyToSignIn()) return
       try {
-        showQr.value = false
         oidcLoading.value = true
-        error.value = ''
-
-        if ((isDesktopApp() || isNativePlatform()) && !(await prepareLoginServer())) return
         await authStore.login(route.query.redirect || '/')
       } catch {
         error.value = t('auth.oidcLoginFailed')
@@ -288,17 +310,8 @@ export default defineComponent({
     const handleQrLogin = async ({ server, grant, verifier }) => {
       if (loading.value || oidcLoading.value) throw new Error('Sign-in in progress')
       loading.value = true
-      const previous = getConfiguredServerUrl()
-      let rollback
       try {
-        if (!isValidUrl(server)) throw new Error(t('auth.serverAddressInvalid'))
-        if (isDesktopApp()) rollback = await selectPairingProfile(server)
-        setServerUrl(server)
-        await authStore.qrLogin(grant, verifier)
-      } catch (e) {
-        setServerUrl(previous)
-        await rollback?.()
-        throw e
+        await withServer(server, () => authStore.qrLogin(grant, verifier))
       } finally {
         loading.value = false
       }
@@ -321,13 +334,13 @@ export default defineComponent({
         error.value = route.query.error_description || route.query.error
       }
 
-      if (
-        !isNativePlatform() &&
-        !isDesktopApp() &&
-        (await hasLocalServer()) &&
-        !serverUrlLocked.value
-      ) {
-        lockServerUrl(window.location.origin, 'origin')
+      if (!packaged && !selectedServer.value) {
+        if (await hasLocalServer()) {
+          selectedServer.value = serverUrl.value = window.location.origin
+          setServerUrl(window.location.origin)
+        } else {
+          showServerUrl.value = true
+        }
       }
     })
 
@@ -336,8 +349,13 @@ export default defineComponent({
       oidcLoading,
       error,
       serverUrl,
-      serverUrlLocked,
-      serverUrlSource,
+      serverHost,
+      selectedServer,
+      editServer,
+      cancelServerChange,
+      qrPanel,
+      toggleQr,
+      connectServer,
       showServerUrl,
       email,
       password,
@@ -353,68 +371,43 @@ export default defineComponent({
 })
 </script>
 
-<style lang="scss" scoped>
-@import 'src/css/auth-layout';
-
-.login-wrapper {
-  width: 100%;
-  max-width: 860px;
+<style scoped>
+.server-button {
+  max-width: 100%;
+  margin: 6px 0 -7px -8px;
+  padding: 4px 8px;
+  font-size: 0.95rem;
+  font-weight: 400;
+  color: var(--auth-muted);
 }
-
-.login-card {
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.login-columns {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-}
-
-.form-column {
-  flex: 1 1 0;
+.server-button :deep(.q-btn__content) {
+  gap: 7px;
+  flex-wrap: nowrap;
   min-width: 0;
+}
+.server-button :deep(.q-icon) {
+  font-size: 19px;
+}
+.forgot-link {
+  justify-self: end;
+  margin: -10px -6px -4px 0;
+}
+.auth-divider {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  gap: 16px;
+  align-items: center;
+  font-size: 0.875rem;
+  color: var(--auth-muted);
+  margin: 18px 0;
 }
-
-.col-divider {
-  /* vertical by default on wide screens */
-  width: 1px;
-  min-width: 1px;
-  height: auto;
-  align-self: stretch;
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  height: 1px;
+  background: #ffffff24;
+  flex: 1;
 }
-
-.qr-column {
-  background: rgba(255, 255, 255, 0.02);
-  min-width: 260px;
-  width: 280px;
-  flex-shrink: 0;
-}
-
-@media (max-width: 599px) {
-  .login-columns {
-    flex-direction: column;
-  }
-
-  .col-divider {
-    width: auto;
-    min-width: 0;
-    height: 1px;
-    min-height: 1px;
-    align-self: stretch;
-  }
-
-  .qr-column {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .bottom-links {
-    margin-bottom: 48px;
-  }
+.controller-action {
+  margin-top: 12px;
 }
 </style>

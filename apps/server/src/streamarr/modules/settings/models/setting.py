@@ -134,6 +134,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "oidc.default_user_active": True,
     "oidc.default_user_superuser": False,
     "oidc.local_auth_enabled": True,
+    "oidc.open_registration": False,
     "oidc.require_password_complexity": True,
     "oidc.min_password_length": 8,
     # Favorites Settings

@@ -10,7 +10,9 @@ Open **Administration → Settings**. This page affects the whole server. Person
 
 - **Site name** appears in the application toolbar.
 - **Server address** is the origin used for sign-in and invitations. Include the scheme and any nonstandard port. Omit the path. For example, use `https://media.example.org`. Save and try the address from a second device.
-- **Invitations** and **Subscriptions** enable the corresponding features for users.
+- **Public registration** is off by default. Turn it on to show **Register** on the sign-in page and let anyone who can reach the server create an account. Configure email delivery first so new users can verify their addresses.
+- **Invitations** controls invitation links separately. To accept only invited users, enable this switch and leave public registration off. The link opens the form directly. Turning invitations off blocks both new invitations and redemption of existing links.
+- **Subscriptions** enables subscription plans and payments on supported clients.
 - **Friends** is off by default. Signed-in users can find all open [parties](../user-guide/watch-parties.md) for games and videos they can access. Enable it to limit discovery to accepted friends of the host. Existing memberships remain valid. A code lets other users join while library permissions and age limits still apply. Turning Friends off preserves friendships.
 - **Keep favorites** protects favorites during automatic cleanup. Automatic downloads have separate switches under **Automation**.
 

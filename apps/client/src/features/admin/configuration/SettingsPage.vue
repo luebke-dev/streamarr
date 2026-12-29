@@ -140,6 +140,7 @@ import SettingsSections from './SettingsSections.vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { useSettingsStore } from 'src/features/settings/settings'
+import { useAuthStore } from 'src/shared/session/auth'
 import { publicOrigin } from 'src/shared/utils/publicOrigin'
 import {
   getInactivitySettings,
@@ -208,6 +209,11 @@ function flag(name, load, save) {
   }
 }
 const features = [
+  flag('registration', settings.fetchRegistrationSettings, async (enabled) => {
+    await settings.updateRegistrationSettings(enabled)
+    // The login screen can be reached after sign-out without reloading the app.
+    useAuthStore().openRegistration = settings.registrationEnabled === true
+  }),
   flag('invites', settings.fetchInviteSettings, settings.updateInviteSettings),
   flag('friends', settings.fetchFriendsSettings, settings.updateFriendsSettings),
   ...(supportsBilling

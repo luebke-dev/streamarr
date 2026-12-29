@@ -8,7 +8,11 @@ Use the address and account for **your server**. If you are setting up an empty 
 
 ## Choose a server
 
-In a browser, open the address your administrator gave you. In the [Android](android.md) or [desktop app](desktop.md), enter the same server address, including `https://` and any port. If the wrong login screen opens, select **Use another server**. A local address only works on networks that can reach it.
+In a browser, open the address your administrator gave you. In the [Android](android.md) or [desktop app](desktop.md), enter the same server address, including `https://` and any port. Choose **Connect**. To switch servers, select the current address below the heading. A local address only works on networks that can reach it.
+
+## Create an account
+
+If your server allows public registration, select **Register** on the sign-in page. If you received an invitation, open the link directly, even if the server hides **Register**. Complete the form, then check your inbox and confirm your email address before signing in.
 
 ## Sign in
 

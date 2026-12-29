@@ -6,6 +6,8 @@
       :label="passwordLabel"
       :dark="dark"
       :dense="dense"
+      :hide-bottom-space="compact"
+      :lazy-rules="compact"
       :rules="passwordRules"
       @update:model-value="$emit('update:modelValue', $event)"
     />
@@ -15,6 +17,8 @@
       :label="confirmLabel"
       :dark="dark"
       :dense="dense"
+      :hide-bottom-space="compact"
+      :lazy-rules="compact"
       :rules="confirmRules"
       @update:model-value="$emit('update:confirm', $event)"
     />
@@ -34,6 +38,7 @@ const props = defineProps({
   requireComplexity: { type: Boolean, default: false },
   dark: { type: Boolean, default: true },
   dense: { type: Boolean, default: false },
+  compact: Boolean,
   messages: {
     type: Object,
     required: true,

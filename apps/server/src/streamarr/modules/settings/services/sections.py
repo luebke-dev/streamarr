@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.core.config import settings as app_settings
 from streamarr.infrastructure.storage import HLS_ROOT
 from streamarr.modules.libraries.services.library import LibraryConfigService
 from streamarr.modules.settings.schemas.settings import (
@@ -546,7 +547,7 @@ class SettingsSections:
         """Update invite settings."""
         logger.info("Updating invite settings")
         if enabled is not None:
-            await self._settings_service.set("invites.enabled", enabled)
+            await self.update_invite_enabled(enabled)
         if default_expiry_hours is not None:
             await self._settings_service.set(
                 "invites.default_expiry_hours", default_expiry_hours
@@ -639,7 +640,6 @@ class SettingsSections:
             await self._settings_service.set("system.app_url", app_url)
             # Hot-reload the runtime setting so existing workers don't need
             # a restart to start emitting the new URL.
-            from streamarr.core.config import settings as app_settings
 
             app_settings.app_url = app_url.strip()
         return await self.get_system_settings()
@@ -677,6 +677,7 @@ class SettingsSections:
         """Update invite enabled setting."""
         if invites_enabled is not None:
             await self._settings_service.set("invites.enabled", invites_enabled)
+            app_settings.invites.enabled = invites_enabled
         return await self.get_invite_enabled()
 
     # OIDC settings helpers
@@ -706,6 +707,7 @@ class SettingsSections:
             "default_user_active": values.get("oidc.default_user_active", True),
             "default_user_superuser": values.get("oidc.default_user_superuser", False),
             "local_auth_enabled": values.get("oidc.local_auth_enabled", True),
+            "open_registration": values.get("oidc.open_registration") is True,
         }
 
     async def update_oidc_settings(self, **kwargs) -> dict[str, Any]:
@@ -729,6 +731,7 @@ class SettingsSections:
             "default_user_active",
             "default_user_superuser",
             "local_auth_enabled",
+            "open_registration",
         }
         updated: dict[str, Any] = {}
         for key, value in kwargs.items():
@@ -740,7 +743,6 @@ class SettingsSections:
             await self._settings_service.set(f"oidc.{key}", value)
 
         if updated:
-            from streamarr.core.config import settings as app_settings
             from streamarr.modules.auth.security.oidc_client import oidc_client
 
             for key, value in updated.items():

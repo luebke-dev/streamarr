@@ -77,9 +77,15 @@ export default {
       keepSecret: 'Bereits hinterlegt. Zum Beibehalten leer lassen.',
       save: 'Anmeldung speichern',
     },
+    registration: {
+      title: 'Öffentliche Registrierung',
+      description:
+        'Zeigt „Registrieren“ auf der Anmeldeseite. Jeder kann ohne Einladung ein Konto erstellen.',
+    },
     invites: {
       title: 'Einladungen',
-      description: 'Nutzer können andere Personen auf diesen Server einladen.',
+      description:
+        'Erlaubt Einladungslinks, auch wenn die öffentliche Registrierung ausgeschaltet ist.',
     },
     friends: {
       title: 'Freundschaften',

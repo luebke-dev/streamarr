@@ -3,12 +3,18 @@ export default {
   auth: {
     loginName: 'E-Mail oder Benutzername',
     loginNameRequired: 'Gib deine E-Mail oder deinen Benutzernamen ein.',
-    loginTitle: 'Anmeldung',
+    loginTitle: 'Willkommen zurück',
+    chooseServer: 'Server verbinden',
+    connectServer: 'Verbinden',
+    noAccount: 'Noch kein Konto?',
+    or: 'oder',
+    showPassword: 'Passwort anzeigen',
+    hidePassword: 'Passwort ausblenden',
     deviceQrTitle: 'Dieses Gerät',
     showQr: 'Mit QR-Code anmelden',
     hideQr: 'QR-Code ausblenden',
     deviceQrSubtitle:
-      'Auf dem angemeldeten Gerät unter Einstellungen → Geräte den Code scannen und die Zahlen vergleichen.',
+      'Öffne die Einstellungen auf einem angemeldeten Gerät, scanne den QR-Code und vergleiche die Zahlen.',
     qrScan: 'QR-Code scannen',
     qrApprove: 'Anmeldung erlauben',
     qrWarning:
@@ -35,7 +41,7 @@ export default {
     oidcLoginButton: 'Mit OIDC anmelden',
     backToHome: 'Zurück zur Startseite',
     redirectingToLogin: 'Weiterleitung zur Anmeldung...',
-    oidcRedirectNote: 'Sie werden zu Ihrem Identitätsanbieter weitergeleitet',
+    oidcRedirectNote: 'Du wirst zu deinem Identitätsanbieter weitergeleitet.',
 
     // Success messages
     loginSuccess: 'Erfolgreich angemeldet',
@@ -53,7 +59,7 @@ export default {
 
     // Navigation
     registerLink: 'Registrieren',
-    forgotPassword: 'Passwort vergessen',
+    forgotPassword: 'Passwort vergessen?',
 
     // Validation messages
     emailRequired: 'E-Mail ist erforderlich',
@@ -68,7 +74,8 @@ export default {
       'Bestätige die Adresse nur, wenn du selbst die Registrierung oder den Wechsel angefordert hast.',
     verifyingEmail: 'E-Mail wird verifiziert...',
     emailVerified: 'E-Mail verifiziert!',
-    emailVerifiedDesc: 'Ihre E-Mail-Adresse wurde bestätigt.',
+    emailVerifiedDesc: 'Deine E-Mail-Adresse wurde bestätigt.',
+    verificationFailedHint: 'Prüfe, ob der Link vollständig und noch gültig ist.',
     verificationFailed: 'Verifizierung fehlgeschlagen',
   },
   callback: {
@@ -78,30 +85,29 @@ export default {
     retry: 'Erneut versuchen',
     backToHome: 'Zur Startseite',
     loginSuccess: 'Anmeldung erfolgreich',
-    redirecting: 'Sie werden automatisch weitergeleitet...',
+    redirecting: 'Du wirst automatisch weitergeleitet …',
     welcomeBack: 'Willkommen zurück!',
     unknownError: 'Unbekannter Fehler bei der Anmeldung',
   },
   forgotPassword: {
-    title: 'Passwort vergessen',
-    subtitle: 'Passwort zurücksetzen',
+    title: 'Passwort vergessen?',
     description:
-      'Geben Sie Ihre E-Mail-Adresse ein und wir senden Ihnen Anweisungen zum Zurücksetzen Ihres Passworts.',
-    sendButton: 'Reset-Link senden',
+      'Gib deine E-Mail-Adresse ein, um einen Link zum Zurücksetzen deines Passworts zu erhalten.',
+    sendButton: 'Link senden',
     backToLogin: 'Zurück zur Anmeldung',
+    checkInbox: 'Prüfe dein Postfach',
     successMessage:
-      'Falls ein Konto mit dieser E-Mail-Adresse existiert, erhalten Sie in Kürze einen Link zum Zurücksetzen des Passworts.',
+      'Wenn es ein Konto mit dieser Adresse gibt, erhältst du eine E-Mail zum Zurücksetzen deines Passworts.',
   },
   resetPassword: {
-    title: 'Passwort zurücksetzen',
-    description: 'Geben Sie Ihr neues Passwort ein.',
+    title: 'Neues Passwort',
     newPassword: 'Neues Passwort',
-    confirmPassword: 'Passwort bestätigen',
-    submitButton: 'Passwort zurücksetzen',
-    successMessage:
-      'Ihr Passwort wurde erfolgreich zurückgesetzt. Sie können sich jetzt mit Ihrem neuen Passwort anmelden.',
-    invalidLink: 'Dieser Link ist ungültig oder abgelaufen. Bitte fordern Sie einen neuen an.',
-    passwordMismatch: 'Passwörter stimmen nicht überein',
+    submitButton: 'Passwort speichern',
+    done: 'Passwort geändert',
+    successMessage: 'Du kannst dich jetzt mit deinem neuen Passwort anmelden.',
+    invalidLink: 'Der Link ist ungültig oder abgelaufen. Fordere einen neuen Link an.',
+    requestLink: 'Neuen Link anfordern',
+    failed: 'Das Passwort konnte nicht gespeichert werden. Versuche es später erneut.',
   },
   // Auth Guard
   authGuard: {
@@ -117,20 +123,24 @@ export default {
   // Registration Page
   registerPage: {
     title: 'Konto erstellen',
-    subtitle: 'Erstelle dein Konto mit einer Einladung',
-    validatingInvite: 'Einladung wird überprüft...',
-    invalidInvite: 'Ungültige Einladung',
-    noInviteToken:
-      'Kein Einladungstoken gefunden. Du benötigst eine gültige Einladung zur Registrierung.',
-    inviteValidationFailed: 'Die Einladung konnte nicht überprüft werden',
-    invitedBy: 'Eingeladen von:',
-    systemInvite: 'System',
-    expiresAt: 'Gültig bis',
+    validatingInvite: 'Einladung wird geprüft …',
+    invalidInvite: 'Einladung ungültig',
+    inviteValidationFailed:
+      'Diese Einladung ist abgelaufen oder ungültig. Bitte um einen neuen Link.',
+    invitesDisabled: 'Einladungen sind auf diesem Server deaktiviert.',
+    registrationClosed: 'Die öffentliche Registrierung ist auf diesem Server deaktiviert.',
+    invitedBy: 'Einladung von {name}',
+    systemInvite: 'Einladung von Streamarr',
+    expiresAt: 'Gültig bis {date}',
+    moveUp: '{name} nach oben',
+    moveDown: '{name} nach unten',
+    passwordHint: 'Mindestens {count} Zeichen mit Groß- und Kleinbuchstaben und einer Zahl.',
+    minimumLength: 'Mindestens {count} Zeichen.',
+    passwordComplexity: 'Verwende Groß- und Kleinbuchstaben und eine Zahl.',
     firstName: 'Vorname',
     lastName: 'Nachname',
     email: 'E-Mail-Adresse',
-    username: 'Benutzername',
-    usernameHint: 'Optional: Wird als Anzeigename verwendet',
+    username: 'Benutzername (optional)',
     password: 'Passwort',
     confirmPassword: 'Passwort bestätigen',
     firstNameRequired: 'Vorname ist erforderlich',
@@ -160,7 +170,7 @@ export default {
     uiLanguage: 'Oberflächensprache',
     audioLanguage: 'Bevorzugte Audiosprache',
     audioLanguages: 'Bevorzugte Audiosprachen',
-    audioLanguagesHint: 'Erste Sprache hat höchste Priorität. Zum Umsortieren Pfeile verwenden.',
+    audioLanguagesHint: 'Die erste Sprache hat Vorrang.',
     subtitleLanguage: 'Bevorzugte Untertitelsprache',
     subtitleHint: 'Leer lassen um Untertitel standardmäßig zu deaktivieren',
   },

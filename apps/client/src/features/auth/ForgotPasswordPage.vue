@@ -1,83 +1,55 @@
 <template>
-  <q-page class="flex flex-center login-page">
-    <div class="q-pa-md" style="max-width: 400px; width: 100%">
-      <div class="text-center q-mb-xl">
-        <q-icon name="mdi-lock-question" size="4rem" color="primary" />
-        <h4 class="q-mt-md q-mb-none text-white">{{ $t('forgotPassword.title') }}</h4>
-        <p class="text-grey-5">{{ $t('forgotPassword.subtitle') }}</p>
-      </div>
-
-      <q-card dark class="login-card q-pa-lg">
-        <q-card-section>
-          <!-- Success state -->
-          <div v-if="submitted" class="text-center q-py-md">
-            <q-icon name="mdi-email-check" size="3rem" color="positive" class="q-mb-md" />
-            <p class="text-grey-3">{{ $t('forgotPassword.successMessage') }}</p>
-          </div>
-
-          <div v-else>
-            <p class="text-grey-4 q-mb-lg">{{ $t('forgotPassword.description') }}</p>
-
-            <q-form @submit="handleSubmit" class="q-gutter-md">
-              <q-input
-                v-model="email"
-                type="email"
-                :label="$t('auth.emailLabel')"
-                outlined
-                dark
-                :rules="[(val) => !!val || $t('auth.emailRequired')]"
-                icon="mdi-email"
-              />
-
-              <q-btn
-                type="submit"
-                color="primary"
-                size="lg"
-                class="full-width"
-                :loading="loading"
-                icon="mdi-send"
-                :label="$t('forgotPassword.sendButton')"
-              />
-            </q-form>
-          </div>
-        </q-card-section>
-      </q-card>
-
-      <div class="text-center q-mt-lg">
-        <q-btn
-          flat
-          color="grey-4"
-          icon="mdi-arrow-left"
-          :label="$t('forgotPassword.backToLogin')"
-          @click="$router.push('/auth/login')"
-        />
-      </div>
-    </div>
-  </q-page>
+  <AuthFrame
+    :title="$t(submitted ? 'forgotPassword.checkInbox' : 'forgotPassword.title')"
+    :description="$t(submitted ? 'forgotPassword.successMessage' : 'forgotPassword.description')"
+  >
+    <q-form v-if="!submitted" class="auth-form" @submit="handleSubmit">
+      <q-input
+        v-model.trim="email"
+        type="email"
+        autocomplete="email"
+        autocapitalize="off"
+        spellcheck="false"
+        :label="$t('auth.emailLabel')"
+        outlined
+        dark
+        lazy-rules
+        hide-bottom-space
+        :disable="loading"
+        :rules="[(val) => !!val || $t('auth.emailRequired')]"
+      >
+        <template #prepend><q-icon name="mdi-email-outline" /></template>
+      </q-input>
+      <q-btn
+        type="submit"
+        class="auth-primary"
+        unelevated
+        :loading="loading"
+        :label="$t('forgotPassword.sendButton')"
+      />
+    </q-form>
+  </AuthFrame>
 </template>
 
 <script setup>
 import { ref } from 'vue'
 import { forgotPassword } from 'src/features/auth/authService'
+import AuthFrame from './AuthFrame.vue'
 
 const email = ref('')
 const loading = ref(false)
 const submitted = ref(false)
 
 async function handleSubmit() {
+  if (loading.value || submitted.value) return
+  loading.value = true
   try {
-    loading.value = true
     await forgotPassword(email.value)
-    submitted.value = true
   } catch {
-    // Show success message regardless to avoid email enumeration
-    submitted.value = true
+    // Keep the response identical regardless of whether the account exists.
   } finally {
+    submitted.value = true
     loading.value = false
   }
 }
 </script>
-
-<style lang="scss" scoped>
-@import 'src/css/auth-layout';
-</style>

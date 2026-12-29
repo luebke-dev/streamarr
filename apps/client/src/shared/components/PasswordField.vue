@@ -7,10 +7,15 @@
     :dark="dark"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <template v-slot:append>
-      <q-icon
-        :name="visible ? 'mdi-eye-off' : 'mdi-eye'"
-        class="cursor-pointer"
+    <template v-if="$slots.prepend" #prepend><slot name="prepend" /></template>
+    <template #append>
+      <q-btn
+        type="button"
+        flat
+        round
+        dense
+        :aria-label="$t(visible ? 'auth.hidePassword' : 'auth.showPassword')"
+        :icon="visible ? 'mdi-eye-off' : 'mdi-eye'"
         @click="visible = !visible"
       />
     </template>

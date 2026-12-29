@@ -56,6 +56,8 @@ class AuthStatus(BaseModel):
     oidc_enabled: bool
     local_auth_enabled: bool
     open_registration: bool = False
+    min_password_length: int = 8
+    require_password_complexity: bool = True
     auth_methods: list[str]
 
 

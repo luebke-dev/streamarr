@@ -494,7 +494,7 @@ class AuthService:
     ) -> User:
         """
         Register a new user with an invite token.
-        Returns (user, access_token, refresh_token, expires_in).
+        Return the user pending email verification without creating a session.
 
         Raises ValueError with codes:
             "invites_disabled", "invalid_email", "weak_password",
@@ -540,14 +540,16 @@ class AuthService:
     ) -> User:
         """
         Register a new user without an invite (open registration).
-        Returns (user, access_token, refresh_token, expires_in).
+        Return the user pending email verification without creating a session.
 
         Raises ValueError with codes:
             "open_registration_disabled", "invalid_email", "weak_password",
             "name_required", "email_exists"
         """
-        if not settings.oidc.open_registration:
+        if settings.oidc.open_registration is not True:
             raise ValueError("open_registration_disabled")
+        if settings.oidc.local_auth_enabled and not password:
+            raise ValueError("weak_password")
 
         email = self._validate_registration_input(email, password, first_name, last_name)
 

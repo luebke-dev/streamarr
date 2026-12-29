@@ -5,6 +5,7 @@
     no-caps
     align="left"
     icon="mdi-qrcode-scan"
+    v-bind="$attrs"
     :class="!deviceLogin ? 'full-width' : 'scan-button'"
     :label="!deviceLogin ? $t('party.couch.usePhone') : undefined"
     :aria-label="$t(!deviceLogin ? 'party.couch.usePhone' : 'auth.qrScan')"
@@ -56,6 +57,7 @@ import { getServerUrl } from 'src/platform/authStorage'
 import { parsePairing, deliverPairing, pairingServer } from 'src/shared/devices/qrPairing'
 import { useRouter } from 'vue-router'
 import { openController, readControllerLink } from 'src/features/gaming/couch-play/couchController'
+defineOptions({ inheritAttrs: false })
 const props = defineProps({ deviceLogin: Boolean })
 const router = useRouter()
 const emit = defineEmits(['approved', 'controller'])

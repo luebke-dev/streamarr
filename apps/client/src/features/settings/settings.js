@@ -58,6 +58,9 @@ export const useSettingsStore = defineStore('settings', {
     subscriptionsEnabled: false,
     subscriptionsLoaded: false,
     subscriptionsError: null,
+    registrationEnabled: false,
+    registrationLoaded: false,
+    registrationError: null,
     // Invite settings
     invitesEnabled: true,
     invitesLoaded: false,
@@ -221,6 +224,14 @@ export const useSettingsStore = defineStore('settings', {
         'subscriptions_enabled',
         enabled,
       )
+    },
+
+    async fetchRegistrationSettings() {
+      return this._fetchFlag('registration', '/api/settings/oidc', 'open_registration')
+    },
+
+    async updateRegistrationSettings(enabled) {
+      return this._updateFlag('registration', '/api/settings/oidc', 'open_registration', enabled)
     },
 
     async fetchInviteSettings() {

@@ -294,6 +294,41 @@ describe('handleLoginCallback', () => {
 // ─── fetchAuthStatus ─────────────────────────────────────────────────────────
 
 describe('fetchAuthStatus', () => {
+  it('only offers public registration when explicitly enabled by this server', async () => {
+    const store = useAuthStore()
+    expect(store.openRegistration).toBe(false)
+    api.get.mockResolvedValueOnce({
+      data: {
+        authenticated: false,
+        open_registration: true,
+        min_password_length: 14,
+        require_password_complexity: false,
+      },
+    })
+    await store.fetchAuthStatus()
+    expect(store.openRegistration).toBe(true)
+    expect(store.passwordMinLength).toBe(14)
+    expect(store.passwordComplexity).toBe(false)
+    for (const flag of [undefined, 'true', false]) {
+      api.get.mockResolvedValueOnce({ data: { authenticated: false, open_registration: flag } })
+      await store.fetchAuthStatus()
+      expect(store.openRegistration).toBe(false)
+      expect(store.passwordMinLength).toBe(8)
+      expect(store.passwordComplexity).toBe(true)
+    }
+  })
+
+  it('keeps the previous settings if a different server returns a non-API page', async () => {
+    const store = useAuthStore()
+    store.oidcEnabled = true
+    store.openRegistration = true
+    api.get.mockResolvedValueOnce({ data: '<html></html>' })
+    await expect(store.fetchAuthStatus({ strict: true })).rejects.toThrow()
+    expect(store.oidcEnabled).toBe(true)
+    expect(store.openRegistration).toBe(true)
+    expect(store.isLoading).toBe(false)
+  })
+
   it('sets authenticated state from API response', async () => {
     api.get.mockResolvedValueOnce({
       data: {
@@ -334,11 +369,13 @@ describe('fetchAuthStatus', () => {
     const store = useAuthStore()
     store.isAuthenticated = true
     store.qrLoginEnabled = true
+    store.openRegistration = true
 
     await store.fetchAuthStatus()
 
     expect(store.isAuthenticated).toBe(false)
     expect(store.qrLoginEnabled).toBe(false)
+    expect(store.openRegistration).toBe(false)
     expect(store.user).toBeNull()
   })
 })

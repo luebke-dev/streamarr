@@ -47,8 +47,13 @@ def _clear_settings_cache():
     """
     from streamarr.modules.settings.services import store as _settings_module
 
+    # Admin changes also take effect in the in-memory registration policy.
+    # Restore the policy with the cache when the test database is discarded.
+    config = _settings_module.app_settings
+    registration = config.oidc.open_registration, config.invites.enabled
     _settings_module._cache.clear()
     yield
+    config.oidc.open_registration, config.invites.enabled = registration
     _settings_module._cache.clear()
 
 # Now we can import streamarr modules safely

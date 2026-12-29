@@ -5,8 +5,11 @@ export async function validateInvite(token) {
   return response.data
 }
 
-export async function registerWithInvite(payload) {
-  const response = await api.post('/api/auth/register', payload)
+export async function registerAccount(payload, inviteToken) {
+  const response =
+    inviteToken === undefined
+      ? await api.post('/api/auth/register/open', payload)
+      : await api.post('/api/auth/register', { ...payload, invite_token: inviteToken })
   return response.data
 }
 

@@ -2,7 +2,14 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 
 from streamarr.core.version import app_version
 from streamarr.modules.transcoding.formats import VIDEO_SIZES, resolution_name
@@ -87,6 +94,7 @@ class OIDCSettingsResponse(BaseModel):
     default_user_active: bool
     default_user_superuser: bool
     local_auth_enabled: bool
+    open_registration: bool
 
 
 class OIDCSettingsUpdate(BaseModel):
@@ -108,6 +116,7 @@ class OIDCSettingsUpdate(BaseModel):
     default_user_active: bool | None = None
     default_user_superuser: bool | None = None
     local_auth_enabled: bool | None = None
+    open_registration: StrictBool | None = None
 
 
 # Transcoding settings

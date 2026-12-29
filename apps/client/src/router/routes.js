@@ -71,7 +71,7 @@ const routes = [
       },
     ],
   },
-  // Public registration route with invite token as query parameter
+  // Public sign-up or a direct invitation link, independently enabled by the admin.
   {
     path: '/register',
     component: EmptyLayout,
@@ -79,6 +79,7 @@ const routes = [
     children: [
       {
         path: '',
+        name: 'register',
         component: () => import('src/features/auth/RegisterPage.vue'),
         meta: { requiresAuth: false },
       },

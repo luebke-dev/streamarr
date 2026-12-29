@@ -77,9 +77,14 @@ export default {
       keepSecret: 'Already saved. Leave blank to keep it.',
       save: 'Save sign-in settings',
     },
+    registration: {
+      title: 'Public registration',
+      description:
+        'Shows Register on the sign-in page. Anyone can create an account without an invitation.',
+    },
     invites: {
       title: 'Invitations',
-      description: 'Let users invite others to this server.',
+      description: 'Allow invite links even when public registration is turned off.',
     },
     friends: {
       title: 'Friends',

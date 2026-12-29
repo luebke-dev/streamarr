@@ -37,6 +37,9 @@ export const useAuthStore = defineStore('auth', () => {
   const gamingEnabled = ref(true)
   const oidcEnabled = ref(false)
   const localAuthEnabled = ref(true)
+  const openRegistration = ref(false)
+  const passwordMinLength = ref(8)
+  const passwordComplexity = ref(true)
   const qrLoginEnabled = ref(false)
   const initialized = ref(false)
   let refreshController
@@ -101,10 +104,13 @@ export const useAuthStore = defineStore('auth', () => {
 
   const serverUnavailable = ref(false)
 
-  async function fetchAuthStatus() {
+  async function fetchAuthStatus({ strict = false } = {}) {
     try {
       isLoading.value = true
       const response = await api.get('/api/auth/status')
+      if (strict && typeof response.data?.authenticated !== 'boolean') {
+        throw new Error('Invalid Streamarr server response')
+      }
 
       serverUnavailable.value = false
       isAuthenticated.value = response.data.authenticated
@@ -112,19 +118,26 @@ export const useAuthStore = defineStore('auth', () => {
       gamingEnabled.value = response.data.gaming_enabled !== false
       oidcEnabled.value = response.data.oidc_enabled === true
       qrLoginEnabled.value = response.data.qr_login_enabled === true
+      openRegistration.value = response.data.open_registration === true
+      passwordMinLength.value = response.data.min_password_length ?? 8
+      passwordComplexity.value = response.data.require_password_complexity ?? true
       localAuthEnabled.value =
         response.data.local_auth_enabled ?? response.data.auth_methods?.includes('local') ?? true
 
       return response.data
     } catch (error) {
+      if (strict) throw error
       serverUnavailable.value = !error.response || error.response.status >= 500
-      logger.error('Failed to fetch auth status:', error)
+      logger.error('Failed to fetch auth status:', error.response?.status)
       // Don't throw error to prevent blocking app initialization
       isAuthenticated.value = false
       user.value = null
       oidcEnabled.value = false
       qrLoginEnabled.value = false
       localAuthEnabled.value = true
+      openRegistration.value = false
+      passwordMinLength.value = 8
+      passwordComplexity.value = true
       return { authenticated: false, user: null, oidc_enabled: false, local_auth_enabled: true }
     } finally {
       isLoading.value = false
@@ -500,6 +513,9 @@ export const useAuthStore = defineStore('auth', () => {
     gamingEnabled,
     oidcEnabled,
     localAuthEnabled,
+    openRegistration,
+    passwordMinLength,
+    passwordComplexity,
     qrLoginEnabled,
     initialized,
     serverUnavailable,

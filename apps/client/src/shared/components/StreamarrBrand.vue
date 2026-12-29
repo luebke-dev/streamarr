@@ -3,12 +3,13 @@
     <img src="/icons/streamarr.svg" width="48" height="48" alt="" />
     <div>
       <strong>Streamarr</strong>
-      <span class="text-grey-5" lang="en">{{ slogan }}</span>
+      <span v-if="!compact" class="text-grey-5" lang="en">{{ slogan }}</span>
     </div>
   </div>
 </template>
 
 <script setup>
+defineProps({ compact: Boolean })
 const slogan = process.env.STREAMARR_SLOGAN
 </script>
 

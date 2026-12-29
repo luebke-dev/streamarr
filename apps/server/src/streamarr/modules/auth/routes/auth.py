@@ -79,7 +79,7 @@ _ERROR_MAP: dict[str, tuple[int, str]] = {
     ),
     "open_registration_disabled": (
         status.HTTP_403_FORBIDDEN,
-        "Open registration is not enabled. An invite is required.",
+        "Public registration is disabled.",
     ),
     # registration
     "invites_disabled": (status.HTTP_403_FORBIDDEN, "Invite system is disabled"),
@@ -270,7 +270,9 @@ async def get_auth_status(
         user=user_info,
         oidc_enabled=oidc_client.is_enabled(),
         local_auth_enabled=settings.oidc.local_auth_enabled,
-        open_registration=settings.oidc.open_registration,
+        open_registration=settings.oidc.open_registration is True,
+        min_password_length=settings.oidc.min_password_length,
+        require_password_complexity=settings.oidc.require_password_complexity,
         auth_methods=auth_methods,
     )
 
