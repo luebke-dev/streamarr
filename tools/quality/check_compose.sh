@@ -4,6 +4,7 @@ set -euo pipefail
 export COORDINATOR_HOST_STATE_DIR=/test/state COORDINATOR_HOST_XDG_RUNTIME_DIR=/test/runtime
 export POSTGRES_PASSWORD=validation SECRET_KEY=validation COORDINATOR_JWT_SECRET=validation
 export DOWNLOADER_WEBHOOK_SECRET=validation DATA_DIR=/test/data
+export COORDINATOR_VIRTUAL_PAD_GID=987
 compose_check() {
   local mode="$1"
   shift
@@ -23,9 +24,15 @@ assert engine["image"] == runner["image"]
 assert engine["network_mode"] == "none" and engine["read_only"]
 assert not engine.get("ports") and not engine.get("secrets")
 assert "COORDINATOR_JWT_SECRET" not in engine["environment"]
+assert engine["environment"].get("COORDINATOR_VIRTUAL_PAD_GID") == (
+    "987" if mode in ("dev", "gaming") else None
+)
 control = {}
 for name, svc in services.items():
     volumes = svc.get("volumes", [])
+    if name != "coordinator-runtime":
+        assert "COORDINATOR_VIRTUAL_PAD_GID" not in svc.get("environment", {})
+    assert not any(v.get("source", "").startswith("/dev/input") for v in volumes)
     socket = any("docker.sock" in v["target"] or "docker.sock" in v.get("source", "") for v in volumes)
     if socket != (name == "coordinator-runtime") or svc.get("privileged") or svc.get("devices") or svc.get("gpus"):
         raise SystemExit(f"Unexpected container privileges on {name}")

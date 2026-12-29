@@ -449,7 +449,10 @@ impl DockerRunner {
             binds: Some(binds),
             // No host directory or anonymous volume for an unregistered visitor.
             tmpfs: app.temporary().then(guest_tmpfs),
-            group_add: device_groups(&devices),
+            group_add: device_groups(
+                &devices,
+                std::env::var("COORDINATOR_VIRTUAL_PAD_GID").ok().as_deref(),
+            )?,
             devices: if devices.is_empty() {
                 None
             } else {
@@ -964,22 +967,42 @@ fn build_device_mappings(
     devices
 }
 
-/// The runner starts as uid 1000. Only add the groups of device nodes the
-/// runtime already granted to this session, never the root group.
-fn device_groups(devices: &[DeviceMapping]) -> Option<Vec<String>> {
+/// The isolated runtime can stat its GPU nodes. Only the game container
+/// sees the virtual input nodes. Their numeric group comes from the operator
+/// on the Docker host. Policy::check_resources verifies each pad against the
+/// session before container creation.
+fn device_groups(devices: &[DeviceMapping], pad_gid: Option<&str>) -> Result<Option<Vec<String>>> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    let groups: std::collections::BTreeSet<_> = devices
+    let mut groups: std::collections::BTreeSet<_> = devices
         .iter()
         .filter_map(|d| d.path_on_host.as_ref())
         .filter_map(|path| std::fs::symlink_metadata(path).ok())
         .filter(|m| {
             m.file_type().is_char_device()
-                && !matches!(m.gid(), 0 | 65534)
+                && !matches!(m.gid(), 0 | 65534 | u32::MAX)
                 && m.mode() & 0o006 != 0o006
         })
         .map(|m| m.gid().to_string())
         .collect();
-    (!groups.is_empty()).then(|| groups.into_iter().collect())
+    if devices.iter().any(|d| {
+        d.path_on_host
+            .as_deref()
+            .is_some_and(|s| s.starts_with("/dev/input/"))
+    }) {
+        if let Some(value) = pad_gid.filter(|v| !v.is_empty()) {
+            let gid = value
+                .parse::<u32>()
+                .context("COORDINATOR_VIRTUAL_PAD_GID must be a numeric host group")?;
+            anyhow::ensure!(
+                !matches!(gid, 0 | 65534 | u32::MAX),
+                "Unsafe COORDINATOR_VIRTUAL_PAD_GID"
+            );
+            groups.insert(gid.to_string());
+        } else {
+            log::warn!("Virtual pad mapped without COORDINATOR_VIRTUAL_PAD_GID. Check the host input group if the runner cannot open the pad.");
+        }
+    }
+    Ok((!groups.is_empty()).then(|| groups.into_iter().collect()))
 }
 
 fn device_mapping(path: String) -> DeviceMapping {
@@ -1073,12 +1096,37 @@ mod tests {
 
     #[test]
     fn runner_never_inherits_root_or_regular_file_groups() {
-        assert!(device_groups(&[]).is_none());
-        assert!(device_groups(&[
-            device_mapping("/dev/null".into()),
-            device_mapping("Cargo.toml".into())
-        ])
+        assert!(device_groups(&[], Some("995")).unwrap().is_none());
+        assert!(device_groups(
+            &[
+                device_mapping("/dev/null".into()),
+                device_mapping("Cargo.toml".into())
+            ],
+            Some("995")
+        )
+        .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn virtual_pad_group_only_applies_to_pad_sessions() {
+        // The host nodes do not exist in the isolated runtime.
+        let pads = [
+            device_mapping("/dev/input/event98765".into()),
+            device_mapping("/dev/input/js98765".into()),
+        ];
+        assert_eq!(
+            device_groups(&pads, Some("987")).unwrap(),
+            Some(vec!["987".into()])
+        );
+        for value in [None, Some("")] {
+            assert!(device_groups(&pads, value).unwrap().is_none());
+        }
+        for value in ["0", "65534", "-1", "4294967295", "input", "42,43"] {
+            assert!(device_groups(&pads, Some(value)).is_err());
+        }
+        let gpu = device_mapping("/dev/dri/renderD98765".into());
+        assert!(device_groups(&[gpu], Some("987")).unwrap().is_none());
     }
 
     #[test]

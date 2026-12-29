@@ -6,6 +6,7 @@ bridge, guest image and temporary files. Real account keys are never loaded.
 """
 
 import argparse
+import grp
 import json
 import os
 import re
@@ -106,17 +107,15 @@ def verify_guest(name, session, other, gpu, pad):
     )
     if pad:
         event = next(d for d in devices if d.startswith("/dev/input/event"))
-        group = docker("exec", name, "stat", "-c", "%g", event).stdout.strip()
-        # A launcher adds its unprivileged user to the device group. No
-        # input is sent and the coordinator never opens physical input nodes.
+        # Use the image user and the groups assigned at launch. Overriding
+        # the primary group here would hide a missing runtime group grant.
         docker(
             "exec",
-            "-u",
-            f"1000:{group}",
             name,
             "python3",
             "-c",
-            "import os,sys; os.close(os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK))",
+            "import os,sys; assert os.geteuid() == os.getegid() == 1000; "
+            "os.close(os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK))",
             event,
         )
     else:
@@ -464,6 +463,10 @@ def fixture(args):
         service = {**base, "environment": settings}
         if name == "coordinator-runtime":
             service["volumes"] = [f"{sock}:/var/run/docker.sock:rw"]
+            if args.pad:
+                settings["COORDINATOR_VIRTUAL_PAD_GID"] = os.getenv(
+                    "COORDINATOR_VIRTUAL_PAD_GID"
+                ) or str(grp.getgrnam("input").gr_gid)
         if name == "coordinator" and gpu:
             service["runtime"] = "nvidia"
         if name == "coordinator" and args.pad:
@@ -502,6 +505,7 @@ def fixture(args):
         "-",
         data="FROM "
         + args.image
+        + "\nUSER 1000:1000"
         + '\nENTRYPOINT ["/bin/bash","-c","trap \\"exit 0\\" TERM; for n in {1..450}; do sleep 1; done"]\n',
     )
     try:

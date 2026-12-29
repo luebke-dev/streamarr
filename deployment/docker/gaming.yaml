@@ -27,6 +27,8 @@ services:
     environment:
       COORDINATOR_GAME_CONTAINERS: "1"
       COORDINATOR_ALLOW_CARD_NODES: "1"
+      # Only passed to guests with verified virtual gamepad nodes.
+      COORDINATOR_VIRTUAL_PAD_GID: ${COORDINATOR_VIRTUAL_PAD_GID:-}
       # Operator opt-in after installing the bundled profile on this host.
       COORDINATOR_VALVE_SANDBOX: ${COORDINATOR_VALVE_SANDBOX:-}
       COORDINATOR_ALLOWED_MOUNT_PREFIXES: *games-dir
