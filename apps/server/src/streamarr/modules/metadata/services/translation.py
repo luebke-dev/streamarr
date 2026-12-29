@@ -4,15 +4,20 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.automation.jobs.descriptions import protected, source_key
+from streamarr.modules.automation.jobs.descriptions import source_key
 from streamarr.modules.automation.models.assistant import DescriptionJob
 from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.services.metadata_fields import (
+    TRANSLATABLE,
+    translation_key,
+)
 from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
 from streamarr.modules.metadata.providers.base import translation_fields
+from streamarr.shared.extra_data import load_json_object
 from streamarr.shared.media_languages import metadata_language
 
 logger = logging.getLogger(__name__)
@@ -62,9 +67,9 @@ class TranslationService:
         mapped = {}
         for row in result:
             description = row.provider if (row.provider or "").strip() else None
-            if protected(row.extra_data):
-                description = None
-            elif (
+            # The original and each provider language have independent locks.
+            # source_key still excludes protected originals from generated text.
+            if (
                 not description
                 and row.generated
                 and row.source_revision
@@ -77,6 +82,33 @@ class TranslationService:
                 "tagline": row.tagline,
             }
         return mapped
+
+    async def edit_translation(
+        self, item: MediaItem, language: str, values: dict, locks: dict[str, bool]
+    ) -> None:
+        """The caller holds the item lock, just like a provider refresh."""
+        translation = await self.db.scalar(
+            select(MediaItemTranslation)
+            .filter_by(media_item_guid=item.guid, language=language)
+            .execution_options(populate_existing=True)
+        )
+        if not translation:
+            translation = MediaItemTranslation(
+                media_item_guid=item.guid, language=language
+            )
+            self.db.add(translation)
+        if (
+            locks.get("description")
+            and "description" not in values
+            and not translation.description
+        ):
+            # Freezing a generated text must not lose it when the source changes.
+            current = (await self.localized_fields([item.guid], language)).get(
+                item.guid, {}
+            )
+            translation.description = current.get("description")
+        for field, value in values.items():
+            setattr(translation, field, value or None)
 
     async def set_translations_from_provider(
         self,
@@ -91,7 +123,8 @@ class TranslationService:
 
         now = datetime.now(UTC)
         rows = []
-        for lang, fields in translation_fields(translations.items()).items():
+        normalized = translation_fields(translations.items())
+        for lang, fields in normalized.items():
             rows.append(
                 {
                     "media_item_guid": media_item_guid,
@@ -106,13 +139,29 @@ class TranslationService:
         if not rows:
             return 0
 
+        extra = await self.db.scalar(
+            select(MediaItem.extra_data)
+            .where(MediaItem.guid == media_item_guid)
+            .with_for_update()
+        )
+        locks = load_json_object(extra).get("locked_fields") or ()
         stmt = pg_insert(MediaItemTranslation).values(rows)
+        updates = {}
+        for field in TRANSLATABLE:
+            keep = [
+                lang for lang in normalized if translation_key(lang, field) in locks
+            ]
+            column = getattr(MediaItemTranslation, field)
+            incoming = func.coalesce(getattr(stmt.excluded, field), column)
+            updates[field] = (
+                case((MediaItemTranslation.language.in_(keep), column), else_=incoming)
+                if keep
+                else incoming
+            )
         stmt = stmt.on_conflict_do_update(
             index_elements=["media_item_guid", "language"],
             set_={
-                "title": stmt.excluded.title,
-                "description": stmt.excluded.description,
-                "tagline": stmt.excluded.tagline,
+                **updates,
                 "updated_at": stmt.excluded.updated_at,
             },
         )

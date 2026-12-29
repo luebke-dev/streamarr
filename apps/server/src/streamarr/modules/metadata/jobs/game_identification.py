@@ -13,6 +13,7 @@ from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.integrations.igdb import catalog
 from streamarr.integrations.igdb.provider import IGDB
+from streamarr.modules.automation.jobs.descriptions import queue_descriptions
 from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
 from streamarr.modules.metadata.services.game_match import LocalGame, Match, resolve
 from streamarr.modules.metadata.services.metadata_refresh import MetadataService
@@ -124,8 +125,10 @@ async def apply_links(
     )
     claimed = set(inserted)
     await MetadataService(db).fill_game_metadata(
-        [(items[guid], IGDB.normalize_game(links[guid])) for guid in claimed]
+        [(items[guid], IGDB.normalize_game(links[guid])) for guid in claimed],
+        refresh=True,
     )
+    await queue_descriptions(db, [items[guid] for guid in claimed])
     return claimed
 
 

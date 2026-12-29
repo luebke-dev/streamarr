@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.modules.automation.jobs.descriptions import protected, queue_descriptions
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -20,6 +21,11 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.services.media_hierarchy import episode_type, season_type
+from streamarr.modules.media.services.metadata_fields import (
+    EXTRA_FIELDS,
+    RESERVED_KEYS,
+    metadata_locks,
+)
 from streamarr.modules.media.services.title_identity import match_catalog_title
 from streamarr.modules.metadata.providers.base import MetadataBase, NormalizedMetadata
 from streamarr.shared.media_languages import metadata_language
@@ -61,7 +67,7 @@ def _update_child_fields(
     from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 
     extra = dict(item.extra_data or {})
-    locked = set(extra.get("locked_fields") or ())
+    locked = metadata_locks(item)
     provenance = dict(extra.get("metadata_provenance") or {})
     source = provenance.get("title")
     placeholder = source == "filename" or (
@@ -90,15 +96,23 @@ def _update_child_fields(
             continue
         setattr(item, field, value)
         provenance[field] = "remote"
-    item.extra_data = {**extra, **data, "metadata_provenance": provenance}
+    incoming = {key: value for key, value in data.items() if key not in locked}
+    item.extra_data = {**extra, **incoming, "metadata_provenance": provenance}
 
 
-async def load_refresh_item(db: AsyncSession, guid: uuid.UUID) -> MediaItem | None:
-    result = await db.execute(
+async def load_refresh_item(
+    db: AsyncSession, guid: uuid.UUID, *, for_update: bool = False
+) -> MediaItem | None:
+    query = (
         select(MediaItem)
         .options(selectinload(MediaItem.external_ids))
         .where(MediaItem.guid == guid)
     )
+    if for_update:
+        query = query.with_for_update(of=MediaItem).execution_options(
+            populate_existing=True
+        )
+    result = await db.execute(query)
     return result.scalars().first()
 
 
@@ -114,8 +128,7 @@ async def refresh_from_provider(
         if not external_id:
             logger.warning("No external ID for media item %s", item.guid)
             return
-        await service.refresh(item.guid, plugin, external_id)
-        return
+        return await service.refresh(item.guid, plugin, external_id)
 
     parent = await load_refresh_item(db, item.parent_guid)
     if not parent:
@@ -135,7 +148,9 @@ async def refresh_from_provider(
     if not show_id or season.sequence_number is None:
         logger.warning("Missing show ID or season number for %s", item.guid)
         return
-    await service.refresh_season(season.guid, plugin, show_id, season.sequence_number)
+    return await service.refresh_season(
+        season.guid, plugin, show_id, season.sequence_number
+    )
 
 
 @dataclass(frozen=True)
@@ -346,11 +361,21 @@ class MetadataService:
             logger.warning("No metadata found for external ID %s", external_id)
             return None
 
+        # A concurrent admin edit during the provider request must win.
+        original_type = media_item.media_type
+        media_item = await load_refresh_item(self.db, media_item_guid, for_update=True)
+        if not media_item or media_item.media_type != original_type:
+            return None
         if media_item.media_type == MediaType.GAMES:
-            await self.fill_game_metadata([(media_item, normalized)])
+            if _get_external_id(media_item, "igdb") != str(external_id) or str(
+                normalized.extra.get("id")
+            ) != str(external_id):
+                return None
+            await self.fill_game_metadata([(media_item, normalized)], refresh=True)
             await queue_descriptions(self.db, [media_item])
             await self.db.commit()
             await self.db.refresh(media_item)
+            await clear_rendered_layout_cache("media_changed")
             return media_item
 
         # Update core fields
@@ -455,16 +480,17 @@ class MetadataService:
         }.get(media_type, "movie")
 
     async def fill_game_metadata(
-        self, entries: list[tuple[MediaItem, NormalizedMetadata]]
+        self,
+        entries: list[tuple[MediaItem, NormalizedMetadata]],
+        *,
+        refresh: bool = False,
     ) -> None:
-        """Fill gaps without replacing a local launcher, platform, artwork or rating."""
+        """Refresh linked games. Partial trending records may only fill missing fields."""
         from streamarr.modules.media.services.media import MediaService
-        from streamarr.shared.extra_data import load_extra_data
 
         genres = {}
         for item, metadata in entries:
-            data = load_extra_data(item)
-            locked = set(data.get("locked_fields") or ())
+            locked = metadata_locks(item)
             # A local age limit and its label must never come from separate ratings.
             if (
                 item.min_age is not None
@@ -472,14 +498,19 @@ class MetadataService:
                 or locked.intersection({"content_rating", "min_age"})
             ):
                 metadata = replace(metadata, min_age=None, content_rating=None)
-            if metadata.title != item.title:
+            # Preserve the provider title separately when the display name is a local alias.
+            if "title" in locked and metadata.title != item.title:
                 metadata = replace(metadata, original_title=metadata.title)
-            self._apply_normalized(item, metadata, missing_only=True)
+            self._apply_normalized(item, metadata, missing_only=not refresh)
             extra = dict(item.extra_data or {})
             for name in ("slug", "igdb_edition_of", "igdb_search_names"):
                 key = "igdb_slug" if name == "slug" else name
                 if key not in locked and (value := metadata.extra.get(name)):
                     extra[key] = value
+            if refresh:
+                for key in EXTRA_FIELDS[MediaType.GAMES]:
+                    if key not in locked and (value := metadata.extra.get(key)):
+                        extra[key] = value
             item.extra_data = extra
             if "genres" not in locked:
                 genres[item.guid] = {
@@ -489,7 +520,9 @@ class MetadataService:
                 }
             item.last_metadata_updated_at = datetime.now(UTC)
         if genres:
-            await MediaService(self.db).set_missing_genres(genres)
+            await MediaService(self.db).set_catalog_genres(
+                genres, replace_existing=refresh
+            )
         await self.db.flush()
 
     @staticmethod
@@ -497,7 +530,7 @@ class MetadataService:
         media_item: MediaItem, n: NormalizedMetadata, *, missing_only: bool = False
     ) -> None:
         extra = dict(media_item.extra_data or {})
-        locked = set(extra.get("locked_fields") or [])
+        locked = metadata_locks(media_item)
         provenance = dict(extra.get("metadata_provenance") or {})
         values = {
             "title": n.title,
@@ -549,9 +582,9 @@ class MetadataService:
             "first_air_date",
             "credits",
             "aggregate_credits",
-            "metadata_provenance",
-            "manual_metadata",
-            "locked_fields",
+            *RESERVED_KEYS,
+            *metadata_locks(media_item),
+            "coordinator",
         }
         for key, value in extra.items():
             if key == "tmdb_trailers":
@@ -584,6 +617,8 @@ class MetadataService:
                 )
 
     async def _import_genres(self, media_item, media_service, extra: dict) -> None:
+        if "genres" in metadata_locks(media_item):
+            return
         genres = extra.get("genres") or extra.get("genre_ids") or []
         names = [g["name"] for g in genres if isinstance(g, dict) and g.get("name")]
         # Some list responses provide only IDs. Never invent a genre for an
@@ -712,11 +747,7 @@ class MetadataService:
             "poster_path": data.get("poster_path" if season else "still_path"),
             "release_date": self.parse_date(data.get("air_date")),
         }
-        data = {
-            k: v
-            for k, v in data.items()
-            if k not in {"metadata_provenance", "locked_fields", "manual_metadata"}
-        }
+        data = {k: v for k, v in data.items() if k not in RESERVED_KEYS}
         if item:
             if item.media_type == MediaType.SHOWS:
                 item.media_type = kind

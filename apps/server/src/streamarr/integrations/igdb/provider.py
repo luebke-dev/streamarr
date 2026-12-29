@@ -265,9 +265,15 @@ class IGDB(TokenMetadataBase):
             poster_url = f"https://images.igdb.com/igdb/image/upload/t_cover_big/{cover['image_id']}.jpg"
 
         backdrop_url = None
-        images = raw.get("screenshots") or raw.get("artworks") or []
-        if images and images[0].get("image_id"):
-            backdrop_url = f"https://images.igdb.com/igdb/image/upload/t_screenshot_big/{images[0]['image_id']}.jpg"
+        for field in ("screenshots", "artworks"):
+            image_id = next(
+                (image["image_id"] for image in raw.get(field) or []
+                 if isinstance(image, dict) and image.get("image_id")),
+                None,
+            )
+            if image_id:
+                backdrop_url = f"https://images.igdb.com/igdb/image/upload/t_screenshot_big/{image_id}.jpg"
+                break
 
         # Convert IGDB timestamp to date string
         release_date = None
@@ -282,7 +288,9 @@ class IGDB(TokenMetadataBase):
             title=raw.get("name"),
             content_rating=rating,
             min_age=min_age,
-            description=raw.get("summary") or raw.get("storyline"),
+            description=(
+                (raw.get("storyline") or "").strip() or (raw.get("summary") or "").strip() or None
+            ),
             release_date=release_date,
             poster_path=poster_url,
             backdrop_path=backdrop_url,
@@ -297,7 +305,7 @@ class IGDB(TokenMetadataBase):
         igdb_query = f"""
         fields id, name, slug, summary, storyline, first_release_date, rating, rating_count,
                {GAME_EDITION_FIELDS}, cover.url, cover.image_id, screenshots.url, screenshots.image_id,
-               genres.name, platforms.name, platforms.platform_logo.image_id,
+               artworks.image_id, genres.name, platforms.name, platforms.platform_logo.image_id,
                involved_companies.company.name,
                involved_companies.developer, involved_companies.publisher,
                external_games.external_game_source, external_games.uid, websites.type, websites.url,

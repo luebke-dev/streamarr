@@ -362,6 +362,16 @@ def get_redis_event_service() -> RedisEventService:
     return _redis_event_service
 
 
+async def notify_metadata_updated(item_guid: UUID, *, success: bool | None = None) -> None:
+    """Signal a committed edit without exposing the text or artwork to subscribers."""
+    try:
+        await get_redis_event_service().publish_media_item_updated(
+            item_guid, "metadata_updated", {} if success is None else {"success": success}
+        )
+    except Exception as exc:
+        logger.warning("Metadata notification for %s failed (%s)", item_guid, type(exc).__name__)
+
+
 async def shutdown_redis_event_service():
     """Shutdown the global Redis event service."""
     global _redis_event_service

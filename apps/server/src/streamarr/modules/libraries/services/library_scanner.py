@@ -170,7 +170,7 @@ class LibraryScanner:
             else:
                 await self._refresh_file(library, root, scan_id, result, entry, file, resolved, row, item)
         if music:
-            await self.music.media.set_missing_genres(self.music.genres)
+            await self.music.media.set_catalog_genres(self.music.genres)
         for row, original in zip(existing_files, resolved_paths, strict=True):
             if row.file_path in current_paths or str(original) in current_paths:
                 continue
@@ -305,7 +305,12 @@ class LibraryScanner:
                 before = item.title, item.sequence_number, load_extra_data(item)
                 if file.get("probe"):
                     MediaFileService.apply_probe_data(row, file["probe"])
-                if not before[2].get("locked_fields"):
+                identity_locks = {"title", "sequence_number", "artist", "album", "album_artist"}
+                if identity_locks.intersection(before[2].get("locked_fields") or ()):
+                    # Preserve the match while still updating unrelated tags.
+                    self.music.merge_tags(item, info)
+                    changed |= before[2] != load_extra_data(item)
+                else:
                     track = await self._resolve_music(info, resolved, item, changed=bool(file.get("probe")))
                     if track.guid != item.guid:
                         row.media_item_guid = track.guid
@@ -544,6 +549,8 @@ class LibraryScanner:
         values = local.get("values") or {}
         extra = dict(load_extra_data(item))
         locked_fields = set(extra.get("locked_fields") or [])
+        # A first NFO import can set its own locks. Later scans respect admin edits.
+        existing_locks = locked_fields.copy()
         locked_fields.update(local.get("locked_fields") or [])
         provenance = dict(extra.get("metadata_provenance") or {})
         field_map = {
@@ -555,16 +562,16 @@ class LibraryScanner:
         }
         for source_name, attribute in field_map.items():
             value = values.get(source_name)
-            if value:
+            if value and attribute not in existing_locks:
                 setattr(item, attribute, value)
                 provenance[attribute] = "local"
-        if values.get("year") and not item.release_date:
+        if values.get("year") and not item.release_date and "release_date" not in existing_locks:
             try:
                 item.release_date = datetime(int(values["year"]), 1, 1, tzinfo=UTC)
                 provenance["release_date"] = "local"
             except (TypeError, ValueError):
                 pass
-        if values.get("release_date"):
+        if values.get("release_date") and "release_date" not in existing_locks:
             try:
                 parsed = datetime.fromisoformat(str(values["release_date"]).replace("Z", "+00:00"))
                 item.release_date = parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
@@ -576,7 +583,7 @@ class LibraryScanner:
 
         for image_type, attribute in (("poster", "poster_path"), ("backdrop", "backdrop_path")):
             source = local.get(f"{image_type}_path")
-            if source:
+            if source and attribute not in existing_locks:
                 stored = await asyncio.to_thread(store_local_artwork, item.guid, image_type, Path(source))
                 if stored:
                     setattr(item, attribute, stored)

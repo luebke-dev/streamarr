@@ -272,7 +272,9 @@ class MusicCollection:
             }
             if names:
                 for item in (self.artist, self.album):
-                    if not load_extra_data(item).get("locked_fields"):
+                    if "genres" not in (
+                        load_extra_data(item).get("locked_fields") or ()
+                    ):
                         self.genres.setdefault(item.guid, set()).update(names)
         return await self.resolve_track(info, current=current, shared=shared)
 
@@ -298,7 +300,8 @@ class MusicCollection:
                 )
             current.parent_guid = album.guid
             current.sequence_number = info.get("track")
-            current.title = info["title"]
+            if "title" not in (load_extra_data(current).get("locked_fields") or ()):
+                current.title = info["title"]
             song = current
         if song is None:
             song = await self.media.create_media_item(
@@ -314,9 +317,8 @@ class MusicCollection:
 
     @staticmethod
     def merge_tags(song, info):
-        extra = load_extra_data(song)
-        if extra.get("locked_fields"):
-            return
+        extra = dict(load_extra_data(song))
+        locked = set(extra.get("locked_fields") or ())
         # A file can move the guest to TITLE. Keep the complete MusicBrainz
         # credit so that a later scan or playlist still shows both artists.
         if (
@@ -325,7 +327,9 @@ class MusicCollection:
             and compatible_credits(artist, song.title, info)
         ):
             info = {**info, "artist": artist}
-        if not song.description or song.description == extra.get("artist"):
+        if "description" not in locked and (
+            not song.description or song.description == extra.get("artist")
+        ):
             song.description = info["artist"]
         # A retagged file may have lost ReplayGain entirely.
         extra.pop("replay_gain", None)
@@ -342,6 +346,6 @@ class MusicCollection:
                     "genre",
                     "replay_gain",
                 )
-                if info.get(k) is not None
+                if k not in locked and info.get(k) is not None
             },
         }

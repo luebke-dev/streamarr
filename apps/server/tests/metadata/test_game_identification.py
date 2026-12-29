@@ -5,7 +5,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
 from streamarr.integrations.igdb import catalog
@@ -93,6 +93,75 @@ async def test_links_fill_gaps_respect_locks_and_do_not_create_games(db_session)
     assert [g.name for g in stored.genres] == ["Puzzle"]
     assert await apply_links(db, {stored.guid: {**GAME, "id": 222}}) == set()
     assert (await _snapshot(db, [game.guid])) == ([], {123})
+
+
+async def test_linked_refresh_replaces_remote_art_and_text_but_keeps_play_settings(
+    db_session,
+):
+    profile = {"profile": "private", "app_ref": "games/test"}
+    media = MediaService(db_session)
+    item = await media.create_media_item(
+        MediaType.GAMES,
+        "Local alias",
+        description="Outdated",
+        poster_path="https://example.invalid/old.jpg",
+        backdrop_path="https://example.invalid/bg.jpg",
+        release_date=datetime(2011, 1, 1),
+        extra_data={"coordinator": profile, "locked_fields": ["release_date"]},
+        min_age=16,
+        content_rating="USK 16",
+    )
+    await media.add_external_id(item.guid, "igdb", "123")
+    provider = IGDB("id", "secret", client=AsyncMock())
+    provider.get_game_details = AsyncMock(return_value=GAME)
+    service = MetadataService(db_session)
+    refreshed = await service.refresh(item.guid, provider, "123")
+    assert refreshed.title == "Local alias"
+    assert refreshed.description == "IGDB description"
+    assert refreshed.poster_path.endswith("/cover.jpg")
+    assert refreshed.backdrop_path.endswith("/image.jpg")
+    assert refreshed.release_date == datetime(2011, 1, 1)
+    assert refreshed.min_age == 16 and refreshed.content_rating == "USK 16"
+    assert refreshed.extra_data["coordinator"] == profile
+    assert refreshed.extra_data["metadata_provenance"]["poster_path"] == "remote"
+
+    provider.get_game_details.return_value = {
+        "id": 123,
+        "name": "Game",
+        "summary": "   ",
+    }
+    again = await service.refresh(item.guid, provider, "123")
+    assert again.poster_path.endswith("/cover.jpg")
+    assert again.backdrop_path.endswith("/image.jpg")
+    assert again.description == "IGDB description"
+
+
+async def test_lock_during_network_request_wins_and_wrong_game_is_never_applied(
+    db_session,
+):
+    media = MediaService(db_session)
+    item = await media.create_media_item(MediaType.GAMES, "Custom game")
+    await media.add_external_id(item.guid, "igdb", "123")
+
+    async def lookup(_game_id):
+        # Simulate another transaction committing a local edit behind the identity map.
+        await db_session.execute(
+            update(MediaItem)
+            .where(MediaItem.guid == item.guid)
+            .values(description="Edited", extra_data={"locked_fields": ["description"]})
+            .execution_options(synchronize_session=False)
+        )
+        return GAME
+
+    provider = IGDB("id", "secret", client=AsyncMock())
+    provider.get_game_details = lookup
+    service = MetadataService(db_session)
+    updated = await service.refresh(item.guid, provider, "123")
+    assert updated.description == "Edited"
+    assert updated.poster_path.endswith("/cover.jpg")
+    provider.get_game_details = AsyncMock(return_value={**GAME, "id": 456})
+    assert await service.refresh(item.guid, provider, "123") is None
+    assert await service.refresh(item.guid, provider, "456") is None
 
 
 async def test_skip_reserved_renamed_locked_and_wrong_kind(db_session):

@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging.redis_event import notify_metadata_updated
 from streamarr.modules.automation.models.assistant import DescriptionJob as Job
 from streamarr.modules.automation.services.assistant import (
     AssistantError,
@@ -16,6 +17,7 @@ from streamarr.modules.automation.services.assistant import (
     revision,
 )
 from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.services.metadata_fields import translation_key
 from streamarr.modules.metadata.models.media_translation import (
     MediaItemTranslation as Provider,
 )
@@ -55,6 +57,8 @@ def source_key(
     if not description or not description.strip() or protected(extra):
         return None
     data = load_json_object(extra)
+    if translation_key(language, "description") in (data.get("locked_fields") or ()):
+        return None
     biography = load_json_object(data.get("artist_biography"))
     if (
         metadata_language(data.get("description_language") or biography.get("language"))
@@ -225,6 +229,7 @@ async def run_next(db: AsyncSession) -> bool:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    translated = None
     if job is not None:
         current = connection(await get_settings(db))
         job.lease = None
@@ -241,5 +246,8 @@ async def run_next(db: AsyncSession) -> bool:
         else:
             job.state = "complete"
             job.description = result
+            translated = job.item_guid
     await db.commit()
+    if translated is not None:
+        await notify_metadata_updated(translated)
     return True

@@ -73,7 +73,7 @@ PLATFORMS = {
 
 _IDENTITY = "id,name,platforms,slug,first_release_date,game_type,version_parent,alternative_names.name,game_localizations.name"
 _DETAILS = (
-    f"{GAME_PARENT_FIELDS},summary,storyline,cover.image_id,screenshots.image_id,genres.name,"
+    f"{GAME_PARENT_FIELDS},summary,storyline,cover.image_id,screenshots.image_id,artworks.image_id,genres.name,"
     "age_ratings.organization.name,age_ratings.rating_category.rating"
 )
 _PAGE = 500

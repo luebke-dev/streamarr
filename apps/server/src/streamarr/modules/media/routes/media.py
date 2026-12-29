@@ -54,6 +54,7 @@ from streamarr.modules.media.schemas.media import (
     ShowWithHierarchy,
 )
 from streamarr.modules.media.schemas.media_edit import (
+    EditableMetadata,
     ManualMetadataUpdate,
     MediaExternalLinksResponse,
     MediaTrailer,
@@ -62,6 +63,7 @@ from streamarr.modules.media.schemas.media_edit import (
     MetadataIdentifyApply,
     MetadataIdentifyResponse,
     MetadataIdentifyResult,
+    MetadataLocale,
 )
 from streamarr.modules.media.services import catalog_queries
 from streamarr.modules.media.services.catalog_queries import media_page
@@ -83,6 +85,7 @@ from streamarr.modules.media.services.media_serializer import (
 from streamarr.modules.media.services.media_serializer import (
     minimal_media_item_detail as _minimal_media_item_detail,
 )
+from streamarr.modules.media.services.metadata_editor import edit_fields, editor_data
 from streamarr.modules.media.services.normalizers import (
     _parse_datetime,
     _provider_media_type,
@@ -498,6 +501,23 @@ async def update_media_item(
     return MediaItemRead.model_validate(media_item)
 
 
+@router.get("/{item_guid}/metadata/manual", response_model=EditableMetadata)
+async def read_editable_metadata(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item_guid: uuid.UUID,
+    language: MetadataLocale | None = None,
+):
+    """Return original fields or just one translation, without source fallbacks."""
+    item = await MediaService(db).get_by_id(item_guid)
+    if not item:
+        raise HTTPException(404, "Media item not found")
+    try:
+        return await editor_data(db, item, language)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.put("/{item_guid}/metadata/manual", response_model=MediaItemRead)
 async def update_media_item_manual_metadata(
     db: DatabaseSession,
@@ -507,48 +527,14 @@ async def update_media_item_manual_metadata(
 ):
     """Apply audited manual metadata edits to a media item."""
     service = LibraryService(db)
-    media_item = await service.get_media_item(item_guid)
+    media_item = await service.media.get_by_id(item_guid, for_update=True)
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
 
-    update_data = update.model_dump(exclude_unset=True)
-    custom_metadata = update_data.pop("custom_metadata", None)
-    changed_fields: list[str] = []
-
-    if "min_age" in update_data:
-        # A local rule is not an official certification. A later provider
-        # refresh must not silently lower it. Clearing it restores imports.
-        update_data.setdefault("content_rating", None)
-        extra = dict(load_extra_data(media_item))
-        locked = set(extra.get("locked_fields") or ())
-        provenance = dict(extra.get("metadata_provenance") or {})
-        for field in ("min_age", "content_rating"):
-            if update_data["min_age"] is not None:
-                locked.add(field)
-                provenance[field] = "manual"
-            elif provenance.get(field) == "manual":
-                locked.discard(field)
-                provenance.pop(field)
-        extra.update(locked_fields=sorted(locked), metadata_provenance=provenance)
-        media_item.extra_data = extra
-
-    for field_name, value in update_data.items():
-        if getattr(media_item, field_name) != value:
-            setattr(media_item, field_name, value)
-            changed_fields.append(field_name)
-
-    if "description" in changed_fields:
-        MediaService.mark_artist_description_edit(media_item)
-
-    if custom_metadata is not None:
-        extra_data = dict(load_extra_data(media_item))
-        manual_metadata = extra_data.get("manual_metadata")
-        if not isinstance(manual_metadata, dict):
-            manual_metadata = {}
-        manual_metadata.update(custom_metadata)
-        extra_data["manual_metadata"] = manual_metadata
-        media_item.extra_data = extra_data
-        changed_fields.append("custom_metadata")
+    try:
+        changed_fields = await edit_fields(db, media_item, update)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
     media_item.last_metadata_updated_at = datetime.now(UTC)
     media_item.updated_at = datetime.now(UTC)
@@ -891,7 +877,7 @@ async def get_media_item_similar(
     item_guid: uuid.UUID,
     limit: int = Query(20, ge=1, le=50),
 ):
-    """Similar movies or series with at least one source available to the viewer."""
+    """Similar movies, shows or games with at least one source available to the viewer."""
     item = await get_visible_media_item(db, item_guid, current_user, permissions)
     svc = RecommendationService(db)
     try:

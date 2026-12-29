@@ -211,7 +211,9 @@ async def test_translation_revisions_and_provider_precedence(db_session, model):
     ]:
         item.extra_data = extra
         await db.commit()
-        assert await visible() == "Changed"
+        # A lock on the original forbids sending it to the model. The supplied
+        # German version remains independent of that source-language lock.
+        assert await visible() == "Provider"
         assert await queue_descriptions(db, [item]) == 0
 
 

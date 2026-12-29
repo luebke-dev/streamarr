@@ -290,6 +290,7 @@ class MusicCatalog:
                 if recording
                 else album
             )
+        locked = set(extra.get("locked_fields") or ())
         album.extra_data = {
             **extra,
             ALBUM: group_id,
@@ -297,13 +298,17 @@ class MusicCatalog:
             "musicbrainz_artist_ids": rows[0].get("album_artist_mbids")
             or data.get("artist_mbids")
             or [],
-            **_release_types(data),
+            **{
+                key: value
+                for key, value in _release_types(data).items()
+                if key not in locked
+            },
         }
-        if not album.poster_path:
+        if not album.poster_path and "poster_path" not in locked:
             album.poster_path = _cover(group_id)
-        if not album.description:
+        if not album.description and "description" not in locked:
             album.description = ", ".join(names)
-        if not album.release_date and date:
+        if not album.release_date and date and "release_date" not in locked:
             album.release_date = datetime.combine(date, datetime.min.time())
         await self.collection.select_album(album)
         selected = None if recording else album
@@ -341,7 +346,9 @@ class MusicCatalog:
             if row.get("isrcs"):
                 song_extra["isrcs"] = row["isrcs"]
             song.extra_data = song_extra
-            if not song.poster_path:
+            if not song.poster_path and "poster_path" not in (
+                song_extra.get("locked_fields") or ()
+            ):
                 song.poster_path = album.poster_path
             if recording and recording == row.get("mbid"):
                 selected = song

@@ -1,9 +1,16 @@
 """Media request and response models."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StringConstraints,
+)
 
 from streamarr.modules.media.schemas.media import MediaExternalLinkRead
 
@@ -134,10 +141,39 @@ class MediaTrailersUpdate(BaseModel):
     items: list[TrailerInput] = Field(default_factory=list, max_length=50)
 
 
+MetadataName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
+MetadataList = Annotated[list[MetadataName], Field(max_length=100)]
+MetadataText = Annotated[str, Field(max_length=50_000)]
+MetadataValue = MetadataText | StrictInt | MetadataList | None
+MetadataLocale = Annotated[str, Field(pattern=r"^[a-zA-Z]{2,3}(?:[-_][a-zA-Z]{2})?$")]
+
+
+class EditableMetadataField(BaseModel):
+    key: str
+    kind: Literal["text", "textarea", "number", "list", "date", "poster", "backdrop"]
+    value: str | int | list[str] | None
+    locked: bool
+    attribute: bool = False
+    maximum: int | None = None
+
+
+class EditableMetadata(BaseModel):
+    language: str | None
+    languages: list[str]
+    fields: list[EditableMetadataField]
+
+
 class ManualMetadataUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    language: MetadataLocale | None = None
+    field_locks: dict[str, StrictBool] | None = Field(default=None, max_length=40)
+    genres: MetadataList | None = None
+    attributes: dict[str, MetadataValue] = Field(default_factory=dict, max_length=20)
     title: str | None = Field(default=None, max_length=500)
     original_title: str | None = Field(default=None, max_length=500)
-    description: str | None = None
+    description: MetadataText | None = None
     tagline: str | None = Field(default=None, max_length=500)
     release_date: datetime | None = None
     content_rating: str | None = Field(default=None, max_length=64)

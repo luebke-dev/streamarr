@@ -26,6 +26,12 @@ from streamarr.modules.media.models.media import (
     MediaRelease,
     MediaType,
 )
+from streamarr.modules.media.services.metadata_fields import (
+    BASE_FIELDS,
+    EXTRA_FIELDS,
+    RESERVED_KEYS,
+    edit_metadata_locks,
+)
 from streamarr.modules.playback.services import trickplay
 from streamarr.shared.extra_data import load_extra_data
 
@@ -259,17 +265,23 @@ class MediaService:
 
         return ext_id
 
-    async def set_missing_genres(self, names_by_item: dict[UUID, set[str]]) -> None:
-        """Fill empty genre lists in batches without replacing curated metadata."""
+    async def set_catalog_genres(
+        self, names_by_item: dict[UUID, set[str]], *, replace_existing: bool = False
+    ) -> None:
+        """Batch provider genres. Partial records only fill gaps, empty input never clears."""
         from streamarr.modules.media.models.genre import Genre
 
-        ids = list(names_by_item)
+        ids = [guid for guid, names in names_by_item.items() if names]
+        await self.db.flush()
         for start in range(0, len(ids), 500):
-            items = (await self.db.scalars(
-                select(MediaItem)
-                .where(MediaItem.guid.in_(ids[start:start + 500]), ~MediaItem.genres.any())
+            query = (
+                select(MediaItem).where(MediaItem.guid.in_(ids[start:start + 500]))
                 .options(selectinload(MediaItem.genres))
-            )).all()
+                .execution_options(populate_existing=True)
+            )
+            if not replace_existing:
+                query = query.where(~MediaItem.genres.any())
+            items = (await self.db.scalars(query)).all()
             names = sorted({name for item in items for name in names_by_item[item.guid]})
             if not names:
                 continue
@@ -298,15 +310,20 @@ class MediaService:
         """
         from streamarr.modules.media.models.genre import Genre
 
+        # A previous refresh can leave noload relationships as empty lists.
+        # Read the actual association rows before calculating the difference.
+        await self.db.flush()
         result = await self.db.execute(
             select(MediaItem)
             .where(MediaItem.guid == media_item_guid)
             .options(selectinload(MediaItem.genres))
+            .execution_options(populate_existing=True)
         )
         media_item = result.scalars().first()
         if not media_item:
             return None
 
+        genre_names = list(dict.fromkeys(genre_names))
         existing = await self._upsert_by_names(Genre, genre_names)
         genres = [existing[n] for n in genre_names if n in existing]
 
@@ -315,8 +332,6 @@ class MediaService:
             await self.db.commit()
         else:
             await self.db.flush()
-        await self.db.refresh(media_item)
-
         logger.info(
             "Set %s genres for %s: %s", len(genres), media_item.title, [g.name for g in genres]
         )
@@ -391,9 +406,13 @@ class MediaService:
         load_files: bool = False,
         load_releases: bool = False,
         load_external_ids: bool = False,
+        *,
+        for_update: bool = False,
     ) -> MediaItem | None:
         """Get media item by GUID with optional eager loading."""
         query = select(MediaItem).where(MediaItem.guid == guid)
+        if for_update:
+            query = query.with_for_update(of=MediaItem).execution_options(populate_existing=True)
         query = query.options(
             selectinload(MediaItem.genres),
             selectinload(MediaItem.platforms),
@@ -691,15 +710,26 @@ class MediaService:
         **kwargs: Any,
     ) -> MediaItem | None:
         """Update media item fields."""
-        media_item = await self.get_by_id(guid)
+        edits_metadata = "extra_data" in kwargs or not kwargs.keys().isdisjoint(BASE_FIELDS)
+        media_item = await self.get_by_id(guid, for_update=edits_metadata)
         if not media_item:
             return None
 
-        edit_description = "description" in kwargs and kwargs["description"] != media_item.description
+        changed = set()
+        if "extra_data" in kwargs:
+            # Saving an older launcher form must not clear newer field locks.
+            previous = load_extra_data(media_item)
+            data = dict(kwargs["extra_data"] or {})
+            for key in (*RESERVED_KEYS, *EXTRA_FIELDS.get(media_item.media_type, ())):
+                if key in previous:
+                    data[key] = previous[key]
+            kwargs["extra_data"] = data
         for key, value in kwargs.items():
-            if hasattr(media_item, key):
+            if hasattr(media_item, key) and getattr(media_item, key) != value:
                 setattr(media_item, key, value)
-        if edit_description:
+                changed.add(key)
+        edit_metadata_locks(media_item, changed)
+        if "description" in changed:
             self.mark_artist_description_edit(media_item)
 
         media_item.updated_at = datetime.now(UTC)
@@ -719,6 +749,11 @@ class MediaService:
 
     async def metadata_committed(self, item: MediaItem) -> None:
         """Index only committed state, including edits made in a larger transaction."""
+        from streamarr.infrastructure.messaging.redis_event import (
+            notify_metadata_updated,
+        )
+
+        await notify_metadata_updated(item.guid)
         await self._enqueue_reindex(item.guid, item.media_type)
 
     async def update_availability_status(

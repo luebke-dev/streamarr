@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker, worker_task
+from streamarr.infrastructure.messaging.redis_event import notify_metadata_updated
 from streamarr.integrations.tmdb.provider import TMDB
 
 # Unified media models
@@ -360,6 +361,8 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
     )
 
     metadata_plugin = None
+    refreshed_guid = None
+    refreshed = False
     try:
         guid = uuid.UUID(media_item_guid_str)
         async with sessionmanager.session() as db:
@@ -367,12 +370,14 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
             if not item:
                 logger.warning("Media item %s not found", guid)
                 return
-            if item.media_type == MediaType.GAMES and not any(
-                ref.provider == "igdb" for ref in item.external_ids
-            ):
-                await db.rollback()
-                await identify_games([guid], dry_run=False)
-                return
+            if item.media_type != MediaType.ARTISTS:
+                refreshed_guid = guid
+            if item.media_type == MediaType.GAMES:
+                if not any(ref.provider == "igdb" for ref in item.external_ids):
+                    await db.rollback()
+                    result = await identify_games([guid], dry_run=False)
+                    refreshed = bool(result["saved"])
+                    return
             if item.media_type == MediaType.ARTISTS:
                 from streamarr.modules.libraries.services.music_collection import (
                     children_changed,
@@ -393,7 +398,10 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
             if not metadata_plugin:
                 logger.warning("No metadata plugin for media item %s", guid)
                 return
-            await refresh_from_provider(db, item, metadata_plugin, provider)
+            refreshed = (
+                await refresh_from_provider(db, item, metadata_plugin, provider)
+                is not None
+            )
     except Exception as e:
         logger.error(
             "Failed to refresh metadata for media item %s: %s",
@@ -403,6 +411,8 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
         )
         raise
     finally:
+        if refreshed_guid is not None:
+            await notify_metadata_updated(refreshed_guid, success=refreshed)
         if metadata_plugin and hasattr(metadata_plugin, "close"):
             await metadata_plugin.close()
 
