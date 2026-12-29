@@ -429,9 +429,10 @@
           <MediaCastRow v-if="castMembers.length" :cast-members="castMembers" class="detail-cast" />
         </div>
 
-        <!-- Similar items row (movies + shows) -->
         <SimilarMediaRow
-          v-if="(isMovie || isShow) && mediaItem && mediaItem.guid"
+          v-if="
+            mediaItem?.guid && (isMovie || isShow || (isGame && !mediaItem.extra_data?.launcher))
+          "
           :item-guid="mediaItem.guid"
           :item-title="mediaItem.title"
         />
@@ -454,6 +455,13 @@
                 :value="mediaItem.min_age"
                 :save="saveMediaAge"
               />
+              <MediaProviderRepairPanel
+                :key="mediaItem.guid"
+                :media-item="mediaItem"
+                :is-game="isGame"
+                :is-song="isSong"
+                @media-updated="reloadMetadata()"
+              />
               <DescriptionJobs :item="mediaItem.guid" />
               <MediaAdminPanel
                 v-if="!isContainerType"
@@ -468,7 +476,6 @@
                 :searching-releases="searchingReleases"
                 :is-searching="isSearching"
                 :downloading-release-id="downloadingReleaseId"
-                :is-song="isSong"
                 :is-game="isGame"
                 @reprobe-all="reprobeAllFiles"
                 @reprobe="reprobeFile"
@@ -532,6 +539,7 @@ import RecommendationOptOut from 'src/features/library/details/RecommendationOpt
 import MediaActionButtons from 'src/features/library/details/MediaActionButtons.vue'
 import MediaMetaChips from 'src/features/library/details/MediaMetaChips.vue'
 import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
+import MediaProviderRepairPanel from 'src/features/admin/media/MediaProviderRepairPanel.vue'
 import MediaAdminPanel from 'src/features/admin/media/MediaAdminPanel.vue'
 import SimilarMediaRow from 'src/features/library/details/SimilarMediaRow.vue'
 import MediaCastRow from 'src/features/library/details/MediaCastRow.vue'
@@ -562,6 +570,7 @@ export default {
     MediaMetaChips,
     AgeRuleForm,
     MediaAdminPanel,
+    MediaProviderRepairPanel,
     SimilarMediaRow,
     MediaCastRow,
     MediaChildrenSection,
@@ -626,11 +635,15 @@ export default {
           type: 'warning',
           message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
         }),
-      onDiscographyRefresh: (ok) =>
+      onMetadataRefresh: (ok) => {
+        const artist = mediaItem.value?.media_type === 'ARTISTS'
+        const success = artist ? 'artist.updated' : 'metadataEditor.updated'
+        const failure = artist ? 'artist.refreshFailed' : 'mediaDetail.failedToRefreshMetadata'
         $q.notify({
           type: ok ? 'positive' : 'warning',
-          message: t(ok ? 'artist.updated' : 'artist.refreshFailed'),
-        }),
+          message: t(ok ? success : failure),
+        })
+      },
     })
     const error = computed(() => (errorKey.value ? t(errorKey.value) : null))
     const playQuery = ref({})
@@ -670,6 +683,7 @@ export default {
 
     const {
       refreshingMetadata,
+      reloadMetadata,
       searchingReleases,
       reprobingFiles,
       reprobingFileId,
@@ -841,9 +855,7 @@ export default {
     const canRateAge = computed(
       () => isGame.value || isMovie.value || isShow.value || isSeason.value || isEpisode.value,
     )
-    const showAdminTools = computed(
-      () => authStore.isSuperuser && (!isContainerType.value || canRateAge.value),
-    )
+    const showAdminTools = computed(() => authStore.isSuperuser)
     async function saveMediaAge(age) {
       const guid = mediaItem.value.guid
       const saved = await mediaService.setMediaAge(guid, age)
@@ -1151,6 +1163,7 @@ export default {
       favoriteMonitored,
       togglingFavorite,
       refreshingMetadata,
+      reloadMetadata,
       searchingReleases,
       authStore,
       mediaType,

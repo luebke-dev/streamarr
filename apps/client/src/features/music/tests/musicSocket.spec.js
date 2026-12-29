@@ -61,9 +61,12 @@ it('routes music additions only to the subscribed parent and stops on navigation
     expect(artist).toHaveBeenCalledTimes(2)
     socket.onmessage({ data: JSON.stringify({ event: 'download_updated', data }) })
     expect(artist).toHaveBeenLastCalledWith('download_updated', data)
+    socket.onmessage({ data: JSON.stringify({ event: 'metadata_updated', data }) })
+    expect(artist).toHaveBeenLastCalledWith('metadata_updated', data)
+    expect(album).not.toHaveBeenCalled()
     ws.unsubscribe('media_item', 'artist', artist)
     emit()
-    expect(artist).toHaveBeenCalledTimes(3)
+    expect(artist).toHaveBeenCalledTimes(4)
   } finally {
     ws.disconnect()
     vi.unstubAllGlobals()

@@ -17,14 +17,6 @@
     @delete-confirmed="$emit('delete-confirmed', $event)"
   />
 
-  <MediaProviderRepairPanel
-    :key="mediaItem.guid"
-    :is-game="isGame"
-    :media-item="mediaItem"
-    :is-song="isSong"
-    @media-updated="$emit('media-updated')"
-  />
-
   <MediaGameStreamingSettings
     v-if="isGame"
     :media-item="mediaItem"
@@ -60,7 +52,6 @@ import MediaMarkerEditor from 'src/features/admin/media/MediaMarkerEditor.vue'
 import MediaAdminFilesTable from 'src/features/admin/media/MediaFilesTable.vue'
 import MediaAdminReleasesTable from 'src/features/admin/media/MediaReleasesTable.vue'
 import MediaGameStreamingSettings from 'src/features/admin/media/MediaGameStreamingSettings.vue'
-import MediaProviderRepairPanel from 'src/features/admin/media/MediaProviderRepairPanel.vue'
 
 defineEmits([
   'reprobe-all',
@@ -109,7 +100,6 @@ defineProps({
     type: [String, Number],
     default: null,
   },
-  isSong: Boolean,
   isGame: Boolean,
 })
 </script>

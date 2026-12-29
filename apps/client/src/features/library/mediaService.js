@@ -121,20 +121,31 @@ export async function searchArtwork(guid, params) {
 
 export async function selectRemoteArtwork(guid, imageType, payload) {
   const response = await api.put(`/api/media/${guid}/images/${imageType}/remote`, payload)
-  invalidateMediaCache(guid)
+  await invalidateMediaCache(guid)
   return response.data
 }
 
 export async function uploadArtwork(guid, imageType, payload) {
   const response = await api.post(`/api/media/${guid}/images/${imageType}/upload`, payload)
-  invalidateMediaCache(guid)
+  await invalidateMediaCache(guid)
   return response.data
 }
 
-export async function setMediaAge(guid, age) {
-  const { data } = await api.put(`/api/media/${guid}/metadata/manual`, { min_age: age })
+export async function getEditableMetadata(guid, language) {
+  const { data } = await api.get(`/api/media/${guid}/metadata/manual`, {
+    params: language ? { language } : {},
+  })
+  return data
+}
+
+export async function updateManualMetadata(guid, changes) {
+  const { data } = await api.put(`/api/media/${guid}/metadata/manual`, changes)
   await invalidateMediaCache(guid)
   return data
+}
+
+export function setMediaAge(guid, age) {
+  return updateManualMetadata(guid, { min_age: age })
 }
 
 export async function searchIGDBMatches(guid, query) {

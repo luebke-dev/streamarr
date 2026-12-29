@@ -10,9 +10,10 @@ export function useMediaAdminActions({
   files,
   releases,
   downloads,
+  externalLinks,
   loadMediaItem,
   isSuperuser,
-  onDiscographyRefresh,
+  onMetadataRefresh,
 }) {
   const refreshingMetadata = ref(false)
   const searchingReleases = ref(false)
@@ -25,8 +26,8 @@ export function useMediaAdminActions({
   let releaseTimer
   let releaseSearch = 0
   const revisions = new Map()
-  let discography
-  let artistRead = 0
+  let pendingRefresh
+  let metadataRead = 0
 
   function guid() {
     return mediaItem.value?.guid
@@ -164,31 +165,36 @@ export function useMediaAdminActions({
     })
   }
 
-  function finishDiscography(request, success) {
-    if (!request || request !== discography || guid() !== request.id) return
+  function finishMetadataRefresh(request, success) {
+    if (!request || request !== pendingRefresh || guid() !== request.id) return
     timers.clear(request.timer)
-    discography = null
+    pendingRefresh = null
     refreshingMetadata.value = false
-    if (!request.automatic) onDiscographyRefresh?.(success)
+    if (!request.automatic) onMetadataRefresh?.(success)
   }
 
-  async function reloadArtist(updated) {
+  async function reloadMetadata(updated) {
     const id = guid()
-    if (!id || mediaItem.value.media_type !== 'ARTISTS') return
-    const request = discography
-    const revision = ++artistRead
-    if (updated === false) return finishDiscography(request, false)
+    if (!id) return
+    const request = pendingRefresh
+    const revision = ++metadataRead
+    if (updated === false) return finishMetadataRefresh(request, false)
     try {
       const item = await mediaService.reloadMediaItem(id)
-      if (revision !== artistRead || guid() !== id || item?.guid !== id) return
-      mediaItem.value = item
+      if (revision !== metadataRead || guid() !== id || item?.guid !== id) return
+      mediaItem.value = {
+        ...item,
+        files: mediaItem.value.files,
+        releases: mediaItem.value.releases,
+      }
+      if (externalLinks) externalLinks.value = item.external_links || []
       if (
         updated ||
         (item.last_metadata_updated_at && item.last_metadata_updated_at !== request?.previous)
       )
-        finishDiscography(request, true)
+        finishMetadataRefresh(request, true)
     } catch (error) {
-      logger.warn('Could not reload artist', error)
+      logger.warn('Could not reload metadata', error)
     }
   }
 
@@ -211,33 +217,26 @@ export function useMediaAdminActions({
   async function refreshMetadata(automatic = false) {
     if (!canMutateMedia() || refreshingMetadata.value) return
 
-    if (mediaItem.value.media_type !== 'ARTISTS') {
-      return changeMedia(mediaService.refreshMetadata, {
-        busy: refreshingMetadata,
-        onSuccess: () => timers.schedule(loadMediaItem, 2000),
-      })
-    }
-
     refreshingMetadata.value = true
     const request = { id: guid(), previous: mediaItem.value.last_metadata_updated_at, automatic }
-    discography = request
+    pendingRefresh = request
     try {
       await mediaService.refreshMetadata(request.id)
       // The socket normally completes this. Recheck after a lost event or
       // while offline, without remounting the page or restarting the job.
       const delays = [5000, 10000, 20000, 30000, 30000]
       const retry = () => {
-        if (request !== discography) return
-        if (!delays.length) return finishDiscography(request, false)
+        if (request !== pendingRefresh) return
+        if (!delays.length) return finishMetadataRefresh(request, false)
         request.timer = timers.schedule(async () => {
-          await reloadArtist()
+          await reloadMetadata()
           retry()
         }, delays.shift())
       }
       retry()
     } catch (error) {
-      logger.warn('Could not refresh artist', error)
-      finishDiscography(request, false)
+      logger.warn('Could not refresh metadata', error)
+      finishMetadataRefresh(request, false)
     }
   }
 
@@ -248,8 +247,8 @@ export function useMediaAdminActions({
     downloadingReleaseId.value = null
     reprobingFiles.value = false
     releaseSearch++
-    artistRead++
-    discography = null
+    metadataRead++
+    pendingRefresh = null
     refreshingMetadata.value = false
     revisions.clear()
     searchingReleases.value = false
@@ -277,7 +276,7 @@ export function useMediaAdminActions({
     deleteFile,
     refreshMetadata,
     ensureDiscography,
-    reloadArtist,
+    reloadMetadata,
     clearAdminTimers,
   }
 }

@@ -76,8 +76,7 @@ export function useDetailUpdates({ mediaItem, children, admin, onWatchError }) {
         (changes.reconnected && (artist || mediaItem.value.media_type === MediaTypes.ALBUMS))
       )
         scheduleChildren()
-      if (changes.artist || (changes.reconnected && artist))
-        void admin.reloadArtist(changes.discographyUpdated)
+      if (changes.metadata || changes.reconnected) void admin.reloadMetadata(changes.updated)
       if (changes.files) void admin.handleFilesUpdated()
       if (changes.releases) void admin.loadReleasesData()
       if (changes.downloads) void admin.loadDownloadsData()
@@ -86,10 +85,13 @@ export function useDetailUpdates({ mediaItem, children, admin, onWatchError }) {
 
     function receive(event, data) {
       if (!current()) return
-      if (event === 'children_updated') {
+      if (event === 'metadata_updated') {
+        dirty.metadata = true
+        if (typeof data?.success === 'boolean') dirty.updated = data.success
+      } else if (event === 'children_updated') {
         if (typeof data?.discography_updated === 'boolean') {
-          dirty.artist = true
-          dirty.discographyUpdated = data.discography_updated
+          dirty.metadata = true
+          dirty.updated = data.discography_updated
         } else dirty.children = true
       } else if (event === 'reconnected') {
         dirty.availability = true

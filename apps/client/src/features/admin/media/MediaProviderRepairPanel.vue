@@ -1,25 +1,52 @@
 <template>
-  <q-card flat bordered class="q-mt-xl">
-    <q-card-section>
-      <div class="text-h6 text-white">{{ $t('mediaDetail.providerRepairs') }}</div>
-    </q-card-section>
-    <q-tabs v-model="providerRepairTab" dense align="left" class="text-grey-4">
+  <q-card flat bordered class="q-mt-md">
+    <q-tabs
+      v-model="providerRepairTab"
+      dense
+      align="left"
+      class="text-grey-4"
+      active-color="primary"
+      no-caps
+      mobile-arrows
+    >
+      <q-tab
+        name="metadata"
+        icon="mdi-text-box-edit-outline"
+        :label="t('metadataEditor.heading')"
+      />
+      <q-tab name="artwork" icon="mdi-image-search" :label="$t('mediaDetail.artwork')" />
       <q-tab v-if="isGame" name="igdb" icon="mdi-gamepad-variant" label="IGDB" />
-      <q-tab v-else name="subtitles" icon="mdi-subtitles" :label="$t('mediaDetail.subtitles')" />
+      <q-tab
+        v-if="video"
+        name="subtitles"
+        icon="mdi-subtitles"
+        :label="$t('mediaDetail.subtitles')"
+      />
       <q-tab
         v-if="isSong"
         name="lyrics"
         icon="mdi-text-box-music-outline"
         :label="$t('mediaDetail.lyrics')"
       />
-      <q-tab name="artwork" icon="mdi-image-search" :label="$t('mediaDetail.artwork')" />
     </q-tabs>
     <q-separator dark />
-    <q-tab-panels v-model="providerRepairTab" animated class="bg-transparent text-white">
+    <q-card-section v-show="providerRepairTab === 'metadata'">
+      <MetadataFields
+        :item="mediaItem"
+        @media-updated="emit('media-updated')"
+        @edit-artwork="editArtwork"
+      />
+    </q-card-section>
+    <q-tab-panels
+      v-if="providerRepairTab !== 'metadata'"
+      v-model="providerRepairTab"
+      animated
+      class="bg-transparent text-white"
+    >
       <q-tab-panel v-if="isGame" name="igdb">
         <GameIdentification :item="mediaItem" @media-updated="emit('media-updated')" />
       </q-tab-panel>
-      <q-tab-panel v-else name="subtitles" class="q-gutter-md">
+      <q-tab-panel v-if="video" name="subtitles" class="q-gutter-md">
         <div class="row q-col-gutter-sm">
           <div class="col-12 col-sm-3">
             <q-input
@@ -133,9 +160,7 @@
                 text-color="white"
                 class="q-mt-xs"
               >
-                {{
-                  item.synced ? $t('mediaDetail.syncedLyrics') : $t('mediaDetail.plainLyrics')
-                }}
+                {{ item.synced ? $t('mediaDetail.syncedLyrics') : $t('mediaDetail.plainLyrics') }}
               </q-chip>
             </q-item-section>
             <q-item-section side>
@@ -243,8 +268,9 @@
 </template>
 
 <script setup>
-import { ref, toRef } from 'vue'
+import { computed, ref, toRef } from 'vue'
 import GameIdentification from './GameIdentification.vue'
+import MetadataFields from './MetadataFields.vue'
 import { useI18n } from 'vue-i18n'
 import { useMediaProviderRepair } from 'src/features/admin/media/useMediaProviderRepair'
 
@@ -260,7 +286,8 @@ const props = defineProps({
 const emit = defineEmits(['media-updated'])
 const { t } = useI18n()
 
-const providerRepairTab = ref(props.isGame ? 'igdb' : 'subtitles')
+const providerRepairTab = ref('metadata')
+const video = computed(() => ['MOVIES', 'EPISODES'].includes(props.mediaItem?.media_type))
 const {
   subtitleSearch,
   subtitleResults,
@@ -289,4 +316,11 @@ const {
   t,
   onMediaUpdated: () => emit('media-updated'),
 })
+
+function editArtwork(imageType) {
+  artworkSearch.value.imageType = imageType
+  artworkResults.value = []
+  artworkUploadFile.value = null
+  providerRepairTab.value = 'artwork'
+}
 </script>

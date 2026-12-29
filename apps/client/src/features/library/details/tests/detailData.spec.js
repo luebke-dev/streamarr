@@ -3,7 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { useDetailData } from '../useDetailData'
 import { getMediaItem, getMediaItemChildren, invalidateChildren } from '../../mediaApi'
-import { getMediaAvailability, getMediaDownloads, getMediaUserData } from '../../mediaService'
+import {
+  getMediaAvailability,
+  getMediaDownloads,
+  getMediaUserData,
+  reloadMediaItem,
+} from '../../mediaService'
 
 const socket = vi.hoisted(() => ({
   subscribe: vi.fn(),
@@ -22,6 +27,7 @@ vi.mock('src/features/library/mediaService', () => ({
   getMediaAvailability: vi.fn(),
   getMediaDownloads: vi.fn(),
   getMediaUserData: vi.fn(),
+  reloadMediaItem: vi.fn(),
 }))
 
 let wrapper
@@ -199,4 +205,31 @@ it('allows an explicit switch back to another edition and retains the actual lau
   await flushPromises()
   expect(detail.mediaItem.value.guid).toBe('standard')
   expect(getMediaAvailability).toHaveBeenLastCalledWith('standard')
+})
+
+it('receives the finished translation on the item channel even after a delayed provider read', async () => {
+  const item = {
+    guid: 'game',
+    media_type: 'GAMES',
+    description: 'Old',
+    files: [{ guid: 'original' }],
+  }
+  getMediaItem.mockResolvedValueOnce(item)
+  const detail = setup('game')
+  await flushPromises()
+  const [channel, id, receive] = socket.subscribe.mock.calls[0]
+  expect([channel, id]).toEqual(['media_item', 'game'])
+  const pending = Promise.withResolvers()
+  reloadMediaItem
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ ...item, description: 'Übersetzt', files: [] })
+  receive('metadata_updated', { success: true })
+  receive('metadata_updated', {})
+  await flushPromises()
+  expect(detail.mediaItem.value.description).toBe('Übersetzt')
+  pending.resolve({ ...item, description: 'English' })
+  await flushPromises()
+  expect(detail.mediaItem.value.description).toBe('Übersetzt')
+  expect(detail.mediaItem.value.files).toEqual(item.files)
+  expect(reloadMediaItem).toHaveBeenCalledTimes(2)
 })

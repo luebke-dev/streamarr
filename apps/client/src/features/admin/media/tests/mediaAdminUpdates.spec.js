@@ -18,7 +18,7 @@ vi.mock('src/features/library/mediaService', () => ({
 let wrapper
 function setup(isAdmin = true) {
   const mediaItem = ref({ guid: 'movie' })
-  const onDiscographyRefresh = vi.fn()
+  const onMetadataRefresh = vi.fn()
   const loadMediaItem = vi.fn()
   const releases = ref([])
   const files = ref([])
@@ -31,12 +31,12 @@ function setup(isAdmin = true) {
         releases,
         files,
         isSuperuser: ref(isAdmin),
-        onDiscographyRefresh,
+        onMetadataRefresh,
       })
       return () => null
     },
   })
-  return { actions, mediaItem, releases, files, onDiscographyRefresh, loadMediaItem }
+  return { actions, mediaItem, releases, files, onMetadataRefresh, loadMediaItem }
 }
 
 afterEach(() => {
@@ -81,20 +81,38 @@ const updated = {
 
 it('refreshes a missing discography once and cancels polling on a socket update', async () => {
   vi.useFakeTimers()
-  const { actions, mediaItem, onDiscographyRefresh } = setup()
+  const { actions, mediaItem, onMetadataRefresh } = setup()
   mediaItem.value = artist
   await actions.ensureDiscography()
   await actions.ensureDiscography()
   expect(mediaService.refreshMetadata).toHaveBeenCalledTimes(1)
   mediaService.reloadMediaItem.mockResolvedValue(updated)
-  await actions.reloadArtist(true)
+  await actions.reloadMetadata(true)
   await actions.ensureDiscography()
   await vi.advanceTimersByTimeAsync(100000)
   expect(mediaService.reloadMediaItem).toHaveBeenCalledTimes(1)
   expect(mediaService.refreshMetadata).toHaveBeenCalledTimes(1)
   expect(mediaItem.value).toEqual(updated)
   expect(actions.refreshingMetadata.value).toBe(false)
-  expect(onDiscographyRefresh).not.toHaveBeenCalled()
+  expect(onMetadataRefresh).not.toHaveBeenCalled()
+})
+
+it('waits for the IGDB result, preserves play targets and ignores late reloads', async () => {
+  vi.useFakeTimers()
+  const { actions, mediaItem, onMetadataRefresh, loadMediaItem } = setup()
+  const game = { guid: 'game', media_type: 'GAMES', files: [{ guid: 'rom' }] }
+  mediaItem.value = game
+  await actions.refreshMetadata()
+  await vi.advanceTimersByTimeAsync(2200)
+  expect(loadMediaItem).not.toHaveBeenCalled()
+  expect(actions.refreshingMetadata.value).toBe(true)
+  mediaService.reloadMediaItem.mockResolvedValue({ ...game, files: [], description: 'Updated' })
+  await actions.reloadMetadata(true)
+  expect(onMetadataRefresh).toHaveBeenCalledExactlyOnceWith(true)
+  expect(mediaItem.value.files).toEqual(game.files)
+  expect(mediaItem.value.description).toBe('Updated')
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(mediaService.reloadMediaItem).toHaveBeenCalledTimes(1)
 })
 
 it('does not request a metadata write without admin access', async () => {
@@ -107,26 +125,26 @@ it('does not request a metadata write without admin access', async () => {
 
 it('recovers a missed artist update and reports the manual refresh only once', async () => {
   vi.useFakeTimers()
-  const { actions, mediaItem, onDiscographyRefresh } = setup()
+  const { actions, mediaItem, onMetadataRefresh } = setup()
   mediaItem.value = artist
   mediaService.reloadMediaItem.mockResolvedValueOnce(artist).mockResolvedValue(updated)
   await actions.refreshMetadata()
   await vi.advanceTimersByTimeAsync(5000)
-  expect(onDiscographyRefresh).not.toHaveBeenCalled()
+  expect(onMetadataRefresh).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(100000)
-  expect(onDiscographyRefresh).toHaveBeenCalledExactlyOnceWith(true)
+  expect(onMetadataRefresh).toHaveBeenCalledExactlyOnceWith(true)
   expect(mediaService.reloadMediaItem).toHaveBeenCalledTimes(2)
   expect(mediaItem.value).toEqual(updated)
 })
 
 it('leaves the current discography intact if the worker has no trustworthy results', async () => {
   vi.useFakeTimers()
-  const { actions, mediaItem, onDiscographyRefresh } = setup()
+  const { actions, mediaItem, onMetadataRefresh } = setup()
   mediaItem.value = updated
   await actions.refreshMetadata()
-  await actions.reloadArtist(false)
+  await actions.reloadMetadata(false)
   await vi.advanceTimersByTimeAsync(100000)
-  expect(onDiscographyRefresh).toHaveBeenCalledExactlyOnceWith(false)
+  expect(onMetadataRefresh).toHaveBeenCalledExactlyOnceWith(false)
   expect(mediaService.reloadMediaItem).not.toHaveBeenCalled()
   expect(mediaItem.value).toEqual(updated)
 })
@@ -186,7 +204,7 @@ it('upgrades untyped MusicBrainz suggestions once and leaves classified groups a
     ...profile,
     extra_data: { release_groups: [{ ...release, secondary_types: [] }] },
   })
-  await actions.reloadArtist(true)
+  await actions.reloadMetadata(true)
   await actions.ensureDiscography()
   expect(mediaService.refreshMetadata).toHaveBeenCalledTimes(1)
 })

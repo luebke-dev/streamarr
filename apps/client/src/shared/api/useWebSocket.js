@@ -7,7 +7,11 @@
 
 import { ref, computed } from 'vue'
 import { getAccessToken, getServerUrl } from 'src/platform/authStorage'
-import { generateDeviceId, getDeviceInfo, getStoredDeviceId } from 'src/shared/session/deviceIdentity'
+import {
+  generateDeviceId,
+  getDeviceInfo,
+  getStoredDeviceId,
+} from 'src/shared/session/deviceIdentity'
 import { logger } from 'src/shared/utils/logger'
 
 // Connection states
@@ -257,7 +261,9 @@ function offReconnected(handler) {
  */
 function scheduleReconnect() {
   if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-    logger.error('[WebSocket] Max reconnect attempts reached — parking until network/visibility resumes')
+    logger.error(
+      '[WebSocket] Max reconnect attempts reached — parking until network/visibility resumes',
+    )
     registerResumeListeners()
     return
   }
@@ -294,7 +300,10 @@ function registerResumeListeners() {
   const resume = () => {
     // Only resume if we're still meant to be connected (have a token) and
     // aren't already re-establishing.
-    if (globalSocket?.readyState === WebSocket.OPEN || globalSocket?.readyState === WebSocket.CONNECTING) {
+    if (
+      globalSocket?.readyState === WebSocket.OPEN ||
+      globalSocket?.readyState === WebSocket.CONNECTING
+    ) {
       removeResumeListeners()
       return
     }
@@ -464,6 +473,7 @@ function send(message) {
 }
 
 const mediaEvents = new Set([
+  'metadata_updated',
   'releases_updated',
   'files_updated',
   'media_available',

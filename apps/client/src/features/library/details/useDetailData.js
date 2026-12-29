@@ -11,7 +11,7 @@ const parentFields = { load_files: false, load_releases: false, load_external_id
 
 export function useDetailData(
   guid,
-  { isSuperuser, onWatchError, onDiscographyRefresh, selectDefault },
+  { isSuperuser, onWatchError, onMetadataRefresh, selectDefault },
 ) {
   const loading = ref(false)
   const preview = ref(null)
@@ -42,9 +42,10 @@ export function useDetailData(
     files,
     releases,
     downloads,
+    externalLinks,
     loadMediaItem,
     isSuperuser,
-    onDiscographyRefresh,
+    onMetadataRefresh,
   })
   const updates = useDetailUpdates({ mediaItem, children, admin, onWatchError })
 
