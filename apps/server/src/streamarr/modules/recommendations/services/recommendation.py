@@ -15,15 +15,18 @@ Pipeline per (user, media_type):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import uuid
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import redis.asyncio as redis
+from redis.exceptions import RedisError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -64,7 +67,7 @@ DEFAULT_WEIGHTS = {
     "recency_bonus": 0.03,
 }
 
-TMDB_SIMILAR_CACHE_TTL = 7 * 24 * 3600  # 7 days
+SIMILAR_CACHE_TTL = 7 * 24 * 3600  # 7 days
 ONDEMAND_REBUILD_DEBOUNCE = 5 * 60  # 5 min
 
 # Map streamarr MediaType → (tmdb_segment, list_item_type)
@@ -154,22 +157,44 @@ class RecommendationService:
             self._tmdb = TmdbClient(api_key=api_key)
         return self._tmdb
 
+    async def _similar_cached(
+        self, source: str, fetch: Callable[[], Awaitable[list[str]]]
+    ) -> list[str]:
+        """Only provider IDs are shared. Access and availability are checked on each read."""
+        key = f"recs:external_similar:{source}"
+        try:
+            rds = await self._get_redis()
+            cached = await rds.get(key)
+            if cached:
+                ids = json.loads(cached)
+                if isinstance(ids, list) and all(isinstance(i, str) for i in ids):
+                    return ids
+        except (RedisError, ValueError):
+            logger.debug("Similarity cache unavailable for %s", source)
+
+        try:
+            ids = await fetch()
+        except Exception as exc:
+            logger.warning(
+                "Similar titles unavailable for %s (%s)", source, type(exc).__name__
+            )
+            return []
+        try:
+            await (await self._get_redis()).setex(
+                key, SIMILAR_CACHE_TTL, json.dumps(ids)
+            )
+        except RedisError:
+            logger.debug("Could not cache similar titles for %s", source)
+        return ids
+
     async def tmdb_similar_cached(
         self, tmdb_id: str, media_type_segment: str
     ) -> list[str]:
         """Fetch & cache TMDB similar + recommendations merged (max 40 ids)."""
-        rds = await self._get_redis()
-        key = f"recs:external_similar:tmdb:{media_type_segment}:{tmdb_id}"
-        cached = await rds.get(key)
-        if cached:
-            try:
-                return json.loads(cached)
-            except json.JSONDecodeError:
-                pass
 
-        tmdb = await self._get_tmdb()
-        ids: list[str] = []
-        try:
+        async def fetch() -> list[str]:
+            tmdb = await self._get_tmdb()
+            ids: list[str] = []
             if media_type_segment == "movie":
                 sim = await tmdb.get_movie_similar(tmdb_id) or {}
                 rec = await tmdb.get_movie_recommendations(tmdb_id) or {}
@@ -180,16 +205,27 @@ class RecommendationService:
                 for r in (page.get("results") or [])[:20]:
                     if r.get("id") and str(r["id"]) not in ids:
                         ids.append(str(r["id"]))
-        except Exception as e:
-            logger.warning(
-                "TMDB similar fetch failed for %s/%s: %s",
-                media_type_segment,
-                tmdb_id,
-                e,
-            )
+            return ids
 
-        await rds.setex(key, TMDB_SIMILAR_CACHE_TTL, json.dumps(ids))
-        return ids
+        return await self._similar_cached(f"tmdb:{media_type_segment}:{tmdb_id}", fetch)
+
+    async def igdb_similar_cached(self, igdb_id: str) -> list[str]:
+        from streamarr.modules.metadata.jobs.game_identification import configured_igdb
+
+        if not igdb_id.isdecimal():
+            return []
+
+        async def fetch() -> list[str]:
+            provider = await configured_igdb(self.db)
+            if provider is None:
+                raise ValueError("IGDB is not configured")
+            try:
+                async with asyncio.timeout(3):
+                    return await provider.get_similar_game_ids(int(igdb_id))
+            finally:
+                await provider.close()
+
+        return await self._similar_cached(f"igdb:game:{igdb_id}", fetch)
 
     # ------------------------------------------------------------------
     # Profile building
@@ -404,43 +440,46 @@ class RecommendationService:
         )
         return list(res.scalars().unique().all())
 
-    async def _tmdb_id_of(self, item: MediaItem) -> str | None:
+    async def _provider_id_of(self, item: MediaItem, provider: str) -> str | None:
         # external_ids may not be eager-loaded; look up explicitly.
         res = await self.db.execute(
             select(MediaExternalId.external_id).where(
                 MediaExternalId.media_item_guid == item.guid,
-                MediaExternalId.provider == "tmdb",
+                MediaExternalId.provider == provider,
             )
         )
         row = res.first()
         return row[0] if row else None
 
-    async def _owned_guids_from_tmdb_ids(
-        self, tmdb_ids: list[str], mt: str
+    async def _owned_guids_from_ids(
+        self, provider: str, ids: list[str], mt: str
     ) -> list[uuid.UUID]:
-        if not tmdb_ids:
+        if not ids:
             return []
         res = await self.db.execute(
             select(MediaExternalId.external_id, MediaExternalId.media_item_guid)
             .join(MediaItem, MediaItem.guid == MediaExternalId.media_item_guid)
             .where(
-                MediaExternalId.provider == "tmdb",
-                MediaExternalId.external_id.in_(tmdb_ids),
+                MediaExternalId.provider == provider,
+                MediaExternalId.external_id.in_(ids),
                 MediaItem.media_type == mt,
             )
         )
         by_id = dict(res.tuples().all())
-        return list(dict.fromkeys(by_id[key] for key in tmdb_ids if key in by_id))
+        return list(dict.fromkeys(by_id[key] for key in ids if key in by_id))
 
     async def retrieve_by_anchor(
         self, anchor: MediaItem, mt: str, limit: int = 100
     ) -> list[uuid.UUID]:
-        tmdb_id = await self._tmdb_id_of(anchor)
-        if not tmdb_id:
+        provider = "igdb" if mt == "GAMES" else "tmdb"
+        external_id = await self._provider_id_of(anchor, provider)
+        if not external_id:
             return []
-        segment = MEDIA_TYPE_MAP[mt][0]
-        ids = await self.tmdb_similar_cached(tmdb_id, segment)
-        owned = await self._owned_guids_from_tmdb_ids(ids[:40], mt)
+        if provider == "igdb":
+            ids = await self.igdb_similar_cached(external_id)
+        else:
+            ids = await self.tmdb_similar_cached(external_id, MEDIA_TYPE_MAP[mt][0])
+        owned = await self._owned_guids_from_ids(provider, ids[:40], mt)
         return owned[:limit]
 
     async def retrieve_content_based(
@@ -856,10 +895,20 @@ class RecommendationService:
         from streamarr.modules.media.services.media_access import catalog_limit
 
         mt = item.media_type.value
-        if mt not in MEDIA_TYPE_MAP:
+        if mt not in MEDIA_TYPE_MAP and mt != "GAMES":
             return []
         recommended = await self.retrieve_by_anchor(item, mt, limit=40)
         sources = await browse_sources(self.db, catalog_limit(user, permissions), mt)
+        if mt == "GAMES":
+            sources = sources.grouped(self.db).excluding(self.db, {item.guid})
+            recommended = list(
+                dict.fromkeys(
+                    family.editions[0].guid
+                    if (family := sources.editions.by_guid.get(guid))
+                    else guid
+                    for guid in recommended
+                )
+            )
         visible = await catalog_condition(self.db, user, permissions, sources=sources)
         genres = media_genre_table.c
         shared = (

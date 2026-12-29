@@ -310,6 +310,19 @@ class IGDB(TokenMetadataBase):
         result = await self._request("games", igdb_query)
         return result[0] if isinstance(result, list) and len(result) > 0 else {}
 
+    async def get_similar_game_ids(self, game_id: int) -> list[str]:
+        """Return IGDB's ordered references without importing any titles."""
+        game_id = int(game_id)
+        rows = await self.catalog_query(
+            "games", f"fields similar_games; where id = {game_id}; limit 1;"
+        )
+        if not rows or rows[0].get("id") != game_id:
+            return []
+        ids = rows[0].get("similar_games") or []
+        return list(dict.fromkeys(
+            str(i) for i in ids if type(i) is int and i > 0 and i != game_id
+        ))
+
     @staticmethod
     def _safe_limit(limit: int) -> int:
         return max(1, min(int(limit), 500))

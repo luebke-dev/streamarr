@@ -80,7 +80,7 @@ async def warm_external_similarity_cache() -> None:
             items = [row[0] for row in top.all()]
             svc = RecommendationService(db)
             for item in items:
-                tmdb_id = await svc._tmdb_id_of(item)
+                tmdb_id = await svc._provider_id_of(item, "tmdb")
                 if not tmdb_id:
                     continue
                 mt = item.media_type.value

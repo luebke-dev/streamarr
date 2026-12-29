@@ -622,6 +622,85 @@ async def test_similar_shows_need_a_watchable_or_downloadable_child(
     assert [row["title"] for row in response.json()] == ["Library"]
 
 
+async def test_similar_games_prefer_igdb_then_fill_with_available_genres(
+    client, db_session, user_headers, test_user, monkeypatch
+):
+    from streamarr.integrations.igdb.provider import IGDB
+    from streamarr.modules.media.models.media import MediaExternalId
+    from streamarr.modules.metadata.jobs import game_identification
+
+    test_user.parental_max_age = 12
+    genre = Genre(name="Puzzle")
+
+    def game(number, title, *, local=False, age=6, **kwargs):
+        entry = card(title, MediaType.GAMES, local=local, min_age=age, **kwargs)
+        db_session.add(
+            MediaExternalId(media_item=entry, provider="igdb", external_id=str(number))
+        )
+        return entry
+
+    anchor = game(1, "Anchor", genres=[genre])
+    game(2, "Same game", local=True, extra_data={"igdb_edition_of": "1"})
+    game(3, "Too old", local=True, age=18, genres=[genre])
+    game(4, "Unavailable", availability_status=AvailabilityStatus.DOWNLOADABLE)
+    game(5, "Base")
+    installed = game(6, "Version", local=True, extra_data={"igdb_edition_of": "5"})
+    first = game(7, "Offer")
+    offer(first, "Offer.PC.Game")
+    game(8, "By genre", genres=[genre], local=True)
+    await db_session.commit()
+
+    provider = IGDB("id", "secret", client=AsyncMock())
+    provider.catalog_query = AsyncMock(
+        return_value=[{"id": 1, "similar_games": [3, 4, 2, 1, 9999, 7, 5, 6, 7]}]
+    )
+    provider.close = AsyncMock()
+    monkeypatch.setattr(
+        game_identification, "configured_igdb", AsyncMock(return_value=provider)
+    )
+    url = f"/api/media/{anchor.guid}/similar"
+    response = await client.get(url, headers=user_headers, params={"limit": 3})
+    assert response.status_code == 200, response.text
+    assert [(row["title"], row["availability_status"]) for row in response.json()] == [
+        ("Offer", "downloadable"),
+        ("Base", "available"),
+        ("By genre", "available"),
+    ]
+    assert response.json()[1]["guid"] == str(installed.guid)
+    await ListService(db_session).set_recommendation_hidden(test_user.guid, first, True)
+    response = await client.get(url, headers=user_headers, params={"limit": 2})
+    assert [row["title"] for row in response.json()] == ["Base", "By genre"]
+    provider.catalog_query.assert_awaited_once_with(
+        "games", "fields similar_games; where id = 1; limit 1;"
+    )
+    provider.close.assert_awaited_once()
+
+
+async def test_similar_games_fall_back_when_provider_fails(
+    client, db_session, user_headers, monkeypatch
+):
+    from streamarr.modules.media.models.media import MediaExternalId
+    from streamarr.modules.metadata.jobs import game_identification
+
+    genre = Genre(name="Arcade")
+    anchor = card("Source", MediaType.GAMES, genres=[genre])
+    db_session.add(
+        MediaExternalId(media_item=anchor, provider="igdb", external_id="123")
+    )
+    db_session.add(card("Available", MediaType.GAMES, genres=[genre], local=True))
+    await db_session.commit()
+    provider = AsyncMock()
+    provider.get_similar_game_ids.side_effect = TimeoutError
+    monkeypatch.setattr(
+        game_identification, "configured_igdb", AsyncMock(return_value=provider)
+    )
+    response = await client.get(
+        f"/api/media/{anchor.guid}/similar", headers=user_headers
+    )
+    assert [row["title"] for row in response.json()] == ["Available"]
+    provider.close.assert_awaited_once()
+
+
 async def test_game_rows_use_enabled_platforms_and_store_bindings(db_session):
     from streamarr.modules.gaming.models.container_profile import ContainerProfile
     from streamarr.modules.settings.services.store import SettingsService
