@@ -50,6 +50,7 @@ from streamarr.modules.libraries.types import (
 from streamarr.modules.libraries.types.book_formats import (
     ALL_EXTENSIONS as BOOK_EXTENSIONS,
 )
+from streamarr.modules.libraries.types.video_helpers import is_import_video
 from streamarr.modules.media.models.media import (
     DOWNLOAD_LINK_TYPES,
     MediaFile,
@@ -449,27 +450,7 @@ class DownloadService:
             await promote_existing(client, job_id, priority)
         return updated
 
-    VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}
-
-    def is_valid_video_file(self, file_path: Path) -> bool:
-        """Check if a file is a valid video file.
-
-        Args:
-            file_path: Path to the file
-
-        Returns:
-            True if valid video file, False otherwise
-        """
-        if not file_path.is_file():
-            return False
-
-        if file_path.suffix.lower() not in self.VIDEO_EXTENSIONS:
-            return False
-
-        if "sample" in file_path.name.lower():
-            return False
-
-        return True
+    is_valid_video_file = staticmethod(is_import_video)
 
     def is_valid_audio_file(self, file_path: Path) -> bool:
         """Check if a file is a valid audio file."""
@@ -1060,7 +1041,7 @@ class DownloadService:
         def single_file() -> list[Path] | None:
             if not folder.is_file():
                 return None
-            if nested and (folder.is_symlink() or not self.is_valid_media_file(folder, media_type)):
+            if folder.is_symlink() or not self.is_valid_media_file(folder, media_type):
                 return []
             return [folder]
 
@@ -1076,7 +1057,7 @@ class DownloadService:
                 files = [
                     path for path in candidates
                     if (not whitelist or path.relative_to(folder) in whitelist)
-                    and (not nested or not path.is_symlink()) and path.is_file()
+                    and not path.is_symlink() and path.is_file()
                 ]
                 media = [path for path in files if self.is_valid_media_file(path, media_type)]
                 if books and not media:

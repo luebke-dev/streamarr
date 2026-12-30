@@ -58,3 +58,8 @@ def valid_video_file(path: Path, minimum_mib: int) -> bool:
     except OSError:
         return False
     return stat.S_ISREG(info.st_mode) and info.st_size >= minimum_mib * 1024 * 1024
+
+
+def is_import_video(path: Path) -> bool:
+    """Importers probe duration separately and skip sample files of any size."""
+    return "sample" not in path.name.lower() and valid_video_file(path, minimum_mib=0)

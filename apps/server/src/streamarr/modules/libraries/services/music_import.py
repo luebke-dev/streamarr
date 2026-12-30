@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import stat
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -23,16 +21,12 @@ from streamarr.modules.computing.services.media_probe import (
 )
 from streamarr.modules.downloads.album_scope import is_album_offer, record_album_result
 from streamarr.modules.downloads.services.download_status import AUDIO_MATCH_REVIEW
-from streamarr.modules.libraries.services.library_paths import (
-    place,
-    safe_library_child_path,
-)
+from streamarr.modules.libraries.services.library_placement import promote_file
 from streamarr.modules.libraries.services.music_collection import (
     MusicCollection,
     children_changed,
 )
 from streamarr.modules.libraries.types import get_plugin_instance
-from streamarr.modules.libraries.types.base import get_import_mode
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
@@ -380,58 +374,22 @@ def _part(text):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text or "").strip(". ")[:120] or "_"
 
 
-def _place_track(root, artist, album, song, src, link):
-    if src.is_symlink() or not src.is_file():
-        raise ValueError("Source unavailable")
-    if src.resolve().is_relative_to(root.resolve()):
-        return src
-    prefix = f"{disc_number(song)}-" if disc_number(song) > 1 else ""
-    if song.sequence_number:
-        prefix += f"{song.sequence_number:02d} - "
-    filename = f"{prefix}{_part(song.title)}{src.suffix}"
-    dest = safe_library_child_path(root, _part(artist), _part(album), filename)
-    if dest is None:
-        raise ValueError("Refused to write outside the library")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    return place(src, dest, link)
-
-
 async def promote_track(db, plugin, media_file):
-    from streamarr.modules.libraries.services.library import LibraryService
-
     song = await db.get(MediaItem, media_file.media_item_guid)
     if not song or song.media_type != MediaType.SONGS:
         return {"success": False, "error": "Missing song"}
     album = await _parent(db, song)
     artist = await _parent(db, album)
-    library = await LibraryService(db).get_library_by_type(plugin.get_library_type())
-    root = Path(
-        library.path if library and library.path else await plugin.get_default_path()
+    artist_name = artist.title if artist else song.description or "Unknown Artist"
+    album_name = album.title if album else "Unknown Album"
+    disc = disc_number(song)
+    prefix = f"{disc}-" if disc > 1 else ""
+    if song.sequence_number:
+        prefix += f"{song.sequence_number:02d} - "
+    return await promote_file(
+        db,
+        plugin,
+        media_file,
+        (_part(artist_name), _part(album_name)),
+        f"{prefix}{_part(song.title)}",
     )
-    src = Path(media_file.file_path)
-    try:
-        dest = await asyncio.to_thread(
-            _place_track,
-            root,
-            artist.title if artist else song.description or "Unknown Artist",
-            album.title if album else "Unknown Album",
-            song,
-            src,
-            await get_import_mode(db) == "hardlink",
-        )
-    except (ValueError, OSError) as exc:
-        logger.warning(
-            "Keeping original music file after placement failed (%s)",
-            type(exc).__name__,
-        )
-        return {"success": False, "error": "Cannot place track in the library"}
-    if src == dest:
-        return {"success": True, "already_in_library": True}
-    media_file.file_path = str(dest)
-    media_file.file_name = dest.name
-    media_file.imported_at = datetime.now(UTC)
-    media_file.library_root = str(root)
-    if library:
-        media_file.library_guid = library.guid
-    await db.commit()
-    return {"success": True, "file_path": str(dest)}

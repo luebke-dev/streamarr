@@ -1,20 +1,13 @@
 """Movie library plugin."""
 
 import asyncio
-import json
-import logging
 import os
 import re
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
-from streamarr.modules.libraries.services.library_paths import (
-    library_file_stats,
-    place,
-    safe_library_child_path,
-)
+from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.services.video_import import import_video
 from streamarr.modules.libraries.types.base import naming_fields
 from streamarr.modules.libraries.types.video import VideoLibrary
@@ -26,8 +19,6 @@ from streamarr.modules.metadata.providers.local import (
     clean_provider_ids,
     provider_ids_from_name,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class MovieLibraryPlugin(VideoLibrary):
@@ -411,89 +402,11 @@ class MovieLibraryPlugin(VideoLibrary):
         return result
 
     async def promote_to_library(self, media_file, db) -> dict[str, Any]:
-        """Copy an already-registered rclone-backed file into /library.
-
-        Called when a movie gets favorited so the file survives remote-side
-        retention. No-op if the media_file already lives under /library.
-        """
         from streamarr.modules.media.models.media import MediaItem
 
-        src = Path(media_file.file_path)
-        # The configured library path is the truth; get_default_path() only knows
-        # the built-in /library/... default and would write next to the real
-        # library on an instance that mounts its media elsewhere.
-        from streamarr.modules.libraries.services.library import LibraryService
-
-        library = await LibraryService(db).get_library_by_type(self.get_library_type())
-        library_path = (
-            library.path if library is not None and library.path
-            else await self.get_default_path()
-        )
-        if str(src).startswith(library_path):
-            return {"success": True, "already_in_library": True}
-        if not await asyncio.to_thread(src.exists):
-            return {"success": False, "error": f"Source missing: {src}"}
-
-        media_item = await db.get(MediaItem, media_file.media_item_guid)
-        if not media_item:
+        movie = await db.get(MediaItem, media_file.media_item_guid)
+        if not movie:
             return {"success": False, "error": "Media item not found"}
-
-        await db.refresh(media_item, attribute_names=["external_ids"])
-        tmdb_id = imdb_id = None
-        for ext in media_item.external_ids:
-            if ext.provider == "tmdb":
-                tmdb_id = ext.external_id
-            elif ext.provider == "imdb":
-                imdb_id = ext.external_id
-
-        movie_info = {
-            "title": media_item.title,
-            "year": media_item.release_date.year if media_item.release_date else None,
-            "tmdb_id": tmdb_id, "imdb_id": imdb_id,
-        }
-        movie_folder = await self.suggest_folder_name(
-            media_info=movie_info, tmdb_id=tmdb_id, imdb_id=imdb_id, db=db,
-        )
-
-        folder = safe_library_child_path(library_path, movie_folder)
-        if folder is None:
-            logger.error(
-                "promote_to_library: rejected path-escape attempt %s (library=%s)",
-                movie_folder, library_path,
-            )
-            return {"success": False, "error": "Refused to write outside library root"}
-        folder.mkdir(parents=True, exist_ok=True)
-
-        probe_data = json.loads(media_file.probe_data) if media_file.probe_data else None
-        new_name = await self.suggest_file_name(
-            media_info=movie_info, probe_data=probe_data, release_group=None, db=db,
-        )
-        dest = safe_library_child_path(folder, f"{new_name}{src.suffix}")
-        if dest is None:
-            logger.error(
-                "promote_to_library: rejected file path-escape %s (library=%s)",
-                new_name, library_path,
-            )
-            return {"success": False, "error": "Refused to write outside library root"}
-        # Copy to a temp name and rename atomically. A scan that runs during the
-        # copy would otherwise see a half-written file at the final path, record
-        # its partial size (a 3.1 GB film logged as 478 MB) and, before the
-        # path guard, even register a second row for it.
-        from streamarr.modules.libraries.types.base import get_import_mode
-
-        dest = await asyncio.to_thread(
-            place, src, dest, await get_import_mode(db) == "hardlink"
-        )
-        logger.info("Promoted movie to library: %s -> %s", src, dest)
-
-        media_file.file_path = str(dest)
-        media_file.file_name = dest.name
-        # Record where the file now lives. Without these the row looks like a
-        # download that was never imported (imported_at NULL) and the library
-        # reconciler cannot attribute it to a library root.
-        media_file.imported_at = datetime.now(UTC)
-        media_file.library_root = library_path
-        if library is not None:
-            media_file.library_guid = library.guid
-        await db.commit()
-        return {"success": True, "file_path": str(dest)}
+        await db.refresh(movie, attribute_names=["external_ids"])
+        folder, info = await self._video_folder(db, movie)
+        return await self._place_video(db, media_file, (folder,), info)

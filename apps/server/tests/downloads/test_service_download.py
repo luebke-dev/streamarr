@@ -141,7 +141,7 @@ class TestHandleCompletedDownload:
         assert result["success"] is False
 
     @pytest.mark.asyncio
-    async def test_successful_import(self, db_session: AsyncSession):
+    async def test_successful_import(self, db_session: AsyncSession, tmp_path):
         """Successful import marks as imported and fires hooks."""
         svc = DownloadService(db_session)
         download = _make_download()
@@ -160,15 +160,7 @@ class TestHandleCompletedDownload:
         mock_release_link.release = mock_release
         download.media_release_link = mock_release_link
 
-        mock_file = MagicMock(spec=Path)
-        mock_file.is_file.return_value = True
-        mock_file.suffix = ".mkv"
-        mock_file.name = "movie.mkv"
-
-        mock_folder = MagicMock()
-        mock_folder.exists.return_value = True
-        mock_folder.is_file.return_value = False
-        mock_folder.iterdir.return_value = [mock_file]
+        (tmp_path / "movie.mkv").write_bytes(b"fixture")
 
         mock_plugin = MagicMock()
         mock_plugin.handle_completed_download = AsyncMock(return_value={
@@ -179,28 +171,18 @@ class TestHandleCompletedDownload:
         mock_client = MagicMock()
         mock_client.remove = AsyncMock()
 
-        def mock_path(value):
-            if value == "/downloads/test":
-                return mock_folder
-            return Path(value)
-
         with (
             patch.object(svc, "get_by_external_id", return_value=download),
             patch.object(db_session, "get", return_value=downloader),
             patch.object(svc, "get_downloader_client", return_value=mock_client),
             patch.object(db_session, "scalar", return_value=download),
             patch.object(svc, "mark_as_imported", new_callable=AsyncMock),
-            patch.object(svc, "is_valid_media_file", return_value=True),
-            patch(
-                "streamarr.modules.downloads.services.download.Path",
-                side_effect=mock_path,
-            ),
             patch(
                 "streamarr.modules.downloads.services.download.get_plugin_for_media_type",
                 return_value=mock_plugin,
             ),
         ):
-            result = await svc.handle_completed_download("ext-123", "/downloads/test")
+            result = await svc.handle_completed_download("ext-123", str(tmp_path))
 
         assert result["success"] is True
 
@@ -317,3 +299,24 @@ class TestIsValidMediaFile:
         f.write_bytes(b"data")
         with patch("streamarr.modules.downloads.services.download.get_library_type_for_media_item_type", return_value="MOVIES"):
             assert svc.is_valid_media_file(f, "MOVIES") is True
+
+
+@pytest.mark.parametrize("kind", ["MOVIES", "EPISODES"])
+async def test_video_imports_use_scanner_formats_and_reject_samples(kind, tmp_path):
+    from streamarr.modules.libraries.types.video_helpers import VIDEO_EXTENSIONS
+    from streamarr.modules.media.services.media import MediaService
+
+    service = DownloadService(MagicMock())
+    videos = {tmp_path / f"clip{ext.upper()}" for ext in VIDEO_EXTENSIONS}
+    ignored = {tmp_path / "clip.sample.m4v", tmp_path / "notes.txt"}
+    for path in videos | ignored:
+        path.write_bytes(b"fixture")
+        assert service.is_valid_video_file(path) == (path in videos)
+        assert MediaService.is_valid_video_file(path) == (path in videos)
+        assert await service._completed_files(path, kind, []) == (
+            [path] if path in videos else []
+        )
+    assert set(await service._completed_files(tmp_path, kind, [])) == videos
+    assert await service._completed_files(tmp_path, kind, ["clip.WEBM"]) == [
+        tmp_path / "clip.WEBM"
+    ]

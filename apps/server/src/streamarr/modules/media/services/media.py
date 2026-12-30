@@ -18,6 +18,7 @@ from streamarr.infrastructure.storage import hls
 from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.libraries.types import get_plugin_for_media_type
 from streamarr.modules.libraries.types.categories import plugin_key_for
+from streamarr.modules.libraries.types.video_helpers import is_import_video
 from streamarr.modules.media.models.media import (
     INDEXED_MEDIA_TYPES,
     AvailabilityStatus,
@@ -947,23 +948,7 @@ class MediaService:
 
     # ==================== FILE VALIDATION ====================
 
-    @staticmethod
-    def is_valid_video_file(f: Path) -> bool:
-        """Check if a path points to a valid video file for import.
-
-        Args:
-            f: Path object representing the file
-
-        Returns:
-            True if the file is a valid video file, False otherwise
-        """
-        if not f.is_file():
-            return False
-        if f.suffix.lower() not in {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}:
-            return False
-        if "sample" in f.name.lower():
-            return False
-        return True
+    is_valid_video_file = staticmethod(is_import_video)
 
     # ==================== RELEASE SELECTION ====================
 

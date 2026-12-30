@@ -7,9 +7,11 @@ stored, no quality profile could match, and no episode was ever grabbed - by RSS
 by the reconcile sweep or by hand.
 """
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.services.release_search import ReleaseSearchService
@@ -162,6 +164,55 @@ class TestRssAnnouncedEpisode:
 
 
 class TestPromotionRecordsProvenance:
+    @pytest.mark.parametrize("kind", ["MOVIES", "SHOWS", "MUSIC"])
+    async def test_promotion_uses_real_directories(self, kind, db_session, tmp_path):
+        from pathlib import Path
+
+        from streamarr.modules.libraries.models.library import Library
+        from streamarr.modules.libraries.types import get_plugin_instance
+        from streamarr.modules.media.models.media import MediaFile
+
+        root = tmp_path / "library"
+        root.mkdir()
+        sibling = tmp_path / "library-downloads"
+        sibling.mkdir()
+        db_session.add(Library(
+            guid=uuid.uuid4(), name=kind, type=kind, plugin_id=kind.lower(),
+            path=str(root), enabled=True, created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+        ))
+        if kind == "SHOWS":
+            _, _, item = await _show_tree(db_session)
+        else:
+            item = MediaItem(
+                title="Demo", media_type=MediaType.MOVIES if kind == "MOVIES" else MediaType.SONGS
+            )
+            db_session.add(item)
+            await db_session.flush()
+
+        plugin = get_plugin_instance(kind)
+        source = sibling / ("demo.flac" if kind == "MUSIC" else "demo.mkv")
+        source.write_bytes(b"fixture")
+        file = MediaFile(
+            guid=uuid.uuid4(), media_item_guid=item.guid,
+            file_path=str(source), file_name=source.name, file_size=7,
+        )
+        db_session.add(file)
+        await db_session.commit()
+        result = await plugin.promote_to_library(file, db_session)
+        assert result["success"], result
+        target = Path(file.file_path)
+        assert root in target.parents
+        assert await asyncio.to_thread(target.read_bytes) == b"fixture"
+        assert (await plugin.promote_to_library(file, db_session))["already_in_library"]
+        assert file.file_path == str(target)
+
+        symlink = root / source.name
+        symlink.symlink_to(source)
+        file.file_path = str(symlink)
+        assert not (await plugin.promote_to_library(file, db_session))["success"]
+        assert file.file_path == str(symlink)
+        assert source.read_bytes() == b"fixture"
+
     async def test_promote_special_matches_naming_preview(self, db_session: AsyncSession, tmp_path):
         from streamarr.modules.libraries.models.library import Library
         from streamarr.modules.libraries.types.shows import ShowLibraryPlugin

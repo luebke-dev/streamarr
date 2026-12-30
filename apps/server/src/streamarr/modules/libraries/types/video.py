@@ -4,12 +4,15 @@ import asyncio
 from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.libraries.services.library_placement import promote_file
 from streamarr.modules.libraries.types.base import LibraryBase, probe_video_file
 from streamarr.modules.libraries.types.video_helpers import (
     VIDEO_EXTENSIONS,
     scan_video_files,
 )
 from streamarr.modules.libraries.types.video_scoring import video_score
+from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.shared.extra_data import load_json_object
 
 
 class VideoLibrary(LibraryBase):
@@ -72,3 +75,31 @@ class VideoLibrary(LibraryBase):
             metadata.get("video_codec", "").lower(),
             metadata.get("audio_codecs", []),
         )
+
+    async def _video_folder(self, db, item: MediaItem) -> tuple[str, dict[str, Any]]:
+        ids = {ext.provider: ext.external_id for ext in item.external_ids}
+        info = {
+            "title": item.title,
+            "year": item.release_date.year if item.release_date else None,
+            "tmdb_id": ids.get("tmdb"),
+            "imdb_id": ids.get("imdb"),
+            "tvdb_id": ids.get("tvdb"),
+        }
+        folder = await self.suggest_folder_name(
+            media_info=info,
+            tmdb_id=ids.get("tmdb"),
+            imdb_id=ids.get("imdb"),
+            db=db,
+        )
+        return folder, info
+
+    async def _place_video(
+        self, db, media_file: MediaFile, folders: tuple[str, ...], info: dict[str, Any]
+    ) -> dict[str, Any]:
+        stem = await self.suggest_file_name(
+            media_info=info,
+            probe_data=load_json_object(media_file.probe_data) or None,
+            release_group=None,
+            db=db,
+        )
+        return await promote_file(db, self, media_file, folders, stem)
