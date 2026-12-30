@@ -1,12 +1,11 @@
 import { useRouter } from 'vue-router'
 import { usePartyStore } from 'src/features/parties/party'
-import { getShowResume } from 'src/features/playback/progress/historyApi'
-import { getMediaItemChildren } from 'src/features/library/mediaApi'
+import { localMediaGuid } from 'src/features/library/useMediaTypeMapping'
+import { getMediaAvailability } from 'src/features/library/mediaService'
 import { logger } from 'src/shared/utils/logger'
 import {
   getItemType,
   getMediaImageUrl,
-  libraryForType,
   playbackTypeFor,
 } from 'src/shared/composables/useMediaFormatters'
 import { musicPerformer } from 'src/features/music/musicTracks'
@@ -23,28 +22,30 @@ export function useMediaSection() {
   return { getItemType, getPosterUrl, getItemSubtitle }
 }
 
+// Both the hero and the controller shortcut must offer the same actions.
+export function rowPlayback(item) {
+  if (!localMediaGuid(item)) return null
+  const type = playbackTypeFor(getItemType(item, null), null)
+  if (type === 'game' && item.availability_status !== 'available') return null
+  if (type === 'episode' && !/^episodes?$/i.test(item.media_type || item.type)) return 'show'
+  return type
+}
+
 export function useMediaRowActions() {
   const router = useRouter()
 
   function navigateToItem(guidOrItem) {
-    const guid =
-      typeof guidOrItem === 'string'
-        ? guidOrItem
-        : guidOrItem.guid || (guidOrItem.in_library && guidOrItem.id)
-    if (!guid) return
-    router.push(`/media/${guid}`)
+    const guid = typeof guidOrItem === 'string' ? guidOrItem : localMediaGuid(guidOrItem)
+    if (guid) return router.push('/media/' + guid)
   }
 
   async function playItem(item) {
-    if (!item || !item.guid) return
+    const type = rowPlayback(item)
+    if (!type) return navigateToItem(item)
+    const guid = localMediaGuid(item)
+    if (!item.guid) item = { ...item, guid }
 
-    if (/^episodes?$/i.test(item.media_type || item.type)) {
-      router.push('/play/' + item.guid + '?type=episode')
-      return
-    }
-    const type = getItemType(item)
-
-    if (libraryForType(type) === 'MUSIC') {
+    if (type === 'music') {
       try {
         const { playLibraryMusic } = await import('src/features/music/musicPlayback')
         if (!(await playLibraryMusic(item))) navigateToItem(item)
@@ -57,39 +58,23 @@ export function useMediaRowActions() {
 
     if (type === 'show') {
       try {
-        const resumeData = await getShowResume(item.guid)
-        if (resumeData?.episode?.guid) {
-          router.push(`/play/${resumeData.episode.guid}?type=episode`)
-          return
-        }
-      } catch {
-        // fallback below
+        const { status, target_guid } = await getMediaAvailability(guid)
+        if (
+          target_guid &&
+          ['available', 'downloading', 'downloadable', 'searching'].includes(status)
+        )
+          return router.push('/play/' + target_guid + '?type=episode')
+      } catch (error) {
+        logger.warn('Unable to resolve next episode', error)
       }
-
-      try {
-        const seasons = (await getMediaItemChildren(item.guid, true)) || []
-        if (seasons.length === 0) {
-          return
-        }
-        const firstSeason = seasons.find((s) => s.sequence_number === 1) || seasons[0]
-        const episodes = (await getMediaItemChildren(firstSeason.guid, true)) || []
-        if (episodes.length === 0) {
-          return
-        }
-        const firstEpisode = episodes.find((e) => e.sequence_number === 1) || episodes[0]
-        router.push(`/play/${firstEpisode.guid}?type=episode`)
-      } catch (err) {
-        logger.error('Error starting show playback:', err)
-      }
-      return
+      return navigateToItem(item)
     }
 
     if (type === 'game') {
       const target = usePartyStore().selectGame(item)
       if (target) return router.push(target)
     }
-    const playType = playbackTypeFor(type)
-    router.push(`/play/${item.guid}?type=${playType}`)
+    return router.push('/play/' + guid + '?type=' + type)
   }
 
   return { navigateToItem, playItem }

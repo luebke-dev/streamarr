@@ -1,12 +1,12 @@
 import { api } from 'src/shared/api/client'
-import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
+import { localMediaGuid, useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import { getMediaItem, invalidateMediaCache } from 'src/features/library/mediaApi'
 
 /** Resolve an explicit selection from search or an artist's discography. */
 export async function resolveMediaSelection(item) {
-  if (item?.guid) return item.guid
-  if (item?.in_library && item.id) return item.id
+  const guid = localMediaGuid(item)
+  if (guid) return guid
   const key = ['openlibrary_id', 'igdb_id', 'musicbrainz_id', 'tmdb_id'].find(
     (field) => item?.[field],
   )

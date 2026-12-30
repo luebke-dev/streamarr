@@ -34,7 +34,7 @@
               :couch-id="String(item.guid || getResultKey(item))"
               :aria-current="currentGuid && item.guid === currentGuid ? 'page' : undefined"
               :friend-watchers="item.friend_watchers"
-              :data-tv-play="playableId(item) ? '' : undefined"
+              :data-tv-play="rowPlayback(item) ? '' : undefined"
               @tv-play="play(item)"
               :image-url="getPosterUrl(item)"
               :rating="item.rating"
@@ -80,10 +80,10 @@ import { Screen } from 'quasar'
 import { controllerReturnTarget } from 'src/shared/navigation/useCouchMode'
 import PosterCaption from 'src/features/library/artwork/PosterCaption.vue'
 import PosterCard from 'src/features/library/artwork/PosterCard.vue'
-import { useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
-import { useMediaSection } from 'src/features/library/home/useMediaSection'
+import { localMediaGuid, useMediaTypeMapping } from 'src/features/library/useMediaTypeMapping'
+import { rowPlayback, useMediaSection } from 'src/features/library/home/useMediaSection'
 import { buildSearchQueryParams } from 'src/features/library/home/useSectionData'
-import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaFormatters'
+import { isSquarePoster } from 'src/shared/composables/useMediaFormatters'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -127,21 +127,9 @@ function revealAhead({ currentTarget: row }) {
   scrolledPast.value = Math.max(scrolledPast.value, first)
 }
 
-function playableId(item) {
-  const guid = item.guid || (item.in_library && item.id)
-  if (!guid) return
-  const type = (item.media_type || item.type || '').toUpperCase()
-  if (['GAME', 'GAMES'].includes(type) && item.availability_status !== 'available') return
-  if (
-    libraryForType(type) !== 'MUSIC' &&
-    !['GAME', 'GAMES', 'MOVIE', 'MOVIES', 'SHOW', 'SHOWS', 'EPISODE', 'EPISODES'].includes(type)
-  )
-    return
-  return guid
-}
 function play(item) {
-  const guid = playableId(item)
-  if (guid) emit('play-item', item.guid ? item : { ...item, guid })
+  if (rowPlayback(item))
+    emit('play-item', item.guid ? item : { ...item, guid: localMediaGuid(item) })
 }
 
 const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()

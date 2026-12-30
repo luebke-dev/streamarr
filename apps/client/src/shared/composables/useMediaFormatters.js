@@ -341,15 +341,11 @@ export function formatEpisodeTitle({
 // Media item type detection
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Normalize a media type string to a singular lowercase form.
- * @param {object} item - Media item with media_type or type field
- * @returns {string} 'movie' | 'show' | 'game' | 'music' | 'book'
- */
-export function getItemType(item) {
-  if (item?.music_type)
-    return item.music_type === 'track' ? 'song' : itemKind(item.music_type) || 'music'
-  return itemKind(item?.media_type || item?.type) || 'movie'
+// Generic posters can use the movie layout. Action buttons must recognize the
+// underlying type before offering a player.
+export function getItemType(item, fallback = 'movie') {
+  if (item?.music_type) return itemKind(item.music_type) || 'music'
+  return itemKind(item?.media_type || item?.type) || fallback
 }
 
 function itemKind(value) {
@@ -360,19 +356,21 @@ function itemKind(value) {
   if (type === 'GAMES' || type === 'GAME') return 'game'
   if (type === 'ARTISTS' || type === 'ARTIST') return 'artist'
   if (type === 'ALBUMS' || type === 'ALBUM') return 'album'
-  if (type === 'SONGS' || type === 'SONG') return 'song'
-  if (type === 'MUSIC') return 'music'
+  if (['SONGS', 'SONG', 'TRACK'].includes(type)) return 'song'
+  if (type === 'MUSIC' || type === 'AUDIO') return 'music'
+  if (type === 'AUTHORS' || type === 'AUTHOR') return 'author'
   if (type === 'BOOKS' || type === 'BOOK') return 'book'
-  if (['AUDIOBOOKS', 'AUDIOBOOK', 'AUDIOBOOK_CHAPTERS'].includes(type)) return 'book'
+  if (['AUDIOBOOKS', 'AUDIOBOOK', 'AUDIOBOOK_CHAPTERS', 'AUDIOBOOK_CHAPTER'].includes(type))
+    return 'book'
   return null
 }
 
-// Keep unknown types out of library rows even though a generic card uses the movie layout.
 const libraryByKind = {
   movie: 'MOVIES',
   show: 'SHOWS',
   game: 'GAMES',
   book: 'BOOKS',
+  author: 'BOOKS',
   music: 'MUSIC',
   artist: 'MUSIC',
   album: 'MUSIC',
@@ -384,11 +382,6 @@ export function isSquarePoster(type) {
 }
 
 export function libraryForType(type) {
-  switch (String(type || '').toUpperCase()) {
-    case 'AUTHOR':
-    case 'AUTHORS':
-      return 'BOOKS'
-  }
   return libraryByKind[itemKind(type)] || null
 }
 
@@ -403,7 +396,9 @@ const playbackByLibrary = {
 }
 
 export function playbackTypeFor(type, fallback = 'movie') {
-  return playbackByLibrary[libraryForType(type)] ?? fallback
+  const kind = itemKind(type)
+  if (kind === 'author') return null
+  return playbackByLibrary[libraryByKind[kind]] ?? fallback
 }
 
 export function itemsForLibrary(items, mediaType) {

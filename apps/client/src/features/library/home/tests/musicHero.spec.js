@@ -152,7 +152,7 @@ it('keeps show heroes free of episode labels and resolves the right episode only
     backdrop_path: '/hero.jpg',
     title: 'Show ' + i,
   }))
-  api.get.mockResolvedValueOnce({ data: { episode: { guid: 'next-episode' } } })
+  api.get.mockResolvedValueOnce({ data: { status: 'available', target_guid: 'next-episode' } })
   const { playItem } = useMediaRowActions()
   const view = mount(HeroCarouselSection, {
     props: { section: { rendered_items }, mediaType: 'SHOWS', onPlayItem: playItem },
@@ -168,12 +168,63 @@ it('keeps show heroes free of episode labels and resolves the right episode only
     expect(play.attributes('aria-label')).toBe('common.watch')
     await play.trigger('click')
     await flushPromises()
-    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/show-1/resume')
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/show-1/availability', {
+      params: undefined,
+    })
     expect(push).toHaveBeenCalledExactlyOnceWith('/play/next-episode?type=episode')
   } finally {
     view.unmount()
   }
 })
+
+it('lets the server select the next episode within the selected season', async () => {
+  const { playItem } = useMediaRowActions()
+  api.get.mockResolvedValueOnce({ data: { status: 'downloadable', target_guid: 's02e05' } })
+  await playItem({ type: 'season', in_library: true, id: 'season-2' })
+  expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/season-2/availability', {
+    params: undefined,
+  })
+  expect(push).toHaveBeenCalledExactlyOnceWith('/play/s02e05?type=episode')
+})
+
+it.each(['restricted', 'request', 'unavailable'])(
+  'opens details when the episode is %s',
+  async (status) => {
+    const { playItem } = useMediaRowActions()
+    api.get.mockResolvedValueOnce({ data: { status, target_guid: 'blocked' } })
+    await playItem({ media_type: 'SHOWS', guid: 'show' })
+    expect(push).toHaveBeenCalledExactlyOnceWith('/media/show')
+    expect(api.get).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('plays an explicit episode directly, without resolving a different one', async () => {
+  await useMediaRowActions().playItem({ guid: 'episode', media_type: 'EPISODES' })
+  expect(api.get).not.toHaveBeenCalled()
+  expect(push).toHaveBeenCalledExactlyOnceWith('/play/episode?type=episode')
+})
+
+it.each(['AUTHORS', 'GAMES', 'UNKNOWN'])(
+  'does not open a player for a non-playable %s card',
+  async (media_type) => {
+    const item = {
+      media_type,
+      guid: 'catalog-item',
+      title: 'Entry',
+      backdrop_path: '/hero.jpg',
+      availability_status: 'downloadable',
+    }
+    const view = await hero([item], null)
+    try {
+      expect(view.get('.carousel-title').text()).toBe('Entry')
+      expect(view.find('.hero-btn-primary').exists()).toBe(false)
+      await useMediaRowActions().playItem(item)
+      expect(push).toHaveBeenCalledExactlyOnceWith('/media/catalog-item')
+    } finally {
+      view.unmount()
+    }
+  },
+)
 
 it('offers only music filters in the library and leaves search to the main navigation', () => {
   const view = mount(MusicLibraryLinks, {

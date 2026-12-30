@@ -1,12 +1,5 @@
+import { playbackTypeFor } from 'src/shared/composables/useMediaFormatters'
 import { getSectionTypeOptions } from './sectionRegistry'
-
-const contentTypes = {
-  MOVIES: 'movie',
-  SHOWS: 'episode',
-  GAMES: 'game',
-  MUSIC: 'music',
-  BOOKS: 'book',
-}
 
 export function createSectionConfigOptions(t, layout) {
   const options = (group, values) =>
@@ -42,7 +35,7 @@ export function createSectionConfigOptions(t, layout) {
       dynamic_search: 'dynamicSearch',
     }),
     contentTypeOptions: libraries.map(({ type, title }) => ({
-      value: contentTypes[type],
+      value: playbackTypeFor(type, null),
       label: type === 'SHOWS' ? t('pageLayouts.contentTypes.episodes') : title,
     })),
     mediaTypeOptions: libraries.map(({ type, title }) => ({ value: type, label: title })),

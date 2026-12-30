@@ -22,14 +22,12 @@
 
 <script setup>
 import { computed } from 'vue'
+import { rowPlayback } from 'src/features/library/home/useMediaSection'
+import { localMediaGuid } from 'src/features/library/useMediaTypeMapping'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
-import {
-  getItemType,
-  itemsForLibrary,
-  libraryForType,
-} from 'src/shared/composables/useMediaFormatters'
+import { getItemType, itemsForLibrary } from 'src/shared/composables/useMediaFormatters'
 import { musicPerformer } from 'src/features/music/musicTracks'
 import { posterPath } from 'src/shared/utils/posterUrls'
 import HeroCarousel from 'src/features/library/home/HeroCarousel.vue'
@@ -68,14 +66,11 @@ const emptyIcon = computed(() => {
 })
 
 function getPlayButtonLabel(item) {
-  if (!item) return t('common.play')
-  const type = getItemType(item)
-  if (type === 'game') {
-    // Don't offer a blind launch for catalog or download-only games.
-    return item.availability_status === 'available' ? t('common.playGame') : null
-  }
+  const type = rowPlayback(item)
+  if (!type) return null
+  if (type === 'game') return t('common.playGame')
   if (type === 'book') return t(item.is_audiobook ? 'common.listen' : 'common.read')
-  if (libraryForType(type) === 'MUSIC') return t('common.listen')
+  if (type === 'music') return t('common.listen')
   return t('common.watch')
 }
 
@@ -89,9 +84,10 @@ function getMusicSubtitle(item) {
 
 // Search hits use id, while list and trend cards use guid.
 function carouselItems(rows) {
-  const entries = (rows || []).map((item) =>
-    item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item,
-  )
+  const entries = (rows || []).map((item) => {
+    const guid = localMediaGuid(item)
+    return guid && !item.guid ? { ...item, guid } : item
+  })
   if (!isMusic.value) return entries.filter((item) => item.backdrop_path || posterPath(item))
   // Keep albums without artwork accessible, but lead with a release that has a cover.
   const unique = new Map()

@@ -10,8 +10,8 @@ vi.mock('src/features/library/recommendations', () => ({
   getSimilarMedia: vi.fn(),
   getMovieCollection: vi.fn(),
 }))
-vi.mock('src/features/playback/progress/historyApi', () => ({
-  getShowResume: async () => ({ episode: { guid: 'next' } }),
+vi.mock('src/features/library/mediaService', () => ({
+  getMediaAvailability: async () => ({ status: 'available', target_guid: 'next' }),
 }))
 
 it('uses the library row and ignores a late response from the previous title', async () => {

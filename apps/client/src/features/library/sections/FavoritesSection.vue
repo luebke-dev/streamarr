@@ -6,13 +6,14 @@
     :title="sectionTitle"
     :items="items"
     :loading="loading"
-    :see-all-filters="{ media_type: mediaType, is_favorite: true }"
+    :see-all-filters="{ media_type: library, is_favorite: true }"
   />
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { useSectionData } from 'src/features/library/home/useSectionData'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
@@ -26,6 +27,7 @@ defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
 
+const library = computed(() => libraryForType(props.mediaType || props.section.config?.media_type))
 const sectionTitle = computed(() => props.section.title || t('common.myFavorites'))
 
 function normalizeFavoriteItem(item) {
@@ -38,16 +40,14 @@ function normalizeFavoriteItem(item) {
 
 const { items: favorites, loading } = useSectionData({
   section: () => props.section,
-  mediaType: () => props.mediaType,
-  // Preserve legacy behaviour: keep the previously loaded favorites on error.
-  clearOnError: false,
+  mediaType: () => library.value,
   loader: async () => {
-    // No trailing slash — FastAPI's redirect_slashes turns "/favorites/" into a
-    // 307 that some browser/axios combos handle poorly (auth header or query
-    // params drop in transit), and the section silently shows "no favorites".
+    const limit = Math.trunc(Number(props.section.config?.max_items)) || 20
+    const params = { available_only: true, per_page: Math.min(100, Math.max(1, limit)) }
+    if (library.value) params.type_prefix = library.value.toLowerCase()
     const response = await cachedApiGet(
       '/api/favorites',
-      { params: { available_only: true, per_page: 20 } },
+      { params },
       { ttlMs: 60_000, staleTtlMs: 10 * 60_000 },
     )
     return response.data.items

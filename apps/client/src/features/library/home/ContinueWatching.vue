@@ -99,12 +99,10 @@ const mediaIds = (item) => [
 // The resume list drops completed titles and groups episodes and songs.
 // Keep an exact, temporary row for a playing item outside the resume list.
 const extra = ref(new Map())
-const liveKind = (kind) =>
-  playbackTypeFor(kind, kind === 'audio' ? 'music' : kind === 'audiobook_chapter' ? 'book' : null)
 const liveMedia = computed(() => {
   const media = new Map()
   function add(guid, data) {
-    const kind = liveKind(data.kind)
+    const kind = playbackTypeFor(data.kind, null)
     if (kind && kind !== 'game' && (!props.contentType || props.contentType === kind)) {
       media.set(guid, data)
     }
@@ -251,7 +249,7 @@ watch([liveMedia, history, loading], ([live, items, busy]) => {
           liveMedia.value.has(guid) &&
           row &&
           mediaIds(row).includes(guid) &&
-          (!props.contentType || liveKind(row.content_type) === props.contentType) &&
+          (!props.contentType || playbackTypeFor(row.content_type, null) === props.contentType) &&
           !history.value.some((entry) => mediaIds(entry).includes(guid))
         )
           extra.value.set(guid, row)

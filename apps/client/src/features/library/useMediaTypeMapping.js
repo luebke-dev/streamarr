@@ -1,5 +1,10 @@
 import { getItemType, getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
 
+// Search results can also have an external ID without a local catalog entry.
+export function localMediaGuid(item) {
+  return item?.guid || (item?.in_library ? item.id : null)
+}
+
 /**
  * Maps a result.type (lowercased) to the upper-case media_type string expected
  * by the /api/search/get-or-import endpoint.
