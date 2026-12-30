@@ -9,7 +9,11 @@ pub struct YencResult {
 /// Check if raw article data looks like a DMCA takedown or content removal notice.
 /// SABnzbd checks for these keywords to immediately skip to another server.
 pub fn is_dmca_content(data: &[u8]) -> bool {
-    let check = if data.len() > 2048 { &data[..2048] } else { data };
+    let check = if data.len() > 2048 {
+        &data[..2048]
+    } else {
+        data
+    };
     let lower = String::from_utf8_lossy(check).to_lowercase();
     lower.contains("dmca")
         || lower.contains("removed")
@@ -33,7 +37,7 @@ pub fn decode_yenc(data: &[u8]) -> Result<YencResult, AppError> {
     let mut output = Vec::new();
     let mut in_body = false;
     let mut escape_next = false;
-    let mut expected_crc: Option<u32> = None;
+    let mut trailer = None;
 
     for line in data.split(|&b| b == b'\n') {
         let line = if line.last() == Some(&b'\r') {
@@ -50,8 +54,7 @@ pub fn decode_yenc(data: &[u8]) -> Result<YencResult, AppError> {
             continue;
         }
         if line.starts_with(b"=yend") {
-            // Parse CRC32 from =yend line
-            expected_crc = parse_yend_crc(line);
+            trailer = Some(line);
             break;
         }
 
@@ -77,13 +80,29 @@ pub fn decode_yenc(data: &[u8]) -> Result<YencResult, AppError> {
         ));
     }
 
+    // Never persist a truncated article as a reusable piece. A provider can
+    // terminate the NNTP body cleanly even when the yEnc data is incomplete.
+    let trailer = trailer.ok_or_else(|| AppError::Download("Missing yEnc trailer".into()))?;
+    let fields = std::str::from_utf8(trailer)
+        .map_err(|_| AppError::Download("Malformed yEnc trailer".into()))?;
+    let size = fields
+        .split_ascii_whitespace()
+        .find_map(|s| s.strip_prefix("size="))
+        .and_then(|s| s.parse::<usize>().ok());
+    if escape_next || size != Some(output.len()) {
+        return Err(AppError::Download("Incomplete yEnc data".into()));
+    }
+    let expected_crc = parse_yend_crc(fields)?;
+
     // Verify CRC32 if present in =yend trailer
     let crc_valid = if let Some(expected) = expected_crc {
         let actual = crc32fast::hash(&output);
         if actual != expected {
             tracing::warn!(
                 "yEnc CRC32 mismatch: expected {:08x}, got {:08x} ({} bytes)",
-                expected, actual, output.len()
+                expected,
+                actual,
+                output.len()
             );
             false
         } else {
@@ -102,24 +121,18 @@ pub fn decode_yenc(data: &[u8]) -> Result<YencResult, AppError> {
 
 /// Parse the CRC32 value from a =yend line.
 /// Looks for pcrc32= (part CRC) first, then crc32= (full CRC).
-fn parse_yend_crc(line: &[u8]) -> Option<u32> {
-    let line_str = std::str::from_utf8(line).ok()?;
-
-    // Prefer pcrc32 (part CRC) for multi-part articles
-    for prefix in &["pcrc32=", "crc32="] {
-        if let Some(pos) = line_str.find(prefix) {
-            let start = pos + prefix.len();
-            let hex: String = line_str[start..]
-                .chars()
-                .take_while(|c| c.is_ascii_hexdigit())
-                .collect();
-            if !hex.is_empty() {
-                return u32::from_str_radix(&hex, 16).ok();
-            }
+fn parse_yend_crc(line: &str) -> Result<Option<u32>, AppError> {
+    for prefix in ["pcrc32=", "crc32="] {
+        if let Some(hex) = line
+            .split_ascii_whitespace()
+            .find_map(|field| field.strip_prefix(prefix))
+        {
+            return u32::from_str_radix(hex, 16)
+                .map(Some)
+                .map_err(|_| AppError::Download("Malformed yEnc checksum".into()));
         }
     }
-
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -143,20 +156,37 @@ mod tests {
 
     #[test]
     fn test_parse_yend_crc() {
-        let line = b"=yend size=1234 pcrc32=DEADBEEF";
-        assert_eq!(parse_yend_crc(line), Some(0xDEADBEEF));
+        let line = "=yend size=1234 pcrc32=DEADBEEF";
+        assert_eq!(parse_yend_crc(line).unwrap(), Some(0xDEADBEEF));
 
-        let line = b"=yend size=1234 crc32=12345678";
-        assert_eq!(parse_yend_crc(line), Some(0x12345678));
+        let line = "=yend size=1234 crc32=12345678";
+        assert_eq!(parse_yend_crc(line).unwrap(), Some(0x12345678));
 
-        let line = b"=yend size=1234";
-        assert_eq!(parse_yend_crc(line), None);
+        let line = "=yend size=1234";
+        assert_eq!(parse_yend_crc(line).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_incomplete_or_malformed_articles_before_checkpointing() {
+        for tail in [
+            "",
+            "=yend size=2",
+            "=yend size=1 pcrc32=xyz",
+            "=yend size=1 crc32=",
+        ] {
+            let body = format!("=ybegin line=128 size=1 name=x\r\nA\r\n{tail}\r\n");
+            assert!(decode_yenc(body.as_bytes()).is_err());
+        }
     }
 
     #[test]
     fn test_dmca_detection() {
-        assert!(is_dmca_content(b"This article has been removed due to DMCA"));
+        assert!(is_dmca_content(
+            b"This article has been removed due to DMCA"
+        ));
         assert!(is_dmca_content(b"Article blocked by content filter"));
-        assert!(!is_dmca_content(b"=ybegin line=128 size=5 name=test.txt\r\n"));
+        assert!(!is_dmca_content(
+            b"=ybegin line=128 size=5 name=test.txt\r\n"
+        ));
     }
 }

@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+large-udp-buffer = ["dep:socket2"]
+
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["json"] }
 base64 = "0.22.1"
@@ -22,6 +25,7 @@ fast-socks5 = { version = "1.0", default-features = false }
 futures-util = { version = "0.3", features = ["sink"] }
 hickory-proto = { version = "0.25.2", default-features = false, features = ["std"] }
 ipnet = "2"
+socket2 = { version = "0.6", optional = true }
 tokio-smoltcp = "0.6"
 tokio-socks = "0.5.3"
 tokio-util = { version = "0.7", features = ["rt", "io"] }

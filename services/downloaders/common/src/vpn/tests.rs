@@ -66,6 +66,76 @@ async fn enabled(text: &str, dir: &tempfile::TempDir) -> (TestNetwork, Arc<Mutex
     (Network::open(conn.clone(), &auth()).await.unwrap(), conn)
 }
 
+#[derive(Default)]
+struct Reconnectable {
+    retired: Arc<AtomicBool>,
+}
+
+impl Resources for Reconnectable {
+    const RECONNECT_STALE_TUNNEL: bool = true;
+
+    async fn shutdown(&mut self) {
+        self.retired.store(true, Ordering::Release);
+    }
+}
+
+#[tokio::test]
+async fn silent_tunnel_recovers_only_when_idle_without_a_direct_route() {
+    // Drop the first handshake. Start the peer only on the replacement route.
+    let sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = sink.local_addr().unwrap();
+    let text = config(1, 2, "192.0.2.2", endpoint);
+    let db = memory();
+    Store::open(db.clone(), &auth())
+        .unwrap()
+        .save(&Policy {
+            enabled: true,
+            sealed: Some(seal(&auth(), &text)),
+        })
+        .unwrap();
+    let net = Network::<Reconnectable>::open(db, &auth()).await.unwrap();
+    let mut packet = [0; 2048];
+    timeout(Duration::from_secs(2), sink.recv_from(&mut packet))
+        .await
+        .unwrap()
+        .unwrap();
+    net.0.access.write().await.last_attempt -= tunnel::STALE;
+    let held = net.0.access.clone().read_owned().await;
+    let retired = held.resources.retired.clone();
+    let generation = held.generation();
+    let old = held.dialer();
+    assert_eq!(net.acquire().await.generation(), generation);
+    assert!(!retired.load(Ordering::Acquire));
+    drop(held);
+
+    let next = net.acquire().await;
+    assert!(retired.load(Ordering::Acquire));
+    assert_eq!(next.generation(), generation + 1);
+    assert!(next.proxy().is_err());
+    assert!(matches!(next.dialer(), Dialer::Protected(_)));
+    assert!(old.connect("127.0.0.1", 119, Duration::ZERO).await.is_err());
+    drop(next);
+    assert_eq!(net.acquire().await.generation(), generation + 1);
+    let (_, client) = timeout(Duration::from_secs(2), sink.recv_from(&mut packet))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut peer = Profile::parse(&config(2, 1, "198.51.100.10", client)).unwrap();
+    peer.listen_port = endpoint.port();
+    drop(sink);
+    let server = Tunnel::start(peer).await.unwrap();
+    timeout(Duration::from_secs(3), async {
+        while !server.connected() || !net.acquire().await.ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // An old but healthy tunnel is not a candidate for periodic rotation.
+    net.0.access.write().await.last_attempt -= tunnel::STALE;
+    assert_eq!(net.acquire().await.generation(), generation + 1);
+}
+
 #[test]
 fn rejects_split_routes_multiple_peers_scripts_and_host_dns() {
     let cfg = config(1, 2, "192.0.2.2", "127.0.0.1:51820".parse().unwrap());

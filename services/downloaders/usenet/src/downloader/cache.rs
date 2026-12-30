@@ -41,12 +41,32 @@ impl ArticleCache {
         }
     }
 
+    /// Limit a single pipeline to its share of the global byte budget so
+    /// requesting a long pipeline doesn't leave most connections idle.
+    pub(super) fn batch_budget(&self, connections: usize) -> usize {
+        (self.capacity_kib / connections.max(1)).max(1) * UNIT_BYTES
+    }
+
+    fn permits(&self, bytes: usize) -> u32 {
+        bytes.div_ceil(UNIT_BYTES).clamp(1, self.capacity_kib) as u32
+    }
+
+    /// Never queue for more space while holding earlier, unwritten batches.
+    pub(super) fn try_reserve(&self, bytes: usize) -> Option<CacheReservation> {
+        let permit = self
+            .sem
+            .clone()
+            .try_acquire_many_owned(self.permits(bytes))
+            .ok()?;
+        Some(CacheReservation { _permit: permit })
+    }
+
     /// Reserve `bytes` of cache budget, awaiting until space is available.
     /// A request larger than the whole budget is clamped to full capacity so
     /// an oversized batch still makes progress (one at a time) instead of
     /// deadlocking.
     pub async fn reserve(&self, bytes: usize) -> CacheReservation {
-        let want = bytes.div_ceil(UNIT_BYTES).clamp(1, self.capacity_kib) as u32;
+        let want = self.permits(bytes);
         let permit = self
             .sem
             .clone()

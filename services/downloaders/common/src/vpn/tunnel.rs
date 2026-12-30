@@ -23,7 +23,7 @@ use tokio_smoltcp::{
 use tokio_util::{sync::PollSender, task::AbortOnDropHandle};
 
 const RECHECK: Duration = Duration::from_secs(45);
-const STALE: Duration = Duration::from_secs(75);
+pub(super) const STALE: Duration = Duration::from_secs(75);
 const QUEUE: usize = 512;
 
 #[derive(Default, Debug, Copy, Clone)]
@@ -95,10 +95,30 @@ pub(super) fn unspecified(v4: bool) -> IpAddr {
     }
 }
 
+// A single UDP socket carries every NNTP connection. Allow bursts to queue
+// while the runtime is processing earlier packets. This is only a request:
+// keep the host's limits and continue on the protected route if it fails.
+#[cfg(feature = "large-udp-buffer")]
+fn tune_receive_buffer(socket: &UdpSocket, requested: usize) -> io::Result<usize> {
+    let socket = socket2::SockRef::from(socket);
+    let current = socket.recv_buffer_size()?;
+    if current >= requested {
+        return Ok(current);
+    }
+    socket.set_recv_buffer_size(requested)?;
+    // The kernel can clamp the request or include accounting overhead.
+    socket.recv_buffer_size()
+}
+
 impl Tunnel {
     pub(super) async fn start(profile: Profile) -> io::Result<Arc<Self>> {
         let local = SocketAddr::new(unspecified(profile.endpoint.is_ipv4()), profile.listen_port);
         let socket = UdpSocket::bind(local).await?;
+        #[cfg(feature = "large-udp-buffer")]
+        match tune_receive_buffer(&socket, 4 * 1024 * 1024) {
+            Ok(bytes) => tracing::debug!(bytes, "WireGuard receive buffer"),
+            Err(error) => tracing::warn!(%error, "Could not enlarge WireGuard receive buffer"),
+        }
         socket.connect(profile.endpoint).await?;
         let (output, outbound) = mpsc::channel(QUEUE);
         let mut stacks = Vec::new();
@@ -267,5 +287,28 @@ async fn drive(
             latest.received = received as u64;
             status.send_replace(latest);
         }
+    }
+}
+
+#[cfg(all(test, feature = "large-udp-buffer"))]
+mod tests {
+    use super::*;
+    use socket2::SockRef;
+
+    #[tokio::test]
+    async fn receive_buffer_obeys_the_host_limit_and_preserves_a_larger_buffer() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let reference = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let expected = SockRef::from(&reference);
+        let requested = 4 * 1024 * 1024;
+        // Compare with the kernel's own result, including any clamping.
+        expected.set_recv_buffer_size(requested).unwrap();
+        let actual = SockRef::from(&socket);
+        actual.set_recv_buffer_size(16 * 1024).unwrap();
+        let size = tune_receive_buffer(&socket, requested).unwrap();
+        assert_eq!(size, expected.recv_buffer_size().unwrap());
+        assert_eq!(size, actual.recv_buffer_size().unwrap());
+        assert_eq!(tune_receive_buffer(&socket, 1024).unwrap(), size);
+        assert_eq!(size, actual.recv_buffer_size().unwrap());
     }
 }

@@ -24,6 +24,8 @@ from pathlib import Path
 
 class Articles(socketserver.StreamRequestHandler):
     def handle(self):
+        # Keep buffered commands from an old socket in that run's log.
+        requests = self.server.requests
         if self.server.silent.is_set():
             # The port accepts TCP but the server never sends its greeting.
             self.request.settimeout(4)
@@ -33,6 +35,13 @@ class Articles(socketserver.StreamRequestHandler):
         self.wfile.write(b"200 ready\r\n")
         for line in self.rfile:
             command = line.split()[0]
+            if command == b"AUTHINFO":
+                with self.server.lock:
+                    self.server.attempts += 1
+                    full = self.server.attempts > self.server.login_limit
+                if full:
+                    self.wfile.write(b"502 Too many connections\r\n")
+                    return
             if self.server.offline.is_set() and command in {b"BODY", b"STAT"}:
                 self.wfile.write(b"400 temporarily unavailable\r\n")
                 continue
@@ -41,10 +50,10 @@ class Articles(socketserver.StreamRequestHandler):
                 continue
             if command == b"BODY":
                 number = int(line.split()[1].strip(b"<>").split(b"@")[0])
-                self.server.requests.append(number)
+                requests.append(number)
                 if gate := self.server.hold.get(number):
                     gate.wait(8)
-                if number == 37 and self.server.requests.count(number) == 1:
+                if number == 37 and requests.count(number) == 1:
                     return  # Drop a real TCP connection halfway through the transfer.
                 raw = self.server.frames.get(number, bytes([number % 10 + 30]) * 4096)
                 encoded = bytearray()
@@ -66,7 +75,10 @@ class Articles(socketserver.StreamRequestHandler):
                     b"STAT": b"223 present",
                     b"DATE": b"111 date",
                 }[command] + b"\r\n"
-            self.wfile.write(answer)
+            try:
+                self.wfile.write(answer)
+            except (BrokenPipeError, ConnectionResetError):
+                return  # The tests deliberately restart clients mid-response.
 
 
 class Restart(unittest.TestCase):
@@ -77,6 +89,9 @@ class Restart(unittest.TestCase):
             socketserver.ThreadingTCPServer(("127.0.0.1", 0), Articles) as server,
         ):
             server.requests = []
+            server.attempts = 0
+            server.login_limit = float("inf")
+            server.lock = threading.Lock()
             server.hold = {}
             server.frames = {}
             server.offline = threading.Event()
@@ -91,9 +106,10 @@ class Restart(unittest.TestCase):
                 port = sock.getsockname()[1]
             http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-            def api(path, body=None):
+            def api(path, body=None, method=None):
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/{path}",
+                    method=method,
                     data=json.dumps(body).encode() if body is not None else None,
                     headers={"Content-Type": "application/json"},
                 )
@@ -113,7 +129,7 @@ class Restart(unittest.TestCase):
                 self.fail("condition timed out")
 
             @contextlib.contextmanager
-            def running():
+            def running(**restart_overrides):
                 binary = (
                     Path(__file__).resolve().parents[1]
                     / "target/debug/usenet-downloader"
@@ -137,6 +153,7 @@ class Restart(unittest.TestCase):
                         "NNTP_PIPELINE_REQUESTS": "4",
                         "SPEED_LIMIT_KBPS": "64",
                         **overrides,
+                        **restart_overrides,
                     },
                 )
                 try:
@@ -182,6 +199,230 @@ class Restart(unittest.TestCase):
             "priority": 5,
         }
 
+    def test_one_file_uses_the_pool_and_commits_only_in_order(self):
+        for depth in (1, 4):
+            with self.subTest(depth=depth), self.server(
+                USENET_CONNECTIONS="4", NNTP_PIPELINE_REQUESTS=str(depth),
+                DOWNLOAD_MAX_CONCURRENT_JOBS="1", SPEED_LIMIT_KBPS="0"
+            ) as ctx:
+                root, _, server, api, wait, running = ctx
+                gate = threading.Event()
+                # Hold the first reply on each socket. One connection cannot
+                # service the next batch before receiving its first reply.
+                server.hold.update(dict.fromkeys(range(101, 165), gate))
+                with running():
+                    job = api("jobs", self.job("parallel", 101, 64))["id"]
+                    try:
+                        wait(lambda: len(server.requests) >= 4)
+                        self.assertEqual(api("status")["connections"], 4)
+                        self.assertEqual(sorted(server.requests), [101 + i * depth for i in range(4)])
+                    finally:
+                        gate.set()
+                    wait(lambda: api("jobs/" + job)["status"] == "completed")
+                    self.assertEqual(sorted(server.requests), list(range(101, 165)))
+                    expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(101, 165))
+                    self.assertEqual((root / "parallel/test.bin").read_bytes(), expected)
+
+    def test_slow_first_pipeline_keeps_later_articles_bounded_and_out_of_the_file(self):
+        with self.server(
+            USENET_CONNECTIONS="4", NNTP_PIPELINE_REQUESTS="4",
+            DOWNLOAD_MAX_CONCURRENT_JOBS="1", SPEED_LIMIT_KBPS="0"
+        ) as ctx:
+            root, db, server, api, wait, running = ctx
+            server.hold[101] = gate = threading.Event()
+            with running():
+                job = api("jobs", self.job("ordered", 101, 160))["id"]
+                try:
+                    wait(lambda: 116 in server.requests)
+                    # Three pipelines are complete. Credit them once without
+                    # publishing an out-of-order file or an invalid prefix.
+                    wait(lambda: api("jobs/" + job)["downloaded_bytes"] == 12 * 4096)
+                    self.assertGreater(api("jobs/" + job)["speed_bps"], 0)
+                    self.assertLessEqual(len(server.requests), 4 * 4)
+                    for suffix in ("", "-wal", "-shm"):
+                        sidecar = Path(str(db) + ".parts" + suffix)
+                        self.assertEqual(sidecar.stat().st_mode & 0o077, 0)
+                    self.assertFalse((root / "stage" / job / "test.bin").exists())
+                    with contextlib.closing(sqlite3.connect(db)) as conn:
+                        self.assertIsNone(conn.execute("SELECT segments FROM file_prefix WHERE job=?", (job,)).fetchone())
+                finally:
+                    gate.set()
+                wait(lambda: api("jobs/" + job)["status"] == "completed")
+                expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(101, 261))
+                self.assertEqual((root / "ordered/test.bin").read_bytes(), expected)
+
+    @staticmethod
+    def saved_articles(db, job):
+        with contextlib.closing(sqlite3.connect(str(db) + ".parts")) as conn:
+            return {r[0] for r in conn.execute(
+                "SELECT idx FROM part WHERE job=?", (job,)
+            )}
+
+    def test_restart_reuses_verified_articles_around_a_gap_with_changed_pipeline(self):
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt), self.server(
+                USENET_CONNECTIONS="4", NNTP_PIPELINE_REQUESTS="4", SPEED_LIMIT_KBPS="0"
+            ) as (root, db, server, api, wait, running):
+                # Stop in the middle of the first pipeline. Other responses
+                # are complete, but there is no contiguous file checkpoint yet.
+                server.hold[102] = gate = threading.Event()
+                try:
+                    with running():
+                        job = api("jobs", self.job("gap", 101, 80))["id"]
+                        wait(lambda: api("jobs/" + job)["downloaded_bytes"] == 13 * 4096)
+                        self.assertFalse((root / "gap/test.bin").exists())
+                    cached = self.saved_articles(db, job)
+                    self.assertEqual(cached, {0, *range(4, 16)})
+                    if corrupt:
+                        with contextlib.closing(sqlite3.connect(str(db) + ".parts")) as conn:
+                            conn.execute("UPDATE part SET body=zeroblob(4096) WHERE job=? AND idx=5", (job,))
+                            conn.commit()
+                        cached.remove(5)
+                finally:
+                    gate.set()
+                server.requests = []
+                with running(USENET_CONNECTIONS="3", NNTP_PIPELINE_REQUESTS="7"):
+                    wait(lambda: api("jobs/" + job)["status"] == "completed")
+                    expected = [n for n in range(101, 181) if n-101 not in cached]
+                    self.assertEqual(sorted(server.requests), expected)
+                    self.assertEqual(self.saved_articles(db, job), set())
+                    self.assertEqual(api("jobs/" + job)["downloaded_bytes"], 80 * 4096)
+                    data = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(101, 181))
+                    self.assertEqual((root / "gap/test.bin").read_bytes(), data)
+
+    def test_paused_gap_survives_restart_and_a_job_with_the_same_filename(self):
+        with self.server(
+            USENET_CONNECTIONS="4", NNTP_PIPELINE_REQUESTS="4",
+            DOWNLOAD_MAX_CONCURRENT_JOBS="1", SPEED_LIMIT_KBPS="0"
+        ) as (root, db, server, api, wait, running):
+            server.hold[101] = gate = threading.Event()
+            try:
+                with running():
+                    first = api("jobs", self.job("paused", 101, 80))["id"]
+                    wait(lambda: api("jobs/" + first)["downloaded_bytes"] == 12 * 4096)
+                    self.assertEqual(api(f"jobs/{first}/pause", {})["status"], "paused")
+            finally:
+                gate.set()
+            saved = self.saved_articles(db, first)
+            self.assertEqual(saved, set(range(4, 16)))
+            server.requests = []
+            with running():
+                # Same filename, different NZB and content.
+                other = api("jobs", self.job("next", 202, 32))["id"]
+                wait(lambda: api("jobs/" + other)["status"] == "completed")
+                self.assertEqual(api("jobs/" + first)["status"], "paused")
+                self.assertEqual(sorted(server.requests), list(range(202, 234)))
+                self.assertEqual(self.saved_articles(db, first), saved)
+                api(f"jobs/{first}/resume", {})
+                wait(lambda: api("jobs/" + first)["status"] == "completed")
+                self.assertEqual(self.saved_articles(db, first), set())
+                requested = [n for n in server.requests if n < 202]
+                self.assertEqual(sorted(requested), [n for n in range(101, 181) if n-101 not in saved])
+                for name, numbers in [("paused", range(101, 181)), ("next", range(202, 234))]:
+                    data = b"".join(bytes([n % 10 + 30]) * 4096 for n in numbers)
+                    self.assertEqual((root / name / "test.bin").read_bytes(), data)
+
+    def test_cancel_during_gap_cannot_recreate_cached_articles(self):
+        with self.server(
+            USENET_CONNECTIONS="4", NNTP_PIPELINE_REQUESTS="4", SPEED_LIMIT_KBPS="0"
+        ) as (root, db, server, api, wait, running):
+            server.hold[101] = gate = threading.Event()
+            with running():
+                job = api("jobs", self.job("cancelled", 101, 80))["id"]
+                try:
+                    wait(lambda: api("jobs/" + job)["downloaded_bytes"] == 12 * 4096)
+                    self.assertTrue(self.saved_articles(db, job))
+                    self.assertEqual(api(f"jobs/{job}", method="DELETE")["status"], "cancelled")
+                finally:
+                    gate.set()
+                other = api("jobs", self.job("other", 301, 8))["id"]
+                wait(lambda: api("jobs/" + other)["status"] == "completed")
+                self.assertEqual(self.saved_articles(db, job), set())
+                self.assertFalse((root / "cancelled/test.bin").exists())
+
+    def test_unavailable_article_cache_preserves_ordered_downloads(self):
+        with self.server(SPEED_LIMIT_KBPS="0") as (root, db, _, api, wait, running):
+            # The cache must never damage an existing directory or prevent
+            # startup, even when it cannot create its SQLite file.
+            blocker = Path(str(db) + ".parts")
+            blocker.mkdir()
+            with running():
+                job = api("jobs", self.job("no_cache", 101, 32))["id"]
+                wait(lambda: api("jobs/" + job)["status"] == "completed")
+                self.assertEqual(api("jobs/" + job)["downloaded_bytes"], 32 * 4096)
+                data = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(101, 133))
+                self.assertEqual((root / "no_cache/test.bin").read_bytes(), data)
+                self.assertEqual(list(blocker.iterdir()), [])
+
+    def test_server_at_capacity_keeps_active_sockets_and_finishes_the_same_job(self):
+        with self.server(
+            USENET_CONNECTIONS="24", NNTP_PIPELINE_REQUESTS="4",
+            DOWNLOAD_MAX_CONCURRENT_JOBS="1", SPEED_LIMIT_KBPS="0"
+        ) as ctx:
+            root, _, server, api, wait, running = ctx
+            server.login_limit = 2
+            gate = threading.Event()
+            server.hold.update(dict.fromkeys(range(101, 261), gate))
+            with running():
+                job = api("jobs", self.job("limited", 101, 160))["id"]
+                try:
+                    wait(lambda: len(server.requests) == 2 and server.attempts > 2)
+                    self.assertEqual(api("status")["connections"], 2)
+                    self.assertEqual(api("jobs/" + job)["status"], "downloading")
+                finally:
+                    gate.set()
+                wait(lambda: api("jobs/" + job)["status"] == "completed")
+                # No retry storm after the first rejection, even when the
+                # number of active pipelines exceeds the server's allowance.
+                self.assertLessEqual(server.attempts, server.login_limit + 6)
+                self.assertEqual(sorted(server.requests), list(range(101, 261)))
+                expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(101, 261))
+                self.assertEqual((root / "limited/test.bin").read_bytes(), expected)
+
+    def test_selective_recovery_uses_the_pool_and_publishes_only_complete_volumes(self):
+        # A stub repair tool requests one volume. Check its contents after publication.
+        # All data, including the damaged article, is synthetic.
+        settings = {"USENET_CONNECTIONS": "4", "NNTP_PIPELINE_REQUESTS": "4",
+                    "DOWNLOAD_MAX_CONCURRENT_JOBS": "1", "SPEED_LIMIT_KBPS": "0"}
+        with tempfile.TemporaryDirectory() as tools, self.server(PATH=tools, **settings) as ctx:
+            root, _, server, api, wait, running = ctx
+            tool = Path(tools) / "par2repair"
+            tool.write_text(
+                "#!/bin/sh\n"
+                "if [ -e test.vol0+1.par2 ]; then echo 'Repair complete'; exit 0; fi\n"
+                "echo 'You need 1 more recovery block to be able to repair.'; exit 2\n"
+            )
+            tool.chmod(0o700)
+            server.missing.add(b"<103@test>")
+            gate = threading.Event()
+            server.hold.update(dict.fromkeys(range(301, 317), gate))
+            parts = []
+            for name, start, count in [
+                ("test.bin", 101, 8), ("test.par2", 201, 1),
+                ("test.vol0+1.par2", 301, 16), ("test.vol1+2.par2", 401, 16)
+            ]:
+                segments = "".join(
+                    f'<segment bytes="4096" number="{n}">{n}@test</segment>'
+                    for n in range(start, start + count)
+                )
+                parts.append(f'<file subject="&quot;{name}&quot;"><segments>{segments}</segments></file>')
+            with running():
+                job = api("jobs", {
+                    "name": "recovery",
+                    "nzb_content": base64.b64encode(("<nzb>" + "".join(parts) + "</nzb>").encode()).decode(),
+                })["id"]
+                try:
+                    wait(lambda: sum(n >= 301 for n in server.requests) == 4)
+                    self.assertEqual(api("status")["connections"], 4)
+                    self.assertFalse((root / "stage" / job / "test.vol0+1.par2").exists())
+                finally:
+                    gate.set()
+                wait(lambda: api("jobs/" + job)["status"] == "completed")
+                expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(301, 317))
+                self.assertEqual((root / "recovery/test.vol0+1.par2").read_bytes(), expected)
+                self.assertEqual(sorted(n for n in server.requests if n >= 301), list(range(301, 317)))
+                self.assertFalse((root / "recovery/.streamarr-unpack").exists())
+
     def test_pipeline_reports_incoming_bytes_before_writing_a_batch(self):
         with self.server(NNTP_PIPELINE_REQUESTS="10") as ctx:
             root, _, server, api, wait, running = ctx
@@ -192,8 +433,9 @@ class Restart(unittest.TestCase):
                     wait(lambda: 102 in server.requests)
                     wait(lambda: api("jobs/" + job)["speed_bps"] > 0)
                     current = api("jobs/" + job)
-                    self.assertEqual(current["downloaded_bytes"], 0)
-                    self.assertEqual(current["progress"], 0)
+                    # 101 is safe even though 102 in its pipeline is blocked.
+                    self.assertEqual(current["downloaded_bytes"], 6 * 4096)
+                    self.assertEqual(current["progress"], 60)
                 finally:
                     gate.set()
                 wait(lambda: api("jobs/" + job)["status"] == "completed")
@@ -310,7 +552,9 @@ class Restart(unittest.TestCase):
             with running():
                 api("control/speedlimit", {"kbps": 0})
                 wait(lambda: all(api("jobs/" + job)["status"] == "completed" for job in jobs[1:]))
-                self.assertEqual(server.requests[:8], list(range(901, 909)))
+                # Different pipelines may reach the provider in either order.
+                # All eight requests must still belong to the playback job.
+                self.assertEqual(sorted(server.requests[:8]), list(range(901, 909)))
                 self.assertEqual(api(f"jobs/{jobs[0]}")["status"], "paused")
 
     def test_playback_retries_automatically_on_the_same_job_after_short_outage(self):
@@ -359,13 +603,15 @@ class Restart(unittest.TestCase):
                     self.assertGreaterEqual(count, 4)
                     self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_webhooks").fetchone()[0], 0)
                 self.assertTrue(file.exists())
+            saved = self.saved_articles(database, active)
             server.offline.clear()
             server.requests.clear()
             with running():
                 api("control/speedlimit", {"kbps": 0})
                 wait(lambda: api("jobs/" + pending)["status"] == "completed")
                 self.assertEqual(api("jobs/" + active)["status"], "completed")
-                self.assertEqual(server.requests[0], 101 + count)
+                needed = [n for n in range(101 + count, 181) if n - 101 not in saved]
+                self.assertEqual(sorted(server.requests[:len(needed)]), needed)
                 self.assertEqual((root / "first/test.bin").stat().st_size, 80 * 4096)
 
     def test_play_then_prefetch_then_background_on_one_slot(self):
@@ -514,13 +760,14 @@ class Restart(unittest.TestCase):
             with contextlib.closing(sqlite3.connect(database)) as conn:
                 count = conn.execute("SELECT segments FROM file_prefix").fetchone()[0]
                 self.assertGreaterEqual(count, 4)
+            saved = self.saved_articles(database, job["id"])
             server.requests.clear()
             with running():
                 self.assertTrue(api("control")["paused"])
                 self.assertFalse(server.requests)
                 api("control/resume", {})
                 wait(lambda: api("jobs/" + job["id"])["status"] == "completed")
-                self.assertEqual(server.requests[0], count + 1)
+                self.assertEqual(set(server.requests), {n for n in range(count + 1, 81) if n - 1 not in saved})
                 expected = b"".join(bytes([n % 10 + 30]) * 4096 for n in range(1, 81))
                 self.assertEqual((root / "output/test.bin").read_bytes(), expected)
                 self.assertGreaterEqual(server.requests.count(37), 2)

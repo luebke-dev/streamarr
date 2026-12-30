@@ -26,6 +26,45 @@ The API writes `/run/streamarr-nntp/provider.json` with mode `0600`. This file c
 
 Enable [WireGuard for downloads](../../../docs/docs/administration/downloaders.md#wireguard-for-downloads) in the service entry before starting jobs that require a VPN. NZB retrieval, NNTP connections and DNS use this downloader’s own tunnel. Keep the whole `/data` volume across upgrades.
 
+### Tuning NNTP transfers
+
+Set **parallel downloads** to one to give a single job the available bandwidth.
+One file can use the whole connection pool. Set the connection count to the limit
+for your provider account, allowing for other clients that share the account.
+
+Pipeline depth controls how many articles each connection can request at once.
+The downloader can use smaller batches to spread work across sockets and stay
+within the article cache budget. Recovery volumes use the same pool when PAR2
+needs additional blocks.
+
+The transfer rate counts incoming NNTP bytes, including encoding overhead and
+retries. Progress counts decoded articles once. They can arrive out of order.
+The downloader records verified articles in a local cache next to the queue
+database (`/data/usenet.db.parts` by default) and writes the output file in
+order. After a disconnect or restart, it checks stored articles and requests
+only missing or damaged ones. Changing the connection count or pipeline depth
+does not invalidate them.
+
+The cache database can grow to 1 GiB across all jobs, plus its SQLite journal.
+Keep the data directory private. A synced file checkpoint releases the
+corresponding articles. Paused jobs keep their remaining articles. If the
+cache is full or unavailable, downloads can still resume from the last
+synced file checkpoint.
+
+The status page counts connections currently handling requests. This number can
+drop while the downloader verifies, repairs or extracts files. Zero for the
+speed limit means unlimited.
+
+When WireGuard is enabled, all NNTP connections share one UDP socket. The
+downloader requests a 4 MiB receive buffer on that socket to absorb bursts.
+On Linux, `net.core.rmem_max` limits the request. The downloader accepts a
+smaller buffer and needs no extra container privileges.
+
+If the VPN stops responding, the downloader retries handshakes and can reopen
+the tunnel once no transfer owns it. Queued work waits for a verified VPN
+connection and resumes from the last checked data. This does not change the
+VPN profile or enable direct connections.
+
 ## Quickstart (Docker)
 
 For an isolated test, bind the job API to loopback. Set `WEBHOOK_SECRET` in a private `usenet.env` file. Add the Usenet provider variables listed below. Use the same image tag as the backend and worker.

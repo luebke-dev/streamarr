@@ -34,6 +34,8 @@ const PENALTY_UNKNOWN: Duration = Duration::from_secs(3 * 60);
 const PENALTY_502: Duration = Duration::from_secs(5 * 60);
 const MAX_NETWORK_DELAY: Duration = Duration::from_secs(10 * 60);
 const PENALTY_TOOMANY: Duration = Duration::from_secs(10 * 60);
+// Bound simultaneous handshakes independently from sustained NNTP traffic.
+const MAX_DIALS: usize = 6;
 const PENALTY_PERM: Duration = Duration::from_secs(10 * 60);
 
 /// What to do with a server pool after a failure.
@@ -58,6 +60,14 @@ fn clues_too_many(msg: &str) -> bool {
         || m.contains("connection limit")
         || m.contains("maximum")
         || m.contains("concurrent")
+}
+
+fn connection_limit(err: &str) -> bool {
+    if !matches!(nntp_code(err), Some(400 | 481 | 482 | 502)) {
+        return false;
+    }
+    let lower = err.to_ascii_lowercase();
+    (lower.contains("connection") || lower.contains("session")) && clues_too_many(err)
 }
 
 fn clues_login(msg: &str) -> bool {
@@ -127,7 +137,6 @@ fn classify_error(err: &str) -> Penalty {
         || err.contains("Read failed")
         || err.contains("Write failed")
         || err.contains("Connection closed")
-        || err.contains("Pipeline write failed")
     {
         return Penalty::Transient;
     }
@@ -256,6 +265,14 @@ impl NntpClient {
         let cmd = format!("BODY <{}>", nntp_args::message_id(message_id)?);
 
         self.send_command(&cmd).await?;
+        self.read_body(message_id, received).await
+    }
+
+    async fn read_body(
+        &mut self,
+        message_id: &str,
+        received: Option<&AtomicU64>,
+    ) -> Result<Vec<u8>, AppError> {
         let response = self.read_line_timeout().await?;
 
         if !response.starts_with("222") {
@@ -277,71 +294,15 @@ impl NntpClient {
         }
     }
 
-    /// Send multiple BODY commands and read all responses without waiting between each.
-    /// Returns a Vec of (message_id, Result<body>) in the same order as the input.
-    /// Falls back to sequential if `pipeline_depth` is 1.
-    pub async fn fetch_pipelined(
-        &mut self,
-        message_ids: &[String],
-        received: Option<&AtomicU64>,
-    ) -> Result<Vec<(String, Result<Vec<u8>, AppError>)>, AppError> {
-        if message_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
+    async fn send_pipeline(&mut self, message_ids: &[&str]) -> Result<(), AppError> {
         // A bad argument must not leave an incomplete batch on a pooled connection.
-        let ids = message_ids
-            .iter()
-            .map(|mid| nntp_args::message_id(mid))
-            .collect::<Result<Vec<_>, _>>()?;
-        for mid in ids {
-            let cmd = format!("BODY <{mid}>\r\n");
-            let bytes = cmd.as_bytes();
-            let write_result = match &mut self.writer {
-                Writer::Plain(w) => {
-                    tokio::time::timeout(self.timeout, async {
-                        w.write_all(bytes).await?;
-                        w.flush().await
-                    })
-                    .await
-                }
-                Writer::Tls(w) => {
-                    tokio::time::timeout(self.timeout, async {
-                        w.write_all(bytes).await?;
-                        w.flush().await
-                    })
-                    .await
-                }
-            };
-            match write_result {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => return Err(AppError::Nntp(format!("Pipeline write failed: {}", e))),
-                Err(_) => return Err(AppError::Nntp("Pipeline write timeout".to_string())),
-            }
-        }
-
-        // Now read all responses
-        let mut results = Vec::with_capacity(message_ids.len());
+        let mut commands = String::new();
         for mid in message_ids {
-            let response = self.read_line_timeout().await?;
-            if response.starts_with("222") {
-                // A truncated response invalidates the rest of this pipeline.
-                // Discard the connection and let the existing fallback retry the batch.
-                let body = self.read_multiline_body(received).await?;
-                results.push((mid.clone(), Ok(body)));
-            } else {
-                // Missing articles have a complete one-line response. Other
-                // failures may close the stream before the rest of the batch.
-                match body_error(mid, &response) {
-                    missing @ AppError::ArticleMissing(_) => {
-                        results.push((mid.clone(), Err(missing)))
-                    }
-                    error => return Err(error),
-                }
-            }
+            commands.push_str("BODY <");
+            commands.push_str(nntp_args::message_id(mid)?);
+            commands.push_str(">\r\n");
         }
-
-        Ok(results)
+        self.write_commands(commands.as_bytes()).await
     }
 
     pub async fn group(&mut self, group: &str) -> Result<(), AppError> {
@@ -389,8 +350,11 @@ impl NntpClient {
         received: Option<&AtomicU64>,
     ) -> Result<Vec<u8>, AppError> {
         let mut body = Vec::new();
+        // Reuse storage across the thousands of short lines in a yEnc article.
+        let mut line = Vec::new();
         loop {
-            let line = self.read_raw_line_timeout().await?;
+            line.clear();
+            self.read_raw_line_timeout(&mut line).await?;
             if line == b".\r\n" || line == b".\n" {
                 break;
             }
@@ -418,9 +382,11 @@ impl NntpClient {
                 cmd
             }
         );
-        let data = format!("{}\r\n", cmd);
-        let bytes = data.as_bytes();
+        self.write_commands(format!("{cmd}\r\n").as_bytes()).await
+    }
 
+    /// The caller validates every argument before passing a complete set of commands.
+    async fn write_commands(&mut self, bytes: &[u8]) -> Result<(), AppError> {
         let write_result = match &mut self.writer {
             Writer::Plain(w) => {
                 tokio::time::timeout(self.timeout, async {
@@ -483,18 +449,17 @@ impl NntpClient {
         }
     }
 
-    async fn read_raw_line_timeout(&mut self) -> Result<Vec<u8>, AppError> {
-        let mut buf = Vec::new();
+    async fn read_raw_line_timeout(&mut self, buf: &mut Vec<u8>) -> Result<(), AppError> {
         let read_result = tokio::time::timeout(self.timeout, async {
             match &mut self.reader {
-                Reader::Plain(r) => read_until_newline(r, &mut buf).await,
-                Reader::Tls(r) => read_until_newline(r, &mut buf).await,
+                Reader::Plain(r) => read_until_newline(r, buf).await,
+                Reader::Tls(r) => read_until_newline(r, buf).await,
             }
         })
         .await;
 
         match read_result {
-            Ok(Ok(())) => Ok(buf),
+            Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(AppError::Nntp("Read timeout".to_string())),
         }
@@ -545,6 +510,9 @@ async fn read_until_newline<R: AsyncBufReadExt + Unpin>(
 
 #[derive(Default)]
 struct Backoff {
+    // A provider can reject an additional login while serving other sockets.
+    // Avoid new logins for the penalty window without blocking those transfers.
+    dial_after: Option<Instant>,
     until: Option<Instant>,
     outages: u8,
 }
@@ -567,6 +535,8 @@ struct SingleServerPool {
     timeout: Duration,
     connections: tokio::sync::Mutex<Vec<NntpClient>>,
     semaphore: tokio::sync::Semaphore,
+    dials: tokio::sync::Semaphore,
+    returned: tokio::sync::Notify,
     in_use: AtomicUsize,
     /// `false` after a permanent (auth) failure until the penalty elapses.
     active: AtomicBool,
@@ -588,6 +558,8 @@ impl SingleServerPool {
             control: None,
             connections: tokio::sync::Mutex::new(Vec::new()),
             semaphore: tokio::sync::Semaphore::new(max_conns),
+            dials: tokio::sync::Semaphore::new(MAX_DIALS),
+            returned: tokio::sync::Notify::new(),
             in_use: AtomicUsize::new(0),
             active: AtomicBool::new(true),
             backoff: std::sync::Mutex::new(Backoff::default()),
@@ -687,58 +659,79 @@ impl SingleServerPool {
         self.block_logged.store(false, Ordering::Relaxed);
     }
 
-    /// Open the pool's connections in parallel (best-effort). The old
-    /// sequential version stalled startup for `connections * connect_timeout`
-    /// (up to ~20 min) when a server was down; opening them concurrently
-    /// bounds the worst case to a single connect timeout. Prewarm failures
-    /// are not penalized — the first real fetch classifies and blocks the
-    /// server appropriately.
-    async fn prewarm(&self) {
-        let mut set = tokio::task::JoinSet::new();
-        for _ in 0..self.config.connections {
-            let config = self.config.clone();
-            let timeout = self.timeout;
-            let dialer = self.dialer.clone();
-            set.spawn(async move {
-                let mut client = NntpClient::connect(&config, timeout, &dialer).await?;
-                client
-                    .authenticate(&config.username, &config.password)
-                    .await?;
-                Ok::<NntpClient, AppError>(client)
-            });
-        }
+    async fn connect(&self) -> Result<NntpClient, AppError> {
+        let mut client = NntpClient::connect(&self.config, self.timeout, &self.dialer).await?;
+        client.authenticate(&self.config.username, &self.config.password).await?;
+        Ok(client)
+    }
 
-        let mut conns = self.connections.lock().await;
-        let mut first_err: Option<String> = None;
-        while let Some(joined) = set.join_next().await {
-            match joined {
-                Ok(Ok(client)) => conns.push(client),
-                Ok(Err(e)) => {
-                    if first_err.is_none() {
-                        first_err = Some(e.to_string());
+    /// Reuse an authenticated socket whenever one is returned, even while
+    /// waiting for a handshake slot. A capacity rejection is specific to
+    /// opening new sockets. Bad credentials and protocol errors still block.
+    async fn checkout(&self) -> Result<NntpClient, AppError> {
+        loop {
+            if let Some(control) = &self.control {
+                control.wait_if_paused().await;
+            }
+            if !self.available() {
+                return Err(AppError::Nntp("Provider temporarily blocked".into()));
+            }
+            let returned = self.returned.notified();
+            tokio::pin!(returned);
+            returned.as_mut().enable();
+            if let Some(client) = self.connections.lock().await.pop() {
+                return Ok(client);
+            }
+            let dial = tokio::select! {
+                _ = &mut returned => continue,
+                slot = self.dials.acquire() => slot.expect("NNTP dial semaphore closed"),
+            };
+            // A handshake ahead of us may have closed admission, or a request
+            // may have completed while this task was waiting for a slot.
+            if !self.available() || self.control.as_ref().is_some_and(|c| c.is_paused()) {
+                continue;
+            }
+            let delay = self.backoff.lock().unwrap().dial_after
+                .and_then(|until| until.checked_duration_since(Instant::now()));
+            if let Some(delay) = delay {
+                drop(dial);
+                if let Some(client) = self.connections.lock().await.pop() {
+                    return Ok(client);
+                }
+                // Ongoing transfers wake waiters on release. The timeout
+                // also covers a cancelled dial or a dropped, unusable socket.
+                if tokio::time::timeout(delay.min(Duration::from_secs(1)), returned).await.is_ok() {
+                    continue;
+                }
+                if self.in_use.load(Ordering::Acquire) == 0
+                    && self.dials.available_permits() == MAX_DIALS
+                    && self.connections.lock().await.is_empty()
+                {
+                    let until = self.backoff.lock().unwrap().dial_after;
+                    if let Some(remaining) = until.and_then(|t| t.checked_duration_since(Instant::now())) {
+                        self.block_for(Some(remaining), false, "NNTP connection limit, no usable sockets");
+                        return Err(AppError::Nntp("Provider connection limit reached".into()));
+                    }
+                }
+                continue;
+            }
+            if let Some(client) = self.connections.lock().await.pop() {
+                return Ok(client);
+            }
+            match self.connect().await {
+                Ok(client) => return Ok(client),
+                Err(e) if connection_limit(&e.to_string()) => {
+                    let mut state = self.backoff.lock().unwrap();
+                    if state.dial_after.is_none_or(|t| t <= Instant::now()) {
+                        state.dial_after = Some(Instant::now() + PENALTY_TOOMANY);
+                        warn!("NNTP connection limit reached, reusing authenticated sockets");
                     }
                 }
                 Err(e) => {
-                    if first_err.is_none() {
-                        first_err = Some(e.to_string());
-                    }
+                    self.penalize(&e.to_string());
+                    return Err(e);
                 }
             }
-        }
-
-        if conns.is_empty() {
-            warn!(
-                "Pre-warm: 0/{} connections to {} ({})",
-                self.config.connections,
-                self.config.host,
-                first_err.as_deref().unwrap_or("unknown error")
-            );
-        } else {
-            info!(
-                "Pre-warmed {} connections to {}",
-                conns.len(),
-                self.config.host
-            );
         }
     }
 
@@ -770,6 +763,7 @@ impl SingleServerPool {
         while let Some(result) = probes.join_next().await {
             if let Ok(Some(client)) = result {
                 self.connections.lock().await.push(client);
+                self.returned.notify_one();
             } else {
                 expired += 1;
             }
@@ -808,48 +802,16 @@ impl SingleServerPool {
             .await
             .map_err(|e| AppError::Nntp(format!("Semaphore error: {}", e)))?;
 
-        // A request may have been queued before pause while every connection was busy.
-        if let Some(control) = &self.control {
-            control.wait_if_paused().await;
-        }
-        // The socket occupying this permit may have just blocked the pool.
-        if !self.available() {
-            return Err(AppError::Nntp("Provider temporarily blocked".into()));
-        }
-        let client = {
-            let mut conns = self.connections.lock().await;
-            conns.pop()
-        };
+        let client = self.checkout().await?;
 
-        let client = match client {
-            Some(c) => c,
-            None => {
-                let mut client =
-                    match NntpClient::connect(&self.config, self.timeout, &self.dialer).await {
-                        Ok(c) => c,
-                        Err(e) => {
-                            self.penalize(&e.to_string());
-                            return Err(e);
-                        }
-                    };
-                if let Err(e) = client
-                    .authenticate(&self.config.username, &self.config.password)
-                    .await
-                {
-                    self.penalize(&e.to_string());
-                    return Err(e);
-                }
-                client
-            }
-        };
-
-        // Count only authenticated sockets checked out for a request. Idle,
-        // prewarmed and reconnecting connections do not count as active.
+        // Count only authenticated sockets checked out for a request. Idle
+        // and reconnecting connections do not count as active.
         self.in_use.fetch_add(1, Ordering::Relaxed);
         Ok(NntpPoolGuard {
             in_use: &self.in_use,
             client: Some(client),
             pool_conns: &self.connections,
+            returned: &self.returned,
             _permit: permit,
         })
     }
@@ -863,8 +825,9 @@ pub struct NntpPool {
     primary_config: UsenetConfig,
     backups: Vec<SingleServerPool>,
     backup_configs: Vec<UsenetConfig>,
-    /// Number of BODY commands to pipeline per connection.
-    pipeline_depth: usize,
+    /// Shared bound for speculative batches waiting for ordered writes.
+    /// The per-server semaphore separately limits real NNTP sockets.
+    read_ahead: Arc<tokio::sync::Semaphore>,
 }
 
 impl NntpPool {
@@ -886,11 +849,12 @@ impl NntpPool {
             .map(|c| SingleServerPool::new(c.clone(), timeout, dialer.clone()))
             .collect();
         Self {
+            read_ahead: Arc::new(tokio::sync::Semaphore::new(config.connections)),
             primary: SingleServerPool::new(config.clone(), timeout, dialer),
             primary_config: config,
             backup_configs,
             backups,
-            pipeline_depth: 1,
+
         }
     }
 
@@ -912,10 +876,8 @@ impl NntpPool {
         self
     }
 
-    /// Set the pipeline depth (number of BODY commands sent before reading responses).
-    pub fn with_pipeline_depth(mut self, depth: usize) -> Self {
-        self.pipeline_depth = depth.max(1);
-        self
+    pub(super) fn try_read_ahead(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        self.read_ahead.clone().try_acquire_owned().ok()
     }
 
     /// Number of server pools (primary + backups).
@@ -1037,68 +999,29 @@ impl NntpPool {
         self.ordered_servers().iter().any(|(_, cfg)| !server_expired(cfg, date))
     }
 
-    /// Fetch a batch of articles using pipelining on a single connection.
-    /// Returns results in the same order as `message_ids`.
-    /// `publish_date` is used for retention checks.
-    pub async fn fetch_pipelined_batch(
-        &self,
-        message_ids: &[String],
+    /// Hand off each complete response immediately. An outage in a later
+    /// BODY must not erase the earlier, independently verifiable articles.
+    pub(super) async fn pipeline<'a>(
+        &'a self,
+        ids: Vec<&'a str>,
         groups: &[String],
-        publish_date: Option<DateTime<Utc>>,
-        received: Option<&AtomicU64>,
-    ) -> Vec<(String, Result<Vec<u8>, AppError>)> {
-        // Pipeline against the highest-priority server that is available and
-        // within retention. If that wholesale attempt fails, fall through to
-        // the robust per-article path (which handles failover + penalties).
-        if let Some((pool, _cfg)) = self
+        date: Option<DateTime<Utc>>,
+    ) -> Result<Pipeline<'a>, AppError> {
+        let (pool, _) = self
             .ordered_servers()
             .into_iter()
-            .find(|(pool, cfg)| !server_expired(cfg, publish_date) && pool.available())
-        {
-            if let Ok(results) = self
-                .try_fetch_pipelined_with_group(pool, message_ids, groups, received)
-                .await
-            {
-                return results;
-            }
-        }
-
-        // Fall back to per-article fetch (handles per-article failover logic)
-        let mut results = Vec::with_capacity(message_ids.len());
-        for mid in message_ids {
-            let body = self.fetch_article(mid, groups, publish_date, received).await;
-            results.push((mid.clone(), body));
-        }
-        results
-    }
-
-    /// Pipeline fetch from a specific pool.
-    async fn try_fetch_pipelined_with_group(
-        &self,
-        pool: &SingleServerPool,
-        message_ids: &[String],
-        groups: &[String],
-        received: Option<&AtomicU64>,
-    ) -> Result<Vec<(String, Result<Vec<u8>, AppError>)>, AppError> {
+            .find(|(pool, cfg)| !server_expired(cfg, date) && pool.available())
+            .ok_or_else(|| AppError::Nntp("No available NNTP server".into()))?;
         let mut guard = pool.for_groups(groups).await?;
-
-        match guard
-            .client_mut()
-            .fetch_pipelined(message_ids, received)
-            .await
-        {
-            Ok(results) => {
-                guard.release().await;
-                if results.iter().any(|(_, result)| result.is_ok()) {
-                    pool.note_success();
-                }
-                Ok(results)
-            }
-            Err(e) => {
-                pool.penalize(&e.to_string());
-                Err(e)
-            }
+        if let Err(e) = guard.client_mut().send_pipeline(&ids).await {
+            pool.penalize(&e.to_string());
+            return Err(e);
         }
+        Ok(Pipeline {
+            pool,
+            guard: Some(guard),
+            ids: ids.into_iter(),
+        })
     }
 
     /// Fetch from a specific server pool, sending GROUP command first if needed.
@@ -1126,14 +1049,6 @@ impl NntpPool {
         }
     }
 
-    pub async fn prewarm(&self) {
-        self.primary.prewarm().await;
-        for (i, backup) in self.backups.iter().enumerate() {
-            info!("Pre-warming backup server {}", i + 1);
-            backup.prewarm().await;
-        }
-    }
-
     pub async fn keepalive_all(&self) {
         self.primary.keepalive_all().await;
         for backup in &self.backups {
@@ -1142,10 +1057,45 @@ impl NntpPool {
     }
 }
 
+/// Only a completely drained socket can return to the pool. Dropping
+/// this reader mid-batch (including cancellation) closes the connection.
+pub(super) struct Pipeline<'a> {
+    pool: &'a SingleServerPool,
+    guard: Option<NntpPoolGuard<'a>>,
+    ids: std::vec::IntoIter<&'a str>,
+}
+
+impl Pipeline<'_> {
+    pub(super) async fn next(
+        &mut self,
+        received: Option<&AtomicU64>,
+    ) -> Option<Result<Vec<u8>, AppError>> {
+        let guard = self.guard.as_mut()?;
+        let result = guard
+            .client_mut()
+            .read_body(self.ids.next()?, received)
+            .await;
+        match &result {
+            Ok(_) => self.pool.note_success(),
+            Err(AppError::ArticleMissing(_)) => {}
+            Err(e) => {
+                self.pool.penalize(&e.to_string());
+                self.guard.take();
+                return Some(result);
+            }
+        }
+        if self.ids.len() == 0 {
+            self.guard.take().unwrap().release().await;
+        }
+        Some(result)
+    }
+}
+
 pub struct NntpPoolGuard<'a> {
     in_use: &'a AtomicUsize,
     client: Option<NntpClient>,
     pool_conns: &'a tokio::sync::Mutex<Vec<NntpClient>>,
+    returned: &'a tokio::sync::Notify,
     _permit: tokio::sync::SemaphorePermit<'a>,
 }
 
@@ -1157,8 +1107,8 @@ impl<'a> NntpPoolGuard<'a> {
     /// Return the connection to the pool explicitly (before drop).
     pub async fn release(mut self) {
         if let Some(client) = self.client.take() {
-            let mut conns = self.pool_conns.lock().await;
-            conns.push(client);
+            self.pool_conns.lock().await.push(client);
+            self.returned.notify_one();
         }
     }
 }
@@ -1205,10 +1155,11 @@ mod tests {
             let mut guard = used.acquire().await.unwrap();
             guard
                 .client_mut()
-                .fetch_pipelined(&["a@test".into(), "b@test".into()], None)
+                .send_pipeline(&["a@test", "b@test"])
                 .await
                 .unwrap();
-            guard.release().await;
+            guard.client_mut().read_body("a@test", None).await.unwrap();
+            panic!("partial response unexpectedly completed");
         });
         let mut reader = BufReader::new(&mut peer);
         for id in ["a@test", "b@test"] {
@@ -1236,18 +1187,74 @@ mod tests {
         let (client, mut peer) = test_pair().await;
         pool.primary.connections.lock().await.push(client);
         peer.write_all(b"=ybegin part=2\r\n.\r\n").await.unwrap();
-        let err = pool
-            .try_fetch_pipelined_with_group(
-                &pool.primary,
-                &["first@test".into(), "next@test".into()],
-                &[],
-                None,
-            )
-            .await
-            .expect_err("bad framing must discard the connection");
+        let mut replies = pool.pipeline(vec!["first@test", "next@test"], &[], None).await.unwrap();
+        let err = replies.next(None).await.unwrap().expect_err("bad framing must discard the connection");
+        assert!(replies.next(None).await.is_none());
         assert!(!err.to_string().contains("=ybegin"));
         assert!(pool.available());
         assert!(pool.primary.connections.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn excess_login_waits_for_a_working_connection_instead_of_blocking_the_pool() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let pool = SingleServerPool::new(
+            UsenetConfig {
+                host: addr.ip().to_string(),
+                port: addr.port(),
+                tls: false,
+                connections: 2,
+                ..cfg(false)
+            },
+            Duration::from_secs(1),
+            Dialer::Direct,
+        );
+        let (client, _peer) = test_pair().await;
+        pool.connections.lock().await.push(client);
+        let busy = pool.acquire().await.unwrap();
+        let excess = pool.acquire();
+        tokio::pin!(excess);
+        let reject = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"200 ready\r\n").await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("AUTHINFO USER "));
+            socket.write_all(b"502 too many connections\r\n").await.unwrap();
+            while pool.backoff.lock().unwrap().dial_after.is_none() {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            _ = &mut excess => panic!("a full provider failed a healthy transfer"),
+            _ = reject => {},
+            _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("login limit not recorded"),
+        }
+        assert!(pool.available());
+        busy.release().await;
+        let reused = tokio::time::timeout(Duration::from_secs(1), excess)
+            .await.unwrap().unwrap();
+        assert_eq!(pool.in_use.load(Ordering::Relaxed), 1);
+        assert!(pool.backoff.lock().unwrap().dial_after.is_some());
+        // If the last authenticated connection dies, release the job slot
+        // rather than waiting forever, and do not keep trying new logins.
+        drop(reused);
+        let outcome = tokio::time::timeout(Duration::from_secs(2), pool.acquire())
+            .await.unwrap();
+        assert!(outcome.is_err());
+        assert!(!pool.available());
+        assert!(tokio::time::timeout(Duration::from_millis(50), listener.accept()).await.is_err());
+    }
+
+    #[test]
+    fn only_a_clear_connection_limit_is_a_recoverable_login_rejection() {
+        assert!(connection_limit("Authentication failed: 502 Too many connections"));
+        assert!(connection_limit("NNTP greeting rejected: 400 Connection limit exceeded"));
+        assert!(!connection_limit("Authentication failed: 481 too many failed logins"));
+        assert!(!connection_limit("Authentication failed: 502 incorrect password"));
+        assert!(!connection_limit("Failed to connect: timeout"));
     }
 
     #[tokio::test]
@@ -1290,22 +1297,19 @@ mod tests {
         peer.write_all(b"411 unavailable\r\n430 missing\r\n222 body\r\nnext\r\n.\r\n")
             .await
             .unwrap();
-        let ids = ["first@test".into(), "next@test".into()];
-        let results = pool
-            .try_fetch_pipelined_with_group(&pool.primary, &ids, &["example".into()], None)
-            .await
-            .unwrap();
-        assert!(matches!(results[0].1, Err(AppError::ArticleMissing(_))));
-        assert_eq!(results[1].1.as_ref().unwrap(), b"next\r\n");
+        let ids = vec!["first@test", "next@test"];
+        let mut results = pool.pipeline(ids.clone(), &["example".into()], None).await.unwrap();
+        assert!(matches!(results.next(None).await, Some(Err(AppError::ArticleMissing(_)))));
+        assert_eq!(results.next(None).await.unwrap().unwrap(), b"next\r\n");
+        assert!(results.next(None).await.is_none());
         assert!(pool.available());
         assert_eq!(pool.primary.connections.lock().await.len(), 1);
         peer.write_all(b"400 too many connections\r\n")
             .await
             .unwrap();
-        let err = pool
-            .try_fetch_pipelined_with_group(&pool.primary, &ids, &[], None)
-            .await
-            .unwrap_err();
+        let mut results = pool.pipeline(ids, &[], None).await.unwrap();
+        let err = results.next(None).await.unwrap().unwrap_err();
+        assert!(results.next(None).await.is_none());
         assert!(err.to_string().contains("400"));
         assert!(!pool.available());
         assert!(pool.primary.connections.lock().await.is_empty());

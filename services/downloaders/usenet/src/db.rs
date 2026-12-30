@@ -1,3 +1,4 @@
+pub mod parts;
 use crate::models::job::{Job, JobStatus};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
@@ -17,6 +18,7 @@ pub struct SavedPrefix {
 }
 
 pub struct Database {
+    parts: Option<parts::Parts>,
     pub(crate) conn: std::sync::Arc<Mutex<Connection>>,
 }
 
@@ -65,7 +67,11 @@ impl Database {
         }
 
         database::index_jobs(&conn)?;
+        let parts = parts::Parts::open(path, &conn)
+            .map_err(|error| tracing::warn!(%error, "Using file checkpoints without article cache"))
+            .ok();
         Ok(Self {
+            parts,
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
     }
@@ -104,7 +110,17 @@ impl Database {
                 crc
             ],
         )?;
+        drop(conn);
+        self.retire_parts(id, Some((name, segments)));
         Ok(())
+    }
+
+    fn retire_parts(&self, id: Uuid, prefix: Option<(&str, usize)>) {
+        if let Some(parts) = &self.parts {
+            if let Err(error) = parts.purge(id, prefix) {
+                tracing::warn!(%error, "Could not retire saved articles");
+            }
+        }
     }
 
     pub fn insert_job(&self, job: &Job, nzb_content: &str) -> Result<usize, rusqlite::Error> {
@@ -159,6 +175,13 @@ impl Database {
         )?;
         if updated != 1 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        drop(conn);
+        if matches!(
+            status,
+            JobStatus::Completed | JobStatus::Cancelled | JobStatus::Failed
+        ) {
+            self.retire_parts(*id, None);
         }
         Ok(())
     }

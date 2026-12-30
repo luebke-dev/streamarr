@@ -51,6 +51,9 @@ impl From<io::Error> for DescriptorError {
 }
 
 pub trait Resources: Default + Send + Sync + 'static {
+    /// Opt in when idle connections can be discarded between transfers.
+    const RECONNECT_STALE_TUNNEL: bool = false;
+
     /// Authenticated NNTP connections currently in use, or live peer links.
     /// This must only observe resources, never initialize them.
     fn connections(&self) -> usize {
@@ -203,6 +206,28 @@ impl<R> Access<R> {
 pub type Lease<R> = OwnedRwLockReadGuard<Access<R>>;
 
 impl<R: Resources> Access<R> {
+    fn should_reconnect(&self) -> bool {
+        if self.policy.sealed.is_none() {
+            return false;
+        }
+        match &self.route {
+            Route::Direct(_) => false,
+            Route::Blocked => self.last_attempt.elapsed() >= Duration::from_secs(5),
+            // The tunnel already retries handshakes on the same socket.
+            // A stale UDP mapping may require a new socket and handshake.
+            Route::Protected { proxy, .. } => {
+                R::RECONNECT_STALE_TUNNEL
+                    && self.last_attempt.elapsed() >= tunnel::STALE
+                    && !proxy.connected()
+            }
+        }
+    }
+
+    async fn retire_resources(&mut self) {
+        self.resources.shutdown().await;
+        self.resources = R::default();
+    }
+
     async fn activate(&mut self, store: &Store, policy: Policy) {
         self.route = Route::Blocked;
         self.generation += 1;
@@ -235,16 +260,17 @@ impl<R: Resources> Network<R> {
 
     pub async fn acquire(&self) -> Lease<R> {
         let mut access = self.0.access.clone().read_owned().await;
-        // A temporarily unavailable local bind is retryable. There is no
-        // alternative route when the policy requires a VPN.
-        if matches!(access.route, Route::Blocked)
-            && access.policy.sealed.is_some()
-            && access.last_attempt.elapsed() >= Duration::from_secs(5)
-        {
+        // Only rotate a route once every transfer has released its lease.
+        // Recheck under the exclusive lock in case another caller recovered it.
+        if access.should_reconnect() {
             drop(access);
             if let Ok(mut active) = self.0.access.try_write() {
-                if matches!(active.route, Route::Blocked) {
+                if active.should_reconnect() {
                     let policy = active.policy.clone();
+                    if matches!(active.route, Route::Protected { .. }) {
+                        tracing::warn!("Reopening unresponsive WireGuard tunnel");
+                        active.retire_resources().await;
+                    }
                     active.activate(&self.0.store, policy).await;
                 }
             }

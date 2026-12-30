@@ -84,8 +84,7 @@ impl<R: Resources> Network<R> {
         }
         // No requests can enter during this transition. A failed write or
         // a failed tunnel start must leave the route blocked.
-        active.resources.shutdown().await;
-        active.resources = R::default();
+        active.retire_resources().await;
         if store.save(&policy).is_err() {
             // A partial write may already have set the safety marker.
             active.activate(store, Policy::BLOCKED).await;

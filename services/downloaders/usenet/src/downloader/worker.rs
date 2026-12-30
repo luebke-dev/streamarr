@@ -1,21 +1,20 @@
+mod articles;
+use articles::{Articles, Reader};
 use super::{resume::Prefix, storage};
 use super::archive;
 use crate::config::Config;
 use crate::db::{Database, SavedPrefix};
 use crate::downloader::cache::ArticleCache;
 use streamarr_downloader_common::control::DownloadControl;
-use crate::downloader::decoder::{decode_yenc, is_dmca_content};
 use crate::downloader::nntp_client::NntpPool;
 use crate::downloader::nzb_parser::parse_nzb;
 use crate::downloader::par2file::{
     classify_par2_output, recovery_blocks_in_volume, Par2Outcome,
 };
-use crate::error::AppError;
 use crate::models::job::{Job, JobStatus};
 use crate::queue::priority_queue::PriorityQueue;
 use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
 use chrono::{DateTime, Utc};
-use rand::Rng;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -23,7 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamarr_downloader_common::destination;
 use streamarr_downloader_common::vpn::{Access, Dialer, Resources};
-use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -61,6 +59,8 @@ impl SegmentFailure {
 pub struct ProviderPool(std::sync::Mutex<std::sync::Weak<NntpPool>>);
 
 impl Resources for ProviderPool {
+    const RECONNECT_STALE_TUNNEL: bool = true;
+
     fn connections(&self) -> usize {
         self.0
             .lock()
@@ -161,25 +161,15 @@ impl DownloadWorker {
                 timeout,
                 dialer,
             )
-            .with_control(control)
-            .with_pipeline_depth(config.nntp.pipeline_requests),
+            .with_control(control),
         )
     }
 
     pub async fn run(mut self, network: crate::api::DownloadNetwork) {
         let mut active = tokio::task::JoinSet::new();
         let defaults = self.config.clone();
-        // An empty queue needs no connections. In particular, do not dial a
-        // provider during initial setup before the admin can import a profile.
-        if !self.control.is_paused() && !self.queue.is_empty() {
-            let lease = network.acquire().await;
-            if lease.ready() {
-                if let Some((provider, settings)) = defaults.usenet.provider() {
-                    self.apply_settings(&defaults, provider, settings, &lease);
-                    self.nntp_pool.prewarm().await;
-                }
-            }
-        }
+        // Open sockets on demand. A startup fan-out would race the previous
+        // VPN session and delay the first job behind the slowest handshake.
         let mut keepalive = tokio::time::interval(Duration::from_secs(60));
         keepalive.tick().await;
         loop {
@@ -237,10 +227,10 @@ impl DownloadWorker {
         settings: crate::config::JobSettings,
         access: &Access<ProviderPool>,
     ) {
-        let old_depth = self.config.nntp.pipeline_requests;
+        // Pipeline depth is a job setting. A second pool for the same provider
+        // would duplicate its connection allowance while old jobs drain.
         settings.apply(&mut self.config, defaults);
         if self.config.usenet != provider
-            || self.config.nntp.pipeline_requests != old_depth
             || self.network_generation != Some(access.generation())
         {
             self.config.usenet = provider;
@@ -346,11 +336,16 @@ impl DownloadWorker {
         let db = self.db.clone();
         let parsed = tokio::task::spawn_blocking(move || {
             let xml = db.nzb_content(job_id)?;
-            db.prefixes(job_id).map(|saved| (parse_nzb(&xml), saved))
+            let saved = db.prefixes(job_id)?;
+            let parts = db.pending_parts(job_id, &saved).unwrap_or_else(|error| {
+                warn!(%error, "Continuing from the last file checkpoints");
+                HashMap::new()
+            });
+            Ok::<_, rusqlite::Error>((parse_nzb(&xml), saved, parts))
         }).await;
-        let (nzb, mut checkpoints) = match parsed {
-            Ok(Ok((Ok(nzb), saved))) => (nzb, saved),
-            Ok(Ok((Err(e), _))) => {
+        let (nzb, mut checkpoints, mut parts) = match parsed {
+            Ok(Ok((Ok(nzb), saved, parts))) => (nzb, saved, parts),
+            Ok(Ok((Err(e), _, _))) => {
                 self.fail_job(job_id, &format!("NZB parse error: {e}")).await;
                 return;
             }
@@ -370,7 +365,7 @@ impl DownloadWorker {
         if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
             return;
         }
-        if checkpoints.is_empty() {
+        if checkpoints.is_empty() && parts.is_empty() {
             let data_files: Vec<_> = nzb.files.iter().filter(|f| !f.is_par2()).collect();
             let ids: Vec<String> = data_files.iter()
                 .flat_map(|f| f.segments.iter().map(|s| s.message_id.clone()))
@@ -416,12 +411,25 @@ impl DownloadWorker {
             return;
         }
         let (essential_files, par2_volumes) = nzb.split_par2_volumes();
-        // Keep the last durable progress visible during the full CRC pass.
-        // Never credit unrelated records, on-demand PAR2 volumes or file tails.
+        // Only credit records belonging to this NZB. The parts index
+        // excludes every article already covered by an ordered checkpoint.
+        let lengths: HashMap<_, _> = essential_files
+            .iter()
+            .map(|file| (file.filename.as_str(), file.segments.len()))
+            .collect();
+        parts.retain(|name, saved| {
+            let Some(len) = lengths.get(name.as_str()) else {
+                return false;
+            };
+            saved.retain(|idx, _| idx < len);
+            !saved.is_empty()
+        });
         let Some(saved_bytes) = essential_files
             .iter()
             .filter_map(|file| checkpoints.get(&file.filename))
-            .try_fold(0u64, |total, record| total.checked_add(record.bytes))
+            .map(|record| record.bytes)
+            .chain(parts.values().flat_map(|segments| segments.values().copied()))
+            .try_fold(0u64, u64::checked_add)
         else {
             self.pause_storage(job_id, "Invalid saved byte count").await;
             return;
@@ -590,35 +598,41 @@ impl DownloadWorker {
             drop(receiver);
         }
 
-        // Files download in parallel. Peak RAM is now bounded by the global
-        // ArticleCache budget (see downloader/cache.rs), so the old hard cap of
-        // 10 concurrent files is no longer needed to prevent OOM — connection
-        // count (NNTP pool) and the cache budget are the real limiters. Keep a
-        // generous ceiling just to bound task/FD count on huge NZBs.
-        let file_semaphore = Arc::new(tokio::sync::Semaphore::new(64));
+        let articles = Arc::new(Articles {
+            worker: self.clone(),
+            job: job_id,
+            received: network_bytes,
+            verified: downloaded_bytes.clone(),
+            parts,
+            date: publish_date,
+            _lease: lease,
+        });
+        // The socket pool and byte budget are shared across every file.
+        // This separate limit bounds the number of open output files.
+        const MAX_OPEN_FILES: usize = 64;
+        let file_count = essential_files.iter()
+            .filter(|file| file.segments.len() > 1)
+            .count()
+            .clamp(1, MAX_OPEN_FILES);
+        let file_semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_OPEN_FILES));
         let mut file_handles = tokio::task::JoinSet::new();
 
         for file in &essential_files {
-            let pool = self.nntp_pool.clone();
-            let counter = network_bytes.clone();
+            let source = articles.clone();
             let written = downloaded_bytes.clone();
             let db = self.db.clone();
             let failed_counter = total_failed.clone();
             let missing_counter = perm_missing.clone();
             let file_path = temp_path.join(&file.filename);
             let saved = checkpoints.remove(&file.filename);
-            let segments = file.segments.clone();
-            let groups = file.groups.clone();
+            let file = Arc::new((*file).clone());
             let jobs = self.jobs.clone();
             let jid = job_id;
             let rar_tx = archive::first_rar(&file.filename).then(|| rar_done_tx.clone());
             let pipeline_depth = self.config.nntp.pipeline_requests;
             let file_permit = file_semaphore.clone();
-            let cache = self.article_cache.clone();
             let control = self.control.clone();
-            let queue = self.queue.clone();
 
-            let file_lease = lease.clone();
             file_handles.spawn(async move {
                 let _permit = file_permit.acquire().await
                     .map_err(|e| format!("File semaphore error: {}", e))?;
@@ -633,111 +647,41 @@ impl DownloadWorker {
                     let _ = tokio::fs::create_dir_all(parent).await;
                 }
 
-                // Streaming assembler: segments arrive sorted ascending
-                // (nzb_parser sorts them) and each batch is written straight
-                // to the file in order, then dropped — a file never holds more
-                // than one batch in RAM (vs. the old whole-file BTreeMap that
-                // used ~7 GB on big releases). Byte output is identical: failed
-                // segments are skipped, the rest concatenated in order.
-                let mut prefix = loop_restore(saved, &file_path, segments.len(), &written).await?;
-                let skip = prefix.segments;
+                let segment_count = file.segments.len();
+                let mut prefix = loop_restore(saved, &file_path, segment_count, &written).await?;
+                let mut reader = Reader::new(source, file, prefix.segments, file_count);
                 let mut file_failed = 0usize;
-
-                // Effective batch: pipeline depth when pipelining, otherwise a
-                // fixed window so the sequential path is memory-bounded too
-                // instead of fetching every segment of the file at once.
-                let batch_size = if pipeline_depth > 1 { pipeline_depth } else { 30 };
-
-                for chunk in segments[skip..].chunks(batch_size) {
-                    // Pause/cancel checkpoint at each batch boundary. Parks
-                    // here (no pool connections held between batches) while
-                    // the job or whole downloader is paused.
-                    let chunk_bytes: usize = chunk.iter().map(|s| s.bytes as usize).sum();
-                    let _reservation = loop {
-                        if Self::wait_for_job(&control, &jobs, jid, Some(&queue)).await {
-                            return Err("Cancelled".to_string());
-                        }
-                        let reservation = cache.reserve(chunk_bytes).await;
-                        // A request can arrive while awaiting the cache. Never
-                        // park a background task holding the next batch's RAM.
-                        let state = jobs.read().await;
-                        if state.get(&jid).is_some_and(|job|
-                            job.status == JobStatus::Downloading && !queue.is_preempted(jid)
-                        ) && !control.is_paused() {
-                            break reservation;
-                        }
-                    };
-                    if pipeline_depth > 1 && segments.len() > 1 {
-                        let mids: Vec<String> = chunk.iter().map(|s| s.message_id.clone()).collect();
-                        let results = pool.fetch_pipelined_batch(&mids, &groups, publish_date, Some(&counter)).await;
-                        for (seg, (_, result)) in chunk.iter().zip(results) {
-                            let decoded = match result {
-                                Ok(body) if is_dmca_content(&body) => {
-                                    Err(SegmentFailure::Missing(format!("Takedown for segment {}", seg.number)))
+                // Keep the existing checkpoint interval even when a pipeline
+                // is split into smaller batches to fit the cache.
+                let interval = if pipeline_depth > 1 { pipeline_depth } else { 30 };
+                let mut committed = prefix.segments;
+                while let Some(batch) = reader.next().await? {
+                    for result in batch.results {
+                        match result {
+                            Ok(data) => {
+                                Self::write_segment(&mut prefix, &file_path, &data.bytes, &control, &jobs, jid).await?;
+                                if !data.counted {
+                                    written.fetch_add(data.bytes.len() as u64, Ordering::Relaxed);
                                 }
-                                Ok(body) => match decode_yenc(&body) {
-                                    Ok(d) if d.crc_valid => Ok(d.data),
-                                    _ => Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await.map(|(_, d)| d),
-                                },
-                                Err(_) if !pool.available() => Err(SegmentFailure::Unavailable),
-                                Err(_) => Self::fetch_segment(pool.clone(), seg.message_id.clone(), seg.number, counter.clone(), groups.clone(), publish_date).await.map(|(_, d)| d),
-                            };
-                            let data = match decoded {
-                                Ok(data) => Some(data),
-                                Err(failure) => {
-                                    failure.account(&missing_counter, &failed_counter)?;
-                                    file_failed += 1;
-                                    None
-                                }
-                            };
-                            if let Some(data) = data {
-                                Self::write_segment(&mut prefix,&file_path,&data,&control,&jobs,jid).await?;
-                                written.fetch_add(data.len() as u64,Ordering::Relaxed);
                             }
-                        }
-                    } else {
-                        // Sequential window: fetch the batch concurrently, then
-                        // write results in segment order (push order == sorted).
-                        let mut seg_handles = Vec::with_capacity(chunk.len());
-                        for segment in chunk {
-                            let p = pool.clone();
-                            let mid = segment.message_id.clone();
-                            let sn = segment.number;
-                            let ctr = counter.clone();
-                            let grps = groups.clone();
-                            // A sibling may still be unwinding on a file failure.
-                            let segment_lease = file_lease.clone();
-                            seg_handles.push(tokio::spawn(async move {
-                                let _lease = segment_lease;
-                                Self::fetch_segment(p, mid, sn, ctr, grps, publish_date).await
-                            }));
-                        }
-                        for handle in seg_handles {
-                            let data = match handle.await {
-                                Ok(Ok((_num, d))) => Some(d),
-                                Ok(Err(e)) => {
-                                    e.account(&missing_counter, &failed_counter)?;
-                                    file_failed += 1;
-                                    None
-                                }
-                                Err(_) => return Err(PROVIDER_UNAVAILABLE.into()),
-                            };
-                            if let Some(data) = data {
-                                Self::write_segment(&mut prefix,&file_path,&data,&control,&jobs,jid).await?;
-                                written.fetch_add(data.len() as u64,Ordering::Relaxed);
+                            Err(failure) => {
+                                failure.account(&missing_counter, &failed_counter)?;
+                                file_failed += 1;
                             }
                         }
                     }
-                    if file_failed==0 {
+                    if file_failed == 0 && (prefix.segments == segment_count || prefix.segments - committed >= interval) {
                         for attempt in 0.. {
-                            match prefix.commit(&db,jid,&file_path).await {
-                                Ok(())=>break,
-                                Err(e)=>if !storage::backoff(&e,attempt).await {return Err(Self::disk_err("Checkpoint",&file_path,&e))},
+                            match prefix.commit(&db, jid, &file_path).await {
+                                Ok(()) => {
+                                    committed = prefix.segments;
+                                    break;
+                                }
+                                Err(e) if storage::backoff(&e, attempt).await => continue,
+                                Err(e) => return Err(Self::disk_err("Checkpoint", &file_path, &e)),
                             }
                         }
                     }
-                    // _reservation drops here → the next batch can only start
-                    // fetching once this one has been written to disk.
 
                     // Fail fast on unrecoverable posts: more missing segments
                     // than PAR2 could ever repair means the upload is dead (or
@@ -748,7 +692,7 @@ impl DownloadWorker {
                         Some(capacity) => failed_total > capacity,
                         // No usable PAR2 capacity: only a large file whose
                         // failure rate is clearly fatal triggers the abort.
-                        None => segments.len() >= 100 && file_failed * 4 > segments.len(),
+                        None => segment_count >= 100 && file_failed * 4 > segment_count,
                     };
                     if unrecoverable {
                         // `failed_total` counts the whole release, `file_failed`
@@ -768,7 +712,7 @@ impl DownloadWorker {
 
                 if file_failed > 0 {
                     warn!("File {:?} had {}/{} failed segments",
-                        file_path.file_name().unwrap_or_default(), file_failed, segments.len());
+                        file_path.file_name().unwrap_or_default(), file_failed, segment_count);
                 }
 
                 if prefix.bytes==0 {return Ok(());}
@@ -820,22 +764,35 @@ impl DownloadWorker {
 
         let total_failed_segments = total_failed.load(Ordering::Relaxed);
         let permanently_missing = perm_missing.load(Ordering::Relaxed);
-        progress_handle.abort();
 
         // --- PAR2: only verify/repair if there were failed segments ---
         // When all CRC32 checks passed, skip PAR2 (like SABnzbd's quick-check)
         if total_failed_segments > 0 {
             direct.shutdown().await;
         }
-        if total_failed_segments > 0 && has_par2_files {
+        let repair = if total_failed_segments > 0 && has_par2_files {
             info!("Job {} had {} failed segments ({} missing), running PAR2",
                 job_id, total_failed_segments, permanently_missing);
-            if let Err(e) = self
-                .par2_repair_with_volumes(&temp_path, &par2_volumes, publish_date)
-                .await
-            {
+            self.par2_repair_with_volumes(&temp_path, &par2_volumes, &articles).await
+        } else {
+            Ok(())
+        };
+        progress_handle.abort();
+        let _ = progress_handle.await;
+        if let Some(job) = self.jobs.write().await.get_mut(&job_id) {
+            job.speed_bps = 0;
+            job.downloaded_bytes = downloaded_bytes.load(Ordering::Relaxed);
+            job.progress = percent(job.downloaded_bytes);
+        }
+        if total_failed_segments > 0 && has_par2_files {
+            if let Err(e) = repair {
+                if e == "Cancelled" { return; }
                 if e == PROVIDER_UNAVAILABLE {
                     self.defer_job(job_id).await;
+                    return;
+                }
+                if e.starts_with("DISKFULL:") || e.starts_with("STORAGE:") {
+                    self.pause_storage(job_id, &e).await;
                     return;
                 }
                 // "post incomplete…" already says what is wrong; wrapping it in
@@ -1022,91 +979,6 @@ impl DownloadWorker {
         }
     }
 
-    /// Fetch a single segment with full retry logic.
-    async fn fetch_segment(
-        pool: Arc<NntpPool>, msg_id: String, seg_num: u32,
-        counter: Arc<AtomicU64>, groups: Vec<String>,
-        publish_date: Option<DateTime<Utc>>,
-    ) -> Result<(u32, Vec<u8>), SegmentFailure> {
-        const MAX_RETRIES: u32 = 6;
-        // Mirrors SABnzbd's `max_art_tries=3`. Even 423/430 can be transient under
-        // server load (dropped connections, overload); give them a few retries before
-        // declaring the article permanently missing.
-        const MAX_MISSING_TRIES: u32 = 3;
-        let mut last_err = String::new();
-        let mut is_missing = false;
-        let mut unavailable = false;
-        let mut missing_attempts: u32 = 0;
-
-        for attempt in 0..MAX_RETRIES {
-            if attempt > 0 {
-                let base_ms = 500 * (1 << attempt.min(4));
-                let jitter = rand::thread_rng().gen_range(0..500);
-                tokio::time::sleep(Duration::from_millis(base_ms + jitter)).await;
-            }
-
-            let raw_body = match pool.fetch_article(&msg_id, &groups, publish_date, Some(&counter)).await {
-                Ok(b) => {
-                    unavailable = false;
-                    b
-                }
-                Err(e) => {
-                    if let AppError::ArticleMissing(err_str) = e {
-                        missing_attempts += 1;
-                        last_err = format!(
-                            "Article missing for segment {} (missing attempt {}/{}): {}",
-                            seg_num, missing_attempts, MAX_MISSING_TRIES, err_str,
-                        );
-                        if missing_attempts >= MAX_MISSING_TRIES {
-                            is_missing = true;
-                            break;
-                        }
-                        continue;
-                    }
-                    if !pool.available() {
-                        return Err(SegmentFailure::Unavailable);
-                    }
-                    unavailable = true;
-                    continue;
-                }
-            };
-
-            if is_dmca_content(&raw_body) {
-                is_missing = true;
-                last_err = format!("DMCA/takedown detected for segment {}", seg_num);
-                break;
-            }
-
-            match decode_yenc(&raw_body) {
-                Ok(result) => {
-                    if result.crc_valid {
-                        return Ok((seg_num, result.data));
-                    }
-                    last_err = format!("CRC32 mismatch for segment {} (attempt {})", seg_num, attempt + 1);
-                    continue;
-                }
-                Err(e) => {
-                    let err_str = e.to_string();
-                    if err_str.contains("DMCA") || err_str.contains("takedown") {
-                        is_missing = true;
-                        last_err = format!("DMCA for segment {}: {}", seg_num, err_str);
-                        break;
-                    }
-                    last_err = format!("yEnc decode error segment {} (attempt {}): {}", seg_num, attempt + 1, e);
-                    continue;
-                }
-            }
-        }
-
-        Err(if is_missing {
-            SegmentFailure::Missing(last_err)
-        } else if unavailable {
-            SegmentFailure::Unavailable
-        } else {
-            SegmentFailure::Corrupt(last_err)
-        })
-    }
-
     async fn cleanup_archives(dir: &Path) {
         let Ok(mut read_dir) = tokio::fs::read_dir(dir).await else { return };
         while let Ok(Some(entry)) = read_dir.next_entry().await {
@@ -1182,7 +1054,7 @@ impl DownloadWorker {
         &self,
         temp_path: &Path,
         par2_volumes: &[&crate::models::nzb::NzbFile],
-        publish_date: Option<DateTime<Utc>>,
+        articles: &Arc<Articles>,
     ) -> Result<(), String> {
         // Volumes still available to fetch, fewest recovery blocks first so we
         // pull the least recovery data needed to cover the deficit.
@@ -1217,7 +1089,7 @@ impl DownloadWorker {
                     while acquired < needed && !remaining.is_empty() {
                         let vol = remaining.remove(0);
                         let blocks = recovery_blocks_in_volume(&vol.filename).unwrap_or(0);
-                        if self.download_nzb_file(vol, temp_path, publish_date).await? {
+                        if self.download_recovery_volume(vol, temp_path, articles).await? {
                             acquired += blocks;
                             fetched_any = true;
                             info!(
@@ -1240,54 +1112,36 @@ impl DownloadWorker {
         Err("PAR2 repair did not converge after maximum rounds".to_string())
     }
 
-    /// Download a single NZB file (used for on-demand PAR2 volumes) into
-    /// `dir`, writing only CRC-valid segments in order. Returns true if the
-    /// file was written. Reserves cache budget like the main download path.
-    async fn download_nzb_file(
+    /// Reuse the ordered reader for recovery. The direct unpack task is
+    /// already stopped and its private stage is reset on retry or restart.
+    /// Only publish a complete volume to par2repair.
+    async fn download_recovery_volume(
         &self,
         file: &crate::models::nzb::NzbFile,
         dir: &Path,
-        publish_date: Option<DateTime<Utc>>,
+        articles: &Arc<Articles>,
     ) -> Result<bool, String> {
-        let bytes: usize = file.segments.iter().map(|s| s.bytes as usize).sum();
-        let _reservation = self.article_cache.reserve(bytes).await;
-
-        let mut data: Vec<(u32, Vec<u8>)> = Vec::new();
-        for seg in &file.segments {
-            self.control.wait_if_paused().await;
-            let raw = match self
-                .nntp_pool
-                .fetch_article(&seg.message_id, &file.groups, publish_date, None)
-                .await
-            {
-                Ok(raw) => raw,
-                Err(AppError::ArticleMissing(_)) => return Ok(false),
-                Err(_) => return Err(PROVIDER_UNAVAILABLE.into()),
-            };
-            if let Ok(result) = decode_yenc(&raw) {
-                if result.crc_valid {
-                    self.control.throttle(result.data.len() as u64).await;
-                    self.control.wait_if_paused().await;
-                    data.push((seg.number, result.data));
-                }
+        let stage = dir.join(archive::STAGE);
+        archive::reset(dir).await.map_err(|e| Self::disk_err("Reset", &stage, &e))?;
+        tokio::fs::create_dir(&stage).await.map_err(|e| Self::disk_err("Create", &stage, &e))?;
+        let path = stage.join("recovery");
+        let mut prefix = Prefix::default();
+        let mut reader = Reader::new(articles.clone(), Arc::new(file.clone()), 0, 1);
+        while let Some(batch) = reader.next().await? {
+            for result in batch.results {
+                let data = match result {
+                    Ok(data) => data,
+                    Err(SegmentFailure::Unavailable) => return Err(PROVIDER_UNAVAILABLE.into()),
+                    Err(_) => return Ok(false),
+                };
+                Self::write_segment(&mut prefix, &path, &data.bytes, &self.control, &self.jobs, articles.job).await?;
             }
         }
-        if data.is_empty() {
-            return Ok(false);
-        }
-        data.sort_by_key(|(n, _)| *n);
-        let dest_file = dir.join(&file.filename);
-        Ok(match tokio::fs::File::create(&dest_file).await {
-            Ok(mut f) => {
-                for (_, d) in &data {
-                    if f.write_all(d).await.is_err() {
-                        return Ok(false);
-                    }
-                }
-                f.flush().await.is_ok()
-            }
-            Err(_) => false,
-        })
+        if prefix.bytes == 0 { return Ok(false); }
+        drop(prefix);
+        tokio::fs::rename(&path, dir.join(&file.filename)).await
+            .map_err(|e| Self::disk_err("Publish recovery volume", &path, &e))?;
+        Ok(true)
     }
 
     /// Returns true if the filename stem looks obfuscated (random characters, no real words).
