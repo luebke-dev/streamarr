@@ -33,12 +33,19 @@ from streamarr.infrastructure.observability.monitoring import (
     favorite_writable,
 )
 from streamarr.modules.collections.services.favorite_scope import (
+    has_favorite,
     lock_lineage,
     protected_items,
     subtree,
 )
-from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.libraries.types import get_plugin_for_media_type
+from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.modules.media.services.media_access import can_read_media, catalog_limit
+from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.settings.services.store import SettingsService
+from streamarr.modules.users.models.user import User
+from streamarr.modules.users.services.permission import PermissionService
+from streamarr.shared.age_rating import age_filter_clause
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +120,73 @@ async def _set_monitored(
     res = await db.execute(stmt)
     await db.commit()
     return res.rowcount or 0
+
+
+async def promote_favorite_files(db: AsyncSession, root_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """Only copy accessible downloads. Scanned files already have a physical library."""
+    user = await db.get(User, user_id)
+    item = await db.get(MediaItem, root_id)
+    if not user or not user.is_active or not item:
+        return
+    plugin = get_plugin_for_media_type(item.media_type)
+    promote = getattr(plugin, "promote_to_library", None)
+    if not plugin or not promote:
+        return
+    permissions = await PermissionService(db).resolve_user_permissions(user_id)
+    if not permissions.favorites_permanent or not can_read_media(user, permissions, item):
+        return
+
+    active = has_favorite(user_id, root_id)
+    tree = subtree(
+        MediaItem.guid == root_id,
+        MediaItem.media_type.in_(media_types_for_library(plugin.get_library_type())),
+        age_filter_clause(catalog_limit(user, permissions, metadata=False)),
+    )
+    unplaced = (
+        MediaFile.library_guid.is_(None),
+        MediaFile.library_root.is_(None),
+        MediaFile.file_path != "",
+    )
+    pending = (
+        select(MediaFile.guid)
+        .where(active, MediaFile.media_item_guid.in_(select(tree.c.guid)), *unplaced)
+        .order_by(MediaFile.guid)
+    )
+    # Re-check the active favorite and file location under the file lock.
+    # An album and its artist can be queued independently for the same song.
+    lock_file = (
+        select(MediaFile)
+        .where(active, *unplaced)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    # Copy one file per transaction. Keep a cursor even when placement fails
+    # or the download already resides under the configured root.
+    cursor = None
+    while True:
+        page = pending if cursor is None else pending.where(MediaFile.guid > cursor)
+        ids = (await db.scalars(page.limit(64))).all()
+        if not ids:
+            return
+        for file_id in ids:
+            await _promote_one(db, lock_file, file_id, promote)
+        cursor = ids[-1]
+
+
+async def _promote_one(db, lock_file, file_id, promote):
+    file = await db.scalar(lock_file.where(MediaFile.guid == file_id))
+    if file is None:
+        return
+    try:
+        result = await promote(file, db)
+        if not result.get("success"):
+            logger.warning("Favorite promotion failed for %s: %s", file_id, result.get("error"))
+        if db.in_transaction():
+            # A no-op or a rejected copy still holds the row lock.
+            await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.exception("Could not promote favorite file %s", file_id)
 
 
 async def backfill_favorite_monitored_impl(

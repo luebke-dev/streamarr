@@ -76,6 +76,11 @@ def favorite_ids(owner_guid: UUID | None = None):
     return query if owner_guid is None else query.where(List.owner_guid == owner_guid)
 
 
+def has_favorite(owner_guid: UUID, item_guid: UUID):
+    """SQL expression for a current favorite, including inside a locked file query."""
+    return favorite_ids(owner_guid).where(ListItem.item_guid == item_guid).exists()
+
+
 async def lock_lineage(db: AsyncSession, items: set[UUID]) -> set[UUID]:
     """Serialize different users and the cleanup worker on the same media rows."""
     tree = lineage(items)

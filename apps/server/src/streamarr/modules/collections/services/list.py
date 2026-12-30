@@ -2,7 +2,6 @@
 
 import logging
 import uuid
-from collections import defaultdict
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, case, func, or_, select, true
@@ -33,12 +32,11 @@ from streamarr.modules.collections.schemas.list import (
 )
 from streamarr.modules.collections.services.favorite_scope import (
     active_favorites,
+    has_favorite,
     lock_lineage,
 )
-from streamarr.modules.libraries.types.book_formats import is_audiobook
 from streamarr.modules.media.models.media import (
     Genre,
-    MediaFile,
     MediaItem,
     MediaType,
     media_genre_table,
@@ -46,6 +44,7 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.schemas.media import MediaItemRead
 from streamarr.modules.media.services.media_access import catalog_limit
 from streamarr.modules.media.services.media_visibility import media_types_for_library
+from streamarr.modules.media.services.summaries import prepare_cards
 from streamarr.modules.users.models.user import User
 from streamarr.shared.age_rating import age_filter_clause
 
@@ -550,49 +549,13 @@ class ListService:
 
         return items
 
-    async def _book_paths(
-        self, book_ids: list[uuid.UUID]
-    ) -> dict[uuid.UUID, list[str]]:
-        """Only fetch paths for books on this page, including multi-file audiobooks."""
-        paths: dict[uuid.UUID, list[str]] = defaultdict(list)
-        if book_ids:
-            books = select(MediaFile.media_item_guid, MediaFile.file_path).where(
-                MediaFile.media_item_guid.in_(book_ids)
-            )
-            chapters = (
-                select(MediaItem.parent_guid, MediaFile.file_path)
-                .join(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
-                .where(
-                    MediaItem.parent_guid.in_(book_ids),
-                    MediaItem.media_type == MediaType.AUDIOBOOK_CHAPTERS,
-                )
-            )
-            for guid, path in await self.db.execute(books.union_all(chapters)):
-                paths[guid].append(path)
-        return paths
-
     async def get_card_data(
         self, item_guids: list[uuid.UUID], language: str | None
     ) -> dict[uuid.UUID, dict]:
         """Batch-load localized list and chart cards after visibility and ranking."""
         media_map = await self.get_media_items_by_guids(item_guids)
-        # Apply translations to media items
-        translation_map = {}
-        if item_guids and language:
-            from streamarr.modules.metadata.services.translation import (
-                TranslationService,
-            )
-
-            translation_map = await TranslationService(self.db).localized_fields(
-                item_guids, language
-            )
-
-        book_paths = await self._book_paths(
-            [g for g, item in media_map.items() if item.media_type == MediaType.BOOKS]
-        )
         cards = {}
         for media_data in media_map.values():
-            t = translation_map.get(media_data.guid, {})
             cards[media_data.guid] = {
                 "guid": str(media_data.guid),
                 "media_type": media_data.media_type.value,
@@ -600,7 +563,7 @@ class ListService:
                 "updated_at": media_data.updated_at.isoformat()
                 if media_data.updated_at
                 else None,
-                "title": t.get("title") or media_data.title,
+                "title": media_data.title,
                 "poster_path": media_data.poster_path,
                 **card_logo_fields(media_data),
                 "content_rating": media_data.content_rating,
@@ -609,13 +572,10 @@ class ListService:
                 "release_date": media_data.release_date.isoformat()
                 if media_data.release_date
                 else None,
-                "description": t.get("description") or media_data.description,
+                "description": media_data.description,
                 "vote_average": getattr(media_data, "vote_average", None),
             }
-            if media_data.media_type == MediaType.BOOKS:
-                cards[media_data.guid]["is_audiobook"] = is_audiobook(
-                    book_paths.get(media_data.guid, []), media_data.extra_data
-                )
+        await prepare_cards(self.db, cards.items(), language)
         return cards
 
     async def get_items_with_data(
@@ -1310,15 +1270,8 @@ class ListService:
     async def is_in_favorites(
         self, user_guid: str | uuid.UUID, media_item_guid: uuid.UUID
     ) -> bool:
-        exists = (
-            select(ListItem.guid)
-            .where(
-                ListItem.list_guid == self.favorites_id(user_guid).scalar_subquery(),
-                ListItem.item_guid == media_item_guid,
-            )
-            .exists()
-        )
-        return bool(await self.db.scalar(select(exists)))
+        active = has_favorite(_convert_to_uuid(user_guid), media_item_guid)
+        return bool(await self.db.scalar(select(active)))
 
     async def toggle_favorite(
         self,

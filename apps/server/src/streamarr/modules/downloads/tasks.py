@@ -15,7 +15,6 @@ from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import note_retry
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.downloads.services.import_delivery import resume_imports
-from streamarr.modules.libraries.types import get_plugin_instance
 
 # Unified media models
 from streamarr.modules.media.models.media import MediaReleaseLink
@@ -130,43 +129,15 @@ async def _prepare_imported_video(db, result: dict) -> None:
 
 
 @broker.task(task_name="streamarr.worker:promote_favorite_to_library")
-async def promote_favorite_to_library(media_item_guid: str) -> None:
-    """Copy an rclone-registered media_file into /library after favoriting."""
-    from streamarr.modules.libraries.types import (
-        get_library_type_for_media_item_type,
+async def promote_favorite_to_library(media_item_guid: str, user_guid: str) -> None:
+    """Copy registered downloads covered by a current permanent favorite."""
+    from streamarr.modules.collections.jobs.favorites_monitor import (
+        promote_favorite_files,
     )
-    from streamarr.modules.media.models.media import MediaFile, MediaItem
 
-    try:
-        async with sessionmanager.session() as db:
-            from sqlalchemy import select
-
-            item = await db.get(MediaItem, media_item_guid)
-            if not item:
-                return
-
-            library_type = get_library_type_for_media_item_type(item.media_type)
-            plugin = get_plugin_instance(item.media_type) or (
-                get_plugin_instance(library_type) if library_type else None
-            )
-            if not plugin or not hasattr(plugin, "promote_to_library"):
-                return
-
-            files_result = await db.execute(
-                select(MediaFile).where(MediaFile.media_item_guid == item.guid)
-            )
-            for mf in files_result.scalars().all():
-                try:
-                    await plugin.promote_to_library(mf, db)
-                except Exception as e:
-                    logger.warning(
-                        "promote_to_library failed for %s: %s",
-                        mf.file_path,
-                        e,
-                    )
-    except Exception as e:
-        logger.error(
-            "promote_favorite_to_library failed for %s: %s", media_item_guid, e
+    async with sessionmanager.session() as db:
+        await promote_favorite_files(
+            db, uuid.UUID(media_item_guid), uuid.UUID(user_guid)
         )
 
 

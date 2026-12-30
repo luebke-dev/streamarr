@@ -19,9 +19,8 @@ from streamarr.modules.collections.services.list import (
     ListService,
 )
 from streamarr.modules.libraries.types.categories import category_for
-from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_visibility import media_types_for_library
-from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
 from streamarr.modules.users.models.user import User
 from streamarr.shared.age_rating import age_filter_clause
 
@@ -72,18 +71,19 @@ class FavoriteService:
         return media_item
 
     async def resolve_root_item(self, media_item: MediaItem) -> MediaItem:
-        """Keep music favorites independent. Other types use the series or root item.
-
-        Loads up to 3 ancestor levels in a single batch query using a recursive
-        CTE, avoiding the N+1 pattern of one query per level.
-        """
-        if media_item.parent_guid is None or category_for(media_item.media_type) == "MUSIC":
+        """Episodes belong to the show and chapters to the book. Music stays independent."""
+        category = category_for(media_item.media_type)
+        if not media_item.parent_guid or not category or category == "MUSIC":
+            return media_item
+        if category == "BOOKS" and media_item.media_type != MediaType.AUDIOBOOK_CHAPTERS:
             return media_item
 
         cte = lineage({media_item.guid})
+        kinds = [MediaType.BOOKS] if category == "BOOKS" else media_types_for_library(category)
         root_item = await self.db.scalar(
             select(MediaItem)
             .join(cte, MediaItem.guid == cte.c.node)
+            .where(MediaItem.media_type.in_(kinds))
             .order_by(cte.c.depth.desc())
             .limit(1)
         )
@@ -137,11 +137,7 @@ class FavoriteService:
         action = "favorited" if is_now_favorited else "unfavorited"
         logger.info("User %s %s item %s (%s)", user_guid, action, root_item.guid, item_type)
 
-        # Queue the rclone → library promotion for this item's files so the
-        # favorited copy survives remote retention. Episodes/seasons: promote
-        # the item the user clicked, not root — the episode holds the file.
-        # Only do this when the user's resolved permissions actually grant
-        # favorites_permanent — otherwise the favourite is just a bookmark.
+        # Existing files and missing downloads must use the same favorite scope.
         if is_now_favorited:
             try:
                 from streamarr.modules.users.services.permission import (
@@ -153,19 +149,11 @@ class FavoriteService:
                 perms = None
 
             if perms is not None and perms.favorites_permanent:
-                try:
-                    await worker_task("promote_favorite_to_library").kiq(str(media_item.guid))
-                except Exception as e:
-                    logger.warning("Failed to queue library promotion: %s", e)
-
-                # Backwards search: monitor the whole root subtree and
-                # acquire every missing leaf at the favorites quality.
-                try:
-                    await worker_task("backfill_favorite_monitored").kiq(
-                        str(root_item.guid), str(user_guid)
-                    )
-                except Exception as e:
-                    logger.warning("Failed to queue favorites backfill: %s", e)
+                for task in ("promote_favorite_to_library", "backfill_favorite_monitored"):
+                    try:
+                        await worker_task(task).kiq(str(root_item.guid), str(user_guid))
+                    except Exception as exc:
+                        logger.warning("Failed to queue %s: %s", task, exc)
         else:
             # Unfavorited: release the monitoring lock for the subtree so
             # normal retention can reclaim it. Ungated — a user may have
@@ -190,27 +178,6 @@ class FavoriteService:
             is_favorited=is_now_favorited,
             monitored=bool(getattr(root_item, "monitored", False)),
         ), True
-
-    async def _apply_translations(
-        self, items: list[FavoriteListItem], ui_language: str | None
-    ) -> None:
-        """Apply translated titles to favorite list items based on user language."""
-        if not ui_language or not items:
-            return
-
-        lang = (ui_language or "en").split("-")[0].lower()
-        media_guids = [item.media_item_guid for item in items]
-        tr_result = await self.db.execute(
-            select(MediaItemTranslation).where(
-                MediaItemTranslation.media_item_guid.in_(media_guids),
-                MediaItemTranslation.language == lang,
-            )
-        )
-        tr_map = {t.media_item_guid: t for t in tr_result.scalars().all()}
-        for item in items:
-            t = tr_map.get(item.media_item_guid)
-            if t and t.title:
-                item.title = t.title
 
     async def list_favorites(
         self,
@@ -286,7 +253,16 @@ class FavoriteService:
             for list_item, media, resolved_poster in rows
         ]
 
-        await self._apply_translations(items, ui_language)
+        if ui_language and items:
+            from streamarr.modules.metadata.services.translation import (
+                TranslationService,
+            )
+
+            fields = await TranslationService(self.db).localized_fields(
+                [item.media_item_guid for item in items], ui_language
+            )
+            for item in items:
+                item.title = fields.get(item.media_item_guid, {}).get("title") or item.title
 
         logger.debug("Listed %d favorites for user %s (type=%s)", len(items), user_guid, type_prefix)
         return FavoriteListResponse(
