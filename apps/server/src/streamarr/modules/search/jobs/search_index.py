@@ -25,12 +25,9 @@ from sqlalchemy.orm import selectinload
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
-from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.models.media import INDEXED_MEDIA_TYPES, MediaItem
 
 logger = logging.getLogger(__name__)
-
-# Media types that actually have an Elasticsearch index.
-_INDEXED_MEDIA_TYPES = (MediaType.MOVIES, MediaType.SHOWS, MediaType.BOOKS)
 
 # Overlap window for the delta safety net. A little larger than the schedule
 # interval so nothing slips through between runs.
@@ -91,7 +88,7 @@ async def reindex_recent_media_impl(
         result = await db.execute(
             select(MediaItem)
             .where(
-                MediaItem.media_type.in_(_INDEXED_MEDIA_TYPES),
+                MediaItem.media_type.in_(INDEXED_MEDIA_TYPES),
                 MediaItem.parent_guid.is_(None),
                 MediaItem.updated_at >= cutoff,
             )

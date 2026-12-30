@@ -19,6 +19,7 @@ from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.libraries.types import get_plugin_for_media_type
 from streamarr.modules.libraries.types.categories import plugin_key_for
 from streamarr.modules.media.models.media import (
+    INDEXED_MEDIA_TYPES,
     AvailabilityStatus,
     MediaExternalId,
     MediaFile,
@@ -78,21 +79,13 @@ class MediaService:
 
     # ==================== SEARCH-INDEX SYNC ====================
 
-    # Media types that have an Elasticsearch index; others are never synced.
-    _INDEXED_MEDIA_TYPES = {"MOVIES", "SHOWS", "BOOKS"}
-
-    @classmethod
-    def _is_indexed(cls, media_type: Any) -> bool:
-        mt = getattr(media_type, "value", str(media_type))
-        return mt in cls._INDEXED_MEDIA_TYPES
-
     async def _enqueue_reindex(self, media_item_guid: Any, media_type: Any) -> None:
         """Best-effort enqueue of an incremental ES reindex for one item.
 
         Wrapped so an unavailable broker (e.g. during tests) can never make a
         successful DB write fail. Only indexable media types are enqueued.
         """
-        if not self._is_indexed(media_type):
+        if media_type not in INDEXED_MEDIA_TYPES:
             return
         try:
             await worker_task("streamarr.workers.search_index_worker:reindex_media_item").kiq(str(media_item_guid))
@@ -103,7 +96,7 @@ class MediaService:
 
     async def _enqueue_remove(self, media_item_guid: Any, media_type: Any) -> None:
         """Best-effort enqueue of an ES removal for one deleted item."""
-        if not self._is_indexed(media_type):
+        if media_type not in INDEXED_MEDIA_TYPES:
             return
         mt = getattr(media_type, "value", str(media_type))
         try:

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
-from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.media.models.media import INDEXED_MEDIA_TYPES, MediaType
 from streamarr.modules.media.services.media import MediaService
 
 logger = logging.getLogger(__name__)
@@ -80,4 +80,4 @@ async def reindex_shows_task(db: AsyncSession) -> ReindexStats:
 
 
 async def reindex_all_task(db: AsyncSession) -> ReindexStats:
-    return await _reindex(db, MediaType.MOVIES, MediaType.SHOWS, MediaType.BOOKS)
+    return await _reindex(db, *INDEXED_MEDIA_TYPES)

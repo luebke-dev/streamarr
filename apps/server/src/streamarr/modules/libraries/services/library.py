@@ -1046,6 +1046,7 @@ class LibraryService:
                 )
             combined.probe_file_guids.extend(root_result.probe_file_guids)
             combined.media_item_guids.extend(root_result.media_item_guids)
+            combined.search_item_guids.update(root_result.search_item_guids)
 
         combined.probe_file_guids = list(dict.fromkeys(combined.probe_file_guids))
         combined.media_item_guids = list(dict.fromkeys(combined.media_item_guids))

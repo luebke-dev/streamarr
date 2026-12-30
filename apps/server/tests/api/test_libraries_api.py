@@ -3,7 +3,6 @@
 import json
 import uuid
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.services.library_scanner import LibraryReconcileResult
 from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
 from streamarr.modules.media.models.person import MediaCast
 from streamarr.modules.users.models.user import User
@@ -681,20 +681,7 @@ class TestLibraryScanRefresh:
 
         with patch(
             "streamarr.modules.libraries.routes.libraries.LibraryService.scan_library_with_result",
-            AsyncMock(
-                return_value=(
-                    discovered,
-                    SimpleNamespace(
-                        discovered=2,
-                        added=0,
-                        updated=0,
-                        removed=0,
-                        skipped=0,
-                        probe_file_guids=[],
-                        media_item_guids=[],
-                    ),
-                )
-            ),
+            AsyncMock(return_value=(discovered, LibraryReconcileResult(discovered=2))),
         ):
             resp = await client.post(
                 f"/api/libraries/{lib.guid}/scan",
@@ -721,20 +708,7 @@ class TestLibraryScanRefresh:
 
         with patch(
             "streamarr.modules.libraries.routes.libraries.LibraryService.scan_library_with_result",
-            AsyncMock(
-                return_value=(
-                    [],
-                    SimpleNamespace(
-                        discovered=0,
-                        added=0,
-                        updated=0,
-                        removed=0,
-                        skipped=0,
-                        probe_file_guids=[],
-                        media_item_guids=[],
-                    ),
-                )
-            ),
+            AsyncMock(return_value=([], LibraryReconcileResult())),
         ):
             resp = await client.post(
                 f"/api/libraries/{lib.guid}/refresh",

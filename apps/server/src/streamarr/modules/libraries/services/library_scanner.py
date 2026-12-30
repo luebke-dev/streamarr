@@ -30,6 +30,7 @@ from streamarr.modules.libraries.services.music_collection import (
     inspect_track,
 )
 from streamarr.modules.media.models.media import (
+    INDEXED_MEDIA_TYPES,
     AvailabilityStatus,
     MediaExternalId,
     MediaFile,
@@ -59,6 +60,11 @@ class LibraryReconcileResult:
     skipped: int = 0
     probe_file_guids: list[str] = field(default_factory=list)
     media_item_guids: list[str] = field(default_factory=list)
+    search_item_guids: set[str] = field(default_factory=set)
+
+    def request_index(self, item: MediaItem) -> None:
+        if item.media_type in INDEXED_MEDIA_TYPES:
+            self.search_item_guids.add(str(item.guid))
 
 
 class LibraryScanIncompleteError(RuntimeError):
@@ -182,7 +188,7 @@ class LibraryScanner:
                 continue
             if original == root or root in original.parents:
                 record_file(self.db, row.media_item_guid, "missing", row.file_path)
-                await self.forget_file(row)
+                await self.forget_file(row, result)
                 result.removed += 1
 
         # The API/worker orchestration owns the transaction and commits the
@@ -330,9 +336,7 @@ class LibraryScanner:
                         changed = True
                     changed |= before != (item.title, item.sequence_number, load_extra_data(item))
             local_changed = await self._apply_local_metadata(item, info)
-            await self._mark_available(item)
-            if changed or local_changed:
-                result.media_item_guids.append(str(item.guid))
+            await self._mark_available(item, result, changed=changed or local_changed)
         result.updated += int(changed)
         if not row.probe_data or (changed and library.type.upper() != "MUSIC"):
             result.probe_file_guids.append(str(row.guid))
@@ -365,11 +369,10 @@ class LibraryScanner:
             if file.get("size"):
                 clash.file_size = file.get("size")
             await self.db.flush()
-            await self._mark_available(item)
+            await self._mark_available(item, result)
             result.updated += 1
             if not clash.probe_data:
                 result.probe_file_guids.append(str(clash.guid))
-            result.media_item_guids.append(str(item.guid))
             return
 
         row = MediaFile(
@@ -396,23 +399,24 @@ class LibraryScanner:
         self.db.add(row)
         record_file(self.db, item.guid, "scan", path)
         await self.db.flush()
-        await self._mark_available(item)
+        await self._mark_available(item, result)
         result.added += 1
         if not row.probe_data:
             result.probe_file_guids.append(str(row.guid))
-        result.media_item_guids.append(str(item.guid))
 
-    async def forget_file(self, row: MediaFile) -> None:
+    async def forget_file(self, row: MediaFile, result: LibraryReconcileResult | None = None) -> None:
         """Retire a source and refresh ancestors without removing any media item."""
         item = await self.db.get(MediaItem, row.media_item_guid)
         await self.db.delete(row)
         await self.db.flush()
-        await self._mark_missing_if_empty(item)
+        await self._mark_missing_if_empty(item, result)
 
-    async def _mark_missing_if_empty(self, item):
+    async def _mark_missing_if_empty(self, item, result: LibraryReconcileResult | None = None):
         if item and not await self._has_files(item.guid):
             item.availability_status = AvailabilityStatus.UNKNOWN
-            await self._refresh_parent_availability(item.parent_guid)
+            if result is not None:
+                result.request_index(item)
+            await self._refresh_parent_availability(item.parent_guid, result)
 
     @staticmethod
     def _update_file(row: MediaFile, info: dict[str, Any]) -> bool:
@@ -444,9 +448,16 @@ class LibraryScanner:
             )
         ).scalar_one_or_none() is not None
 
-    async def _mark_available(self, item: MediaItem) -> None:
+    async def _mark_available(
+        self, item: MediaItem, result: LibraryReconcileResult, *, changed: bool = True
+    ) -> None:
+        if changed:
+            result.media_item_guids.append(str(item.guid))
         current: MediaItem | None = item
         while current:
+            # Keep metadata work on the episode, but index the show once per scan.
+            if changed or current.availability_status != AvailabilityStatus.AVAILABLE:
+                result.request_index(current)
             current.availability_status = AvailabilityStatus.AVAILABLE
             current = (
                 await self.db.get(MediaItem, current.parent_guid)
@@ -454,7 +465,9 @@ class LibraryScanner:
                 else None
             )
 
-    async def _refresh_parent_availability(self, parent_guid) -> None:
+    async def _refresh_parent_availability(
+        self, parent_guid, result: LibraryReconcileResult | None = None
+    ) -> None:
         while parent_guid:
             parent = await self.db.get(MediaItem, parent_guid)
             if not parent:
@@ -469,11 +482,14 @@ class LibraryScanner:
                     .limit(1)
                 )
             ).scalar_one_or_none() is not None
-            parent.availability_status = (
+            status = (
                 AvailabilityStatus.AVAILABLE
                 if await self._has_files(parent.guid) or has_available_child
                 else AvailabilityStatus.UNKNOWN
             )
+            if result is not None and status != parent.availability_status:
+                result.request_index(parent)
+            parent.availability_status = status
             parent_guid = parent.parent_guid
 
     async def _find_item(

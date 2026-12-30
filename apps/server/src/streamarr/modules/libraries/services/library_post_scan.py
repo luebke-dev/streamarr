@@ -46,7 +46,7 @@ async def dispatch_post_scan(
             await enqueuers.probe(file_guid)
             counts["probes"] += 1
 
-    changed = list(dict.fromkeys(getattr(result, "media_item_guids", [])))
+    changed = list(dict.fromkeys(result.media_item_guids))
     games = library.type == "GAMES"
     providers = options.get("metadata_providers", ["igdb"] if games else []) or []
     if result.added and providers and enqueuers.identify:
@@ -60,10 +60,12 @@ async def dispatch_post_scan(
             await enqueuers.identify()
             counts["identify"] = 1
 
-    for item_guid in changed:
-        if enqueuers.search_index:
+    if enqueuers.search_index:
+        for item_guid in sorted(result.search_item_guids):
             await enqueuers.search_index(item_guid)
             counts["search"] += 1
+
+    for item_guid in changed:
         if not games and providers and enqueuers.metadata:
             await enqueuers.metadata(item_guid)
             counts["metadata"] += 1

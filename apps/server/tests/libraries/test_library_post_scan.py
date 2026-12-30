@@ -23,6 +23,7 @@ async def test_post_scan_reuses_existing_pipelines_and_library_options():
     result = LibraryReconcileResult(
         probe_file_guids=["file-1", "file-1"],
         media_item_guids=["item-1", "item-1"],
+        search_item_guids={"item-1"},
     )
     enqueuers = PostScanEnqueuers(
         probe=AsyncMock(),
@@ -44,6 +45,23 @@ async def test_post_scan_reuses_existing_pipelines_and_library_options():
     enqueuers.probe.assert_awaited_once_with("file-1")
     enqueuers.metadata.assert_awaited_once_with("item-1")
     enqueuers.subtitles.assert_awaited_once_with("item-1", ["de", "en"])
+    enqueuers.search_index.assert_awaited_once_with("item-1")
+
+
+@pytest.mark.asyncio
+async def test_multiple_episodes_update_the_show_once_and_keep_episode_metadata_jobs():
+    library = SimpleNamespace(type="SHOWS", settings={"options": {"metadata_providers": ["tmdb"]}})
+    result = LibraryReconcileResult(
+        media_item_guids=["episode-1", "episode-2"],
+        search_item_guids={"show-1"},
+    )
+    index, metadata = AsyncMock(), AsyncMock()
+    counts = await dispatch_post_scan(
+        library, result, PostScanEnqueuers(search_index=index, metadata=metadata)
+    )
+    assert counts["search"] == 1
+    index.assert_awaited_once_with("show-1")
+    assert [call.args[0] for call in metadata.await_args_list] == ["episode-1", "episode-2"]
 
 
 @pytest.mark.asyncio

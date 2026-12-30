@@ -50,6 +50,8 @@ async def test_rescan_only_probes_changed_video_files(db_session, tmp_path, plug
     first = await scan()
     row = (await db_session.scalars(select(MediaFile))).one()
     assert first.probe_file_guids == [str(row.guid)]
+    index_target = await db_session.scalar(select(MediaItem.guid).where(MediaItem.media_type == kind))
+    assert first.search_item_guids == {str(index_target)}
     row.probe_data = '{"streams": []}'
     await db_session.commit()
 
@@ -58,12 +60,14 @@ async def test_rescan_only_probes_changed_video_files(db_session, tmp_path, plug
     assert unchanged.updated == 0
     assert not unchanged.media_item_guids
     assert not unchanged.probe_file_guids
+    assert not unchanged.search_item_guids
 
     path.write_bytes(b"new video")
     changed = await scan()
     assert changed.updated == 1
     assert changed.media_item_guids == first.media_item_guids
     assert changed.probe_file_guids == first.probe_file_guids
+    assert changed.search_item_guids == first.search_item_guids
     assert row.file_size == len(b"new video")
 
 
@@ -113,6 +117,7 @@ async def test_reconcile_adds_idempotently_and_marks_removed(db_session, tmp_pat
     await db_session.refresh(item)
     assert removed.removed == 1
     assert item.availability_status == AvailabilityStatus.UNKNOWN
+    assert removed.search_item_guids == {str(item.guid)}
 
 
 @pytest.mark.asyncio

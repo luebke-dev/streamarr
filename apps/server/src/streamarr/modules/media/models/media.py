@@ -85,6 +85,10 @@ class MediaType(str, Enum):  # noqa: UP042
     HOME_VIDEOS = "HOME_VIDEOS"
 
 
+# Only these catalog records have their own documents in the search index.
+INDEXED_MEDIA_TYPES = (MediaType.MOVIES, MediaType.SHOWS, MediaType.BOOKS)
+
+
 class AvailabilityStatus(StrEnum):
     """Availability status for media."""
 
