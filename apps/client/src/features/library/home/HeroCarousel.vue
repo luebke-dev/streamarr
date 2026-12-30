@@ -179,7 +179,7 @@ export default {
     itemType: {
       type: String,
       default: 'movie',
-      validator: (value) => ['movie', 'show', 'game', 'music', 'mixed'].includes(value),
+      validator: (value) => ['movie', 'show', 'game', 'music', 'book', 'mixed'].includes(value),
     },
     sectionLabel: {
       type: String,

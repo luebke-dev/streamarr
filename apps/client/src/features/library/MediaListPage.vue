@@ -130,14 +130,6 @@ async function loadLayout(refresh = false, continuing = []) {
       // Fallback: use default sections if API fails
       layoutSections.value = [
         {
-          guid: 'fallback-hero',
-          section_type: 'hero_carousel',
-          order_index: 0,
-          title: null,
-          config: {},
-          is_enabled: true,
-        },
-        {
           guid: 'fallback-cw',
           section_type: 'continue_watching',
           order_index: 1,

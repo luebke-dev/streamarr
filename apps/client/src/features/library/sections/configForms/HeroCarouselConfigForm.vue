@@ -8,6 +8,16 @@
     outlined
     dense
   />
+  <q-input
+    v-model.number="config.max_items"
+    :label="$t('pageLayouts.maxItems')"
+    :placeholder="options.library ? '10' : '20'"
+    type="number"
+    outlined
+    dense
+    :min="1"
+    :max="100"
+  />
   <template v-if="config.source_type === 'list'">
     <ListSourceFields
       v-model:list-guid="config.list_guid"

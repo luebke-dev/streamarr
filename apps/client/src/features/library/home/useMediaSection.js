@@ -7,6 +7,7 @@ import {
   getItemType,
   getMediaImageUrl,
   libraryForType,
+  playbackTypeFor,
 } from 'src/shared/composables/useMediaFormatters'
 import { musicPerformer } from 'src/features/music/musicTracks'
 
@@ -87,7 +88,7 @@ export function useMediaRowActions() {
       const target = usePartyStore().selectGame(item)
       if (target) return router.push(target)
     }
-    const playType = type === 'game' ? 'game' : 'movie'
+    const playType = playbackTypeFor(type)
     router.push(`/play/${item.guid}?type=${playType}`)
   }
 

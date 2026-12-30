@@ -1,9 +1,8 @@
 <template>
   <div>
     <HeroCarousel
-      v-if="loading || items.length"
+      v-if="items.length"
       :items="items"
-      :loading="loading"
       :item-type="itemType"
       :section-label="heroLabel"
       :primary-button-label="$t('common.watch')"
@@ -14,7 +13,7 @@
       @primary-action="$emit('play-item', $event)"
       @details="$emit('navigate-to-item', $event)"
     />
-    <MusicMixCards v-if="isMusic && !loading" />
+    <MusicMixCards v-if="isMusic" />
     <MediaRowSection
       v-if="isMusic && items.length > 1"
       :title="section.title || t('audioPlayer.yourCollection')"
@@ -24,7 +23,7 @@
     >
       <template #actions><MusicLibraryLinks /></template>
     </MediaRowSection>
-    <div v-else-if="isMusic && !loading" class="section-container">
+    <div v-else-if="isMusic" class="section-container">
       <MusicLibraryLinks />
     </div>
   </div>
@@ -36,18 +35,14 @@ import MediaRowSection from './MediaRowSection.vue'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
-import { searchMedia } from 'src/features/search/searchApi'
-import { buildSearchPayload, useSectionData } from 'src/features/library/home/useSectionData'
 import {
-  findSectionLists,
-  sectionListBySource,
-  sectionListItems,
-} from 'src/features/library/lists/sectionLists'
-import { getItemType, libraryForType } from 'src/shared/composables/useMediaFormatters'
+  getItemType,
+  itemsForLibrary,
+  libraryForType,
+} from 'src/shared/composables/useMediaFormatters'
 import { musicPerformer } from 'src/features/music/musicTracks'
 import { posterPath } from 'src/shared/utils/posterUrls'
 import HeroCarousel from 'src/features/library/home/HeroCarousel.vue'
-import { logger } from 'src/shared/utils/logger'
 
 const props = defineProps({
   section: { type: Object, required: true },
@@ -58,16 +53,9 @@ defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
 
-const itemType = computed(() => {
-  if (!props.mediaType) return 'mixed'
-  const t = props.mediaType.toUpperCase()
-  if (t === 'MOVIES') return 'movie'
-  if (t === 'SHOWS') return 'show'
-  if (t === 'GAMES') return 'game'
-  if (t === 'MUSIC') return 'music'
-  return 'mixed'
-})
-
+const itemType = computed(() =>
+  props.mediaType ? getItemType({ media_type: props.mediaType }) : 'mixed',
+)
 const isMusic = computed(() => itemType.value === 'music')
 const heroLabel = computed(() => {
   if (isMusic.value) return t('audioPlayer.featured')
@@ -85,6 +73,7 @@ const emptyIcon = computed(() => {
   if (itemType.value === 'show') return 'mdi-television'
   if (itemType.value === 'game') return 'mdi-gamepad-variant'
   if (itemType.value === 'music') return 'mdi-music'
+  if (itemType.value === 'book') return 'mdi-book-open-page-variant'
   return 'mdi-movie'
 })
 
@@ -95,7 +84,7 @@ function getPlayButtonLabel(item) {
     // Don't offer a blind launch for catalog or download-only games.
     return item.availability_status === 'available' ? t('common.playGame') : null
   }
-  if (type === 'book') return t('common.read')
+  if (type === 'book') return t(item.is_audiobook ? 'common.listen' : 'common.read')
   if (libraryForType(type) === 'MUSIC') return t('common.listen')
   return t('common.watch')
 }
@@ -108,7 +97,7 @@ function getMusicSubtitle(item) {
     .join(' · ')
 }
 
-// Both the rendered layout and the editor's search return local hits with id.
+// Search hits use id, while list and trend cards use guid.
 function carouselItems(rows) {
   const entries = (rows || []).map((item) =>
     item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item,
@@ -125,69 +114,8 @@ function carouselItems(rows) {
   return music
 }
 
-async function loadFromDynamicSearch(filters) {
-  const searchPayload = buildSearchPayload(filters, {
-    mediaType: props.mediaType,
-    perPage: props.section.config?.max_items || 20,
-  })
-
-  const response = await searchMedia(searchPayload, { staleMinutes: 30 })
-  return response.hits
-}
-
-const trendingTypes = {
-  trending_movies: 'movie',
-  trending_shows: 'show',
-  trending_games: 'game',
-}
-
-async function loadFromTrending(mediaType) {
-  const sources = mediaType ? [`trending_${mediaType.toLowerCase()}`] : Object.keys(trendingTypes)
-  if (mediaType && !trendingTypes[sources[0]]) return []
-
-  const lists = await findSectionLists({ per_page: 100 })
-  const groups = []
-  for (const source of sources) {
-    const list = lists.find((l) => l.update_source === source)
-    if (!list) continue
-    try {
-      const entries = await sectionListItems(list.guid, mediaType, 10)
-      groups.push(entries.map((item) => ({ ...item, type: item.type || trendingTypes[source] })))
-    } catch (error) {
-      logger.error(`Error loading trending ${source}:`, error)
-    }
-  }
-
-  const slides = Array.from({ length: 10 }, (_, rank) =>
-    groups.map((group) => group[rank]).filter(Boolean),
-  ).flat()
-  return carouselItems(slides).slice(0, 20)
-}
-
-const { items, loading } = useSectionData({
-  section: () => props.section,
-  mediaType: () => props.mediaType,
-  mapRendered: carouselItems,
-  loader: async () => {
-    const { mediaType } = props
-    const config = props.section.config || {}
-    const hasListSource = config.list_guid || config.list_update_source
-    const sourceType = config.source_type || (hasListSource ? 'list' : 'trending')
-    if (sourceType === 'dynamic_search') {
-      return carouselItems(await loadFromDynamicSearch(config.filters || {}))
-    }
-    if (sourceType === 'list') {
-      let guid = config.list_guid
-      if (!guid && config.list_update_source) {
-        try {
-          guid = (await sectionListBySource(config.list_update_source))?.guid
-        } catch (error) {
-          logger.error('Error resolving carousel list:', error)
-        }
-      }
-      if (guid) return carouselItems(await sectionListItems(guid, mediaType, config.max_items))
-    }
-    return loadFromTrending(mediaType)
-  },
-})
+// The rendered layout ranks and deduplicates titles across all rows for this viewer.
+const items = computed(() =>
+  carouselItems(itemsForLibrary(props.section.rendered_items || [], props.mediaType)),
+)
 </script>

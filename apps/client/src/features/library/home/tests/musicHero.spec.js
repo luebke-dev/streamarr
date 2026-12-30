@@ -58,6 +58,51 @@ async function hero(rendered_items, mediaType = 'MUSIC') {
 }
 afterEach(() => vi.clearAllMocks())
 
+it.each([
+  ['BOOKS', false, 'common.read'],
+  [null, true, 'common.listen'],
+])('uses the book player in the %s carousel', async (mediaType, audio, label) => {
+  const { playItem } = useMediaRowActions()
+  const item = {
+    guid: 'book',
+    media_type: 'BOOKS',
+    is_audiobook: audio,
+    title: 'Book',
+    poster_path: '/cover.jpg',
+  }
+  const view = mount(HeroCarouselSection, {
+    props: { section: { rendered_items: [item] }, mediaType, onPlayItem: playItem },
+    global: config(),
+  })
+  try {
+    const play = view.get('.hero-btn-primary')
+    expect(play.attributes('aria-label')).toBe(label)
+    await play.trigger('click')
+    expect(push).toHaveBeenCalledWith('/play/book?type=book')
+    expect(api.get).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
+})
+
+it('keeps the complete mixed ranking as rendered, without a second chart request', async () => {
+  const kinds = ['MOVIES', 'SHOWS', 'GAMES', 'ALBUMS', 'BOOKS']
+  const cards = Array.from({ length: 20 }, (_, i) => ({
+    guid: String(i),
+    title: String(i),
+    media_type: kinds[i % kinds.length],
+    poster_path: '/poster.jpg',
+  }))
+  const view = await hero(cards, null)
+  try {
+    expect(view.getComponent({ name: 'HeroCarousel' }).props('items')).toEqual(cards)
+    expect(api.get).not.toHaveBeenCalled()
+    expect(sectionListBySource).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+  }
+})
+
 it.each([null, 'MOVIES', 'SHOWS'])(
   'uses title artwork in the %s hero without fetching details, falling back per slide',
   async (mediaType) => {
