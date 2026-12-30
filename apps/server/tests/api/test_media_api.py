@@ -1,10 +1,10 @@
 """Tests for the Media API endpoints (/api/media/*)."""
 
-import uuid
 import base64
 import json
-from io import BytesIO
+import uuid
 from datetime import UTC, datetime
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,9 +23,8 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.media.models.person import MediaCast, Person
+from streamarr.modules.media.services.media_serializer import external_links_for_media
 from streamarr.modules.users.models.user import User
-
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -3877,8 +3876,6 @@ class TestReprobeAllMediaFiles:
     ],
 )
 def test_external_provider_links(provider, media_type, identifier, label, url):
-    from streamarr.modules.media.services.media_serializer import external_links_for_media
-
     item = SimpleNamespace(
         media_type=media_type,
         external_ids=[SimpleNamespace(provider=provider, external_id=identifier)],
@@ -3889,8 +3886,6 @@ def test_external_provider_links(provider, media_type, identifier, label, url):
 
 
 def test_external_links_preserve_distinct_destinations_with_the_same_label():
-    from streamarr.modules.media.services.media_serializer import external_links_for_media
-
     item = SimpleNamespace(
         media_type=MediaType.SHOWS,
         external_ids=[SimpleNamespace(provider="tmdb", external_id="42")],
