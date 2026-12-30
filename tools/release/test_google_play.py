@@ -9,12 +9,12 @@ from unittest.mock import Mock, patch
 
 from . import google_play as play
 
-BETA = "2026.12.0-beta.5"
+CANDIDATE = "2026.12.0-rc.1"
 BUNDLE = b"local-app-bundle"
 SHA = hashlib.sha256(BUNDLE).hexdigest()
 
 
-def manifest(name=BETA, code=261200050):
+def manifest(name=CANDIDATE, code=522401010):
     return f"""<manifest xmlns:android="{play.ANDROID[1:-1]}"
         package="dev.luebke.streamarr" android:versionCode="{code}" android:versionName="{name}">
         <uses-sdk android:targetSdkVersion="36" />
@@ -46,45 +46,66 @@ class BundleTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             play.check_play_assets(path)
 
-    def test_beta_and_stable_have_different_destinations(self):
+    def test_prereleases_and_stable_have_different_destinations(self):
         for name, code, track in [
-            (BETA, 261200050, "alpha"),
-            ("2026.12.0-beta.99", 261200990, "alpha"),
-            ("2026.12.0", 261201000, "production"),
-            ("2027.1.1", 270102000, "production"),
-            ("2099.12.99", 991300000, "production"),
+            ("2026.12.0-beta.99", 522400990, "alpha"),
+            (CANDIDATE, 522401010, "alpha"),
+            ("2026.12.0-rc.99", 522401990, "alpha"),
+            ("2026.12.0", 522402000, "production"),
+            ("2027.1.1", 540204000, "production"),
+            ("2099.12.99", 1982600000, "production"),
         ]:
             with self.subTest(name=name):
                 actual = play.check_bundle(manifest(name, code), name, "v" + name)
                 self.assertEqual(play.Release(name, code, track), actual)
 
+    def test_refuse_candidate_in_production_before_accessing_credentials(self):
+        with (
+            patch("sys.argv", ["google_play", "publish"]),
+            patch.dict(
+                "os.environ",
+                {
+                    "GITHUB_REF_NAME": "v" + CANDIDATE,
+                    "PLAY_ENVIRONMENT": "play-production",
+                },
+                clear=True,
+            ),
+            patch.object(play, "check_play_assets"),
+            patch.object(play.version, "read_version", return_value=CANDIDATE),
+            patch.object(Path, "read_bytes", return_value=manifest()),
+            self.assertRaisesRegex(ValueError, "play-closed"),
+        ):
+            play.main()
+
     def test_refuse_wrong_package_version_sdk_and_build_variants(self):
         for old, new in [
             (b"dev.luebke.streamarr", b"com.example"),
-            (b"261200050", b"261199990"),
-            (b"beta.5", b"beta.4"),
+            (b"522401010", b"261199990"),
+            (b"rc.1", b"beta.6"),
             (b'"36"', b'"35"'),
             (b"<application>", b'<application android:debuggable="true">'),
             (b"SessionMessagingService", b"DirectService"),
         ]:
             with self.subTest(field=old), self.assertRaises(ValueError):
-                play.check_bundle(manifest().replace(old, new), BETA, "v" + BETA)
+                play.check_bundle(
+                    manifest().replace(old, new), CANDIDATE, "v" + CANDIDATE
+                )
         with self.assertRaises(ValueError):
-            play.check_bundle(manifest(), BETA, "v2026.12.0")
+            play.check_bundle(manifest(), CANDIDATE, "v2026.12.0")
 
 
 class EditTests(unittest.TestCase):
     def setUp(self):
         self.api = Mock(spec=play.Publisher)
-        self.release = play.check_bundle(manifest(), BETA, "v" + BETA)
+        self.release = play.check_bundle(manifest(), CANDIDATE, "v" + CANDIDATE)
         self.edit = play.EDITS + "/test"
         self.responses = [
             {"id": "test"},
             {
                 "track": "alpha",
-                "releases": [{"status": "completed", "versionCodes": ["261200040"]}],
+                "releases": [{"status": "completed", "versionCodes": ["261200060"]}],
             },
-            {"versionCode": 261200050, "sha256": SHA},
+            {"versionCode": 522401010, "sha256": SHA},
             {},
             {},
             {},
@@ -111,8 +132,8 @@ class EditTests(unittest.TestCase):
                         "track": "alpha",
                         "releases": [
                             {
-                                "name": BETA,
-                                "versionCodes": ["261200050"],
+                                "name": CANDIDATE,
+                                "versionCodes": ["522401010"],
                                 "status": "completed",
                             }
                         ],
@@ -131,8 +152,8 @@ class EditTests(unittest.TestCase):
             ("draft", "2"),
             ("inProgress", "2"),
             ("halted", "2"),
-            ("completed", "261200050"),
-            ("completed", "261200060"),
+            ("completed", "522401010"),
+            ("completed", "522401020"),
         ]:
             self.api.reset_mock()
             self.responses[1]["releases"] = [{"status": status, "versionCodes": [code]}]
@@ -145,8 +166,8 @@ class EditTests(unittest.TestCase):
         original = self.responses.copy()
         for index, value in [
             (1, {"track": "production"}),
-            (2, {"versionCode": 261200040, "sha256": SHA}),
-            (2, {"versionCode": 261200050, "sha256": "incorrect"}),
+            (2, {"versionCode": 261200060, "sha256": SHA}),
+            (2, {"versionCode": 522401010, "sha256": "incorrect"}),
             (2, TimeoutError("upload")),
             (3, RuntimeError("update")),
             (4, RuntimeError("invalid")),

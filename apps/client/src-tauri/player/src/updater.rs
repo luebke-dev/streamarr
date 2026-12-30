@@ -1,7 +1,7 @@
 //! Release selection for the desktop application's two update channels.
 //!
 //! Match the CalVer ranges in tools/release/version.py. A stable release sorts
-//! after all betas of the same version, including beta.10 and later.
+//! after the numbered betas and release candidates of the same version.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +27,7 @@ pub struct Version {
 }
 
 impl Version {
-    const FINAL: u8 = 100;
+    const FINAL: u8 = 200;
 
     pub fn parse(text: &str) -> Option<Self> {
         fn number(part: &str) -> Option<u16> {
@@ -38,13 +38,19 @@ impl Version {
             part.parse().ok()
         }
         let text = text.strip_prefix('v').unwrap_or(text);
-        let (version, sequence) = match text.split_once("-beta.") {
-            Some((v, n)) => (
-                v,
-                u8::try_from(number(n)?)
+        let (version, sequence) = match text.split_once('-') {
+            Some((v, suffix)) => {
+                let (stage, n) = suffix.split_once('.')?;
+                let n = u8::try_from(number(n)?)
                     .ok()
-                    .filter(|n| (1..100).contains(n))?,
-            ),
+                    .filter(|n| (1..100).contains(n))?;
+                let sequence = match stage {
+                    "beta" => n,
+                    "rc" => 100 + n,
+                    _ => return None,
+                };
+                (v, sequence)
+            }
             None => (text, Self::FINAL),
         };
         let mut parts = version.split('.');
@@ -199,6 +205,22 @@ mod tests {
     }
 
     #[test]
+    fn candidates_follow_betas_and_respect_the_selected_channel() {
+        let span = span("2026.12.0-beta.2", "2026.12.0-rc.10");
+        let preview = UpdatePolicy::new("2026.12.0-beta.99", Channel::Beta, &span).unwrap();
+        let first = preview.eligible("2026.12.0-rc.1", true).unwrap();
+        let later = preview.eligible("2026.12.0-rc.10", true).unwrap();
+        assert!(first < later);
+        assert!(preview.eligible("2026.12.0-rc.1", false).is_none());
+        assert!(preview.eligible("2026.12.0-rc.11", true).is_none());
+        let stable = UpdatePolicy::new("2026.12.0-beta.6", Channel::Stable, &span).unwrap();
+        assert!(stable.eligible("2026.12.0-rc.1", true).is_none());
+        let rc = policy("2026.12.0-rc.99", Channel::Beta).unwrap();
+        assert!(rc.eligible("2026.12.0-beta.99", true).is_none());
+        assert!(rc.eligible("2026.12.0", false).is_some());
+    }
+
+    #[test]
     fn numbered_betas_and_months_advance_in_numeric_order() {
         let p = policy("v2026.9.0-beta.2", Channel::Beta).unwrap();
         let a = p.eligible("2026.9.0-beta.10", true).unwrap();
@@ -217,7 +239,10 @@ mod tests {
             "2026.01.1",
             "2026.12.00",
             "2026.12.100",
-            "2026.12.1-rc.3",
+            "2026.12.1-rc.0",
+            "2026.12.1-rc.01",
+            "2026.12.1-rc.100",
+            "2026.12.1-alpha.1",
             "2026.12.1-beta.0",
             "2026.12.1-beta.01",
             "2026.12.1-beta.100",

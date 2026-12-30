@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
 from . import version
@@ -46,7 +47,11 @@ class CalendarTests(unittest.TestCase):
             "2026.1.0-beta.0",
             "2026.1.0-beta.100",
             "2026.1.100",
-            "2026.2.0-rc.1",
+            "2026.2.0-rc.0",
+            "2026.2.0-rc.01",
+            "2026.2.0-rc.100",
+            "2026.2.0-rc1",
+            "2026.2.0-alpha.1",
             "2026.2.0b1",
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -58,6 +63,8 @@ class CalendarTests(unittest.TestCase):
         for kind, expected in (
             ("beta", "2027.1.0-beta.1"),
             ("beta", "2027.1.0-beta.2"),
+            ("rc", "2027.1.0-rc.1"),
+            ("rc", "2027.1.0-rc.2"),
             ("stable", "2027.1.0"),
             ("patch", "2027.1.1"),
         ):
@@ -65,6 +72,24 @@ class CalendarTests(unittest.TestCase):
             self.assertEqual(current, expected)
         with self.assertRaises(ValueError):
             version.next_version(current, "beta", today)
+
+    def test_candidate_order_and_channels(self):
+        names = [
+            "2026.12.0-beta.99",
+            "2026.12.0-rc.1",
+            "2026.12.0-rc.10",
+            "2026.12.0-rc.99",
+            "2026.12.0",
+        ]
+        for previous, current in pairwise(names):
+            self.assertLess(version.parse(previous), version.parse(current))
+        self.assertEqual(
+            version.channels(names[1], ["v" + names[0]]), [names[1], "beta"]
+        )
+        self.assertEqual(version.channels(names[1], ["v" + names[2]]), [names[1]])
+        for name, kind in [(names[1], "beta"), (names[3], "rc"), (names[4], "rc")]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                version.next_version(name, kind, date(2026, 12, 31))
 
     def test_beta_then_final(self):
         self.assertEqual(
@@ -112,7 +137,7 @@ class CalendarTests(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
             command = [sys.executable, str(root / "tools/release/version.py")]
-            for name in ("2027.2.0-beta.11", "2027.2.0", "2027.2.1"):
+            for name in ("2027.2.0-beta.11", "2027.2.0-rc.2", "2027.2.0", "2027.2.1"):
                 subprocess.run([*command, "set", name], check=True, capture_output=True)
                 env = dict(os.environ, GITHUB_REF="refs/tags/v" + name)
                 subprocess.run(

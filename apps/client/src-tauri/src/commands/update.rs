@@ -338,7 +338,7 @@ mod tests {
     fn release(tag: &str) -> GitHubRelease {
         serde_json::from_value(json!({
             "tag_name": tag,
-            "prerelease": tag.contains("-beta."),
+            "prerelease": tag.contains("-beta.") || tag.contains("-rc."),
             "draft": false,
             "assets": [{"name": "latest.json", "state": "uploaded"}]
         }))
@@ -351,13 +351,14 @@ mod tests {
             release("v2026.12.0-beta.3"),
             release("windows-preview-2027.1.1"),
             release("v2027.1.0-beta.10"),
+            release("v2027.1.0-rc.1"),
             release("v2026.12.0"),
             release("v2027.1.0-beta.2"),
             release("v2026.10.0"),
         ];
         for (channel, wanted) in [
             (Channel::Stable, "2026.12.0"),
-            (Channel::Beta, "2027.1.0-beta.10"),
+            (Channel::Beta, "2027.1.0-rc.1"),
         ] {
             let p = UpdatePolicy::new("2026.12.0-beta.2", channel, &server()).unwrap();
             assert_eq!(latest(&p, &releases), Some(wanted));

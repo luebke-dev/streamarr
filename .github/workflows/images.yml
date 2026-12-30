@@ -400,6 +400,7 @@ jobs:
     needs: [installation, sign-desktop, sign-android]
     outputs:
       published: ${{ steps.release.outputs.published }}
+      play_environment: ${{ steps.release.outputs.play_environment }}
     runs-on: ubuntu-latest
     concurrency:
       group: streamarr-publish-${{ github.ref_type }}
@@ -458,10 +459,15 @@ jobs:
         run: |
           set -euo pipefail
           flags=(--latest=false)
-          if [[ $GITHUB_REF_NAME == *-beta.* ]]; then
+          # Preflight already validated the tag. All suffixed versions stay in testing.
+          if [[ $GITHUB_REF_NAME == *-* ]]; then
             flags+=(--prerelease)
-          elif [[ " $TAGS " == *" stable "* ]]; then
-            flags=(--latest)
+            play_environment=play-closed
+          else
+            play_environment=play-production
+            if [[ " $TAGS " == *" stable "* ]]; then
+              flags=(--latest)
+            fi
           fi
           python3 tools/release/version.py notes > release-notes.md
           bash deployment/streamarr.sh --bundle "$PWD" >signed/streamarr.sh
@@ -474,6 +480,7 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com signed/SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes-file release-notes.md "${flags[@]}" signed/*
+          echo "play_environment=$play_environment" >> "$GITHUB_OUTPUT"
           echo "published=true" >> "$GITHUB_OUTPUT"
 
   # Releases created with GITHUB_TOKEN don't fire a second release workflow.
@@ -483,21 +490,23 @@ jobs:
     if: >-
       always() && !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
       needs.promote.result == 'success' && needs.promote.outputs.published == 'true' &&
-      ((contains(github.ref_name, '-beta.') && vars.PLAY_CLOSED_ENABLED == 'true') ||
-       (!contains(github.ref_name, '-beta.') && vars.PLAY_PRODUCTION_ENABLED == 'true'))
+      ((needs.promote.outputs.play_environment == 'play-closed' && vars.PLAY_CLOSED_ENABLED == 'true') ||
+       (needs.promote.outputs.play_environment == 'play-production' && vars.PLAY_PRODUCTION_ENABLED == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
       group: google-play
       cancel-in-progress: false
-    environment: ${{ contains(github.ref_name, '-beta.') && 'play-closed' || 'play-production' }}
+    environment: ${{ needs.promote.outputs.play_environment }}
+    env:
+      PLAY_ENVIRONMENT: ${{ needs.promote.outputs.play_environment }}
     permissions:
       contents: read
       actions: read
       id-token: write
     steps:
       - name: Require protected production approvals
-        if: "!contains(github.ref_name, '-beta.')"
+        if: needs.promote.outputs.play_environment == 'play-production'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

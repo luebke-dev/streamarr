@@ -6,8 +6,12 @@ from streamarr.core import version as product
 from streamarr.modules.users.models.user import User
 
 
-def test_product_version_keeps_calver_beta_spelling(monkeypatch):
-    for package, display in [("2026.12.0b10", "2026.12.0-beta.10"), ("2026.12.1", "2026.12.1")]:
+def test_product_version_keeps_calver_spelling(monkeypatch):
+    for package, display in [
+        ("2026.12.0b10", "2026.12.0-beta.10"),
+        ("2026.12.0rc1", "2026.12.0-rc.1"),
+        ("2026.12.1", "2026.12.1"),
+    ]:
         monkeypatch.setattr(product, "version", lambda _name, value=package: value)
         assert product.app_version() == display
 

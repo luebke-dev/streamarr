@@ -5,7 +5,7 @@ Usage:
     tools/release/version.py show          # print the product version
     tools/release/version.py check         # exit 1 if any manifest disagrees
     tools/release/version.py notes         # render this version's GitHub release notes
-    tools/release/version.py next beta|stable|patch  # prepare a release locally
+    tools/release/version.py next beta|rc|stable|patch  # prepare a release locally
     tools/release/version.py set 2026.12.0-beta.1  # write the version everywhere
 """
 
@@ -21,29 +21,41 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSION_FILE = ROOT / "VERSION"
 
 # Bound the counters so every supported version has an ordered Android code.
+RC_OFFSET = 100
+FINAL = 200
 CALVER = re.compile(
     r"(?P<year>20[0-9]{2})\.(?P<month>[1-9]|1[0-2])\.(?P<patch>0|[1-9][0-9]?)"
-    r"(?:-beta\.(?P<beta>[1-9][0-9]?))?"
+    r"(?:-(?P<stage>beta|rc)\.(?P<number>[1-9][0-9]?))?"
 )
 
 
 def parse(value: str) -> tuple[int, int, int, int]:
     match = CALVER.fullmatch(value)
     if not match:
-        raise ValueError(f"Invalid CalVer {value!r}. Expected YYYY.M.PATCH[-beta.N]")
-    return tuple(int(part) for part in match.groups("100"))
+        raise ValueError(
+            f"Invalid CalVer {value!r}. Expected YYYY.M.PATCH[-beta.N|-rc.N]"
+        )
+    sequence = FINAL
+    if match["stage"]:
+        sequence = int(match["number"])
+        if match["stage"] == "rc":
+            sequence += RC_OFFSET
+    return int(match["year"]), int(match["month"]), int(match["patch"]), sequence
 
 
 def next_version(current: str, kind: str, today: date) -> str:
-    year, month, patch, beta = parse(current)
+    year, month, patch, sequence = parse(current)
     if kind == "beta":
         if (today.year, today.month) > (year, month):
             return f"{today.year}.{today.month}.0-beta.1"
-        if beta < 99:
-            return f"{year}.{month}.{patch}-beta.{beta + 1}"
-    if kind == "stable" and beta < 100:
+        if sequence < 99:
+            return f"{year}.{month}.{patch}-beta.{sequence + 1}"
+    if kind == "rc" and sequence < FINAL - 1:
+        number = max(sequence - RC_OFFSET, 0) + 1
+        return f"{year}.{month}.{patch}-rc.{number}"
+    if kind == "stable" and sequence < FINAL:
         return current.split("-")[0]
-    if kind == "patch" and beta == 100 and patch < 99:
+    if kind == "patch" and sequence == FINAL and patch < 99:
         return f"{year}.{month}.{patch + 1}"
     raise ValueError(f"Cannot prepare {kind} from {current}")
 
@@ -57,19 +69,19 @@ def channels(version: str, published: list[str]) -> list[str]:
         for tag in published
         if tag.startswith("v") and CALVER.fullmatch(tag[1:])
     }
-    stable = {v for v in previous if v[3] == 100}
-    if sequence == 100:
+    stable = {v for v in previous if v[3] == FINAL}
+    if sequence == FINAL:
         if patch == 0 and not any(
-            v[:3] == current[:3] and v[3] < 100 for v in previous
+            v[:3] == current[:3] and v[3] < RC_OFFSET for v in previous
         ):
             raise ValueError("Publish a beta before the monthly release")
-        if patch and (year, month, patch - 1, 100) not in stable:
+        if patch and (year, month, patch - 1, FINAL) not in stable:
             raise ValueError("Previous patch has not been published")
     elif any(v[:3] == current[:3] for v in stable):
         raise ValueError("This version has already reached stable")
 
     tags = [version]
-    if sequence == 100:
+    if sequence == FINAL:
         if not any(v[:2] == current[:2] and v > current for v in stable):
             tags.append(f"{year}.{month}")
         if not any(v > current for v in stable):
@@ -85,8 +97,10 @@ LOCK_PATTERN = re.compile(r'(?m)^name = "streamarr"\nversion = "([^"]+)"')
 
 
 def lock_version(path: Path, version: str) -> str:
-    # uv records the normalized PEP 440 spelling of a beta.
-    return version.replace("-beta.", "b") if path.name == "uv.lock" else version
+    # uv records prereleases using normalized PEP 440 spelling.
+    if path.name == "uv.lock":
+        return version.replace("-beta.", "b").replace("-rc.", "rc")
+    return version
 
 
 JSON_TARGETS = [

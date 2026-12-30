@@ -20,17 +20,21 @@ class DesktopReleaseTests(unittest.TestCase):
         self.builds = self.root / "builds"
         self.output = self.root / "signed"
         self.output.mkdir()
-        self.release = "2026.12.0-beta.3"
+        self.release = "2026.12.0-rc.1"
         self.packages = desktop.package_names(self.release)
         for target, name in self.packages.items():
             parent = self.builds / f"streamarr-{target.split('-')[0]}" / "nested"
             parent.mkdir(parents=True, exist_ok=True)
             (parent / name).write_bytes(b"test installer " + target.encode())
 
-    def test_native_packages_order_betas_before_the_final_release(self):
+    def test_native_packages_order_previews_before_the_final_release(self):
         self.assertEqual(
             linux.package_versions("2026.12.0-beta.10"),
             ("1:2026.12.0~beta.10", "2026.12.0", "0.beta.10"),
+        )
+        self.assertEqual(
+            linux.package_versions("2026.12.0-rc.1"),
+            ("1:2026.12.0~rc.1", "2026.12.0", "0.rc.1"),
         )
         self.assertEqual(
             linux.package_versions("2026.12.0"), ("1:2026.12.0", "2026.12.0", "1")

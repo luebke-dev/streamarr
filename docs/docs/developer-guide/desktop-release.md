@@ -42,7 +42,7 @@ The protected `desktop-release` GitHub environment accepts release tags matching
 
 AppImage has a dedicated updater target. Flatpak gets both detached signatures and stays out of `latest.json`. In its sandbox Streamarr only reports the server's version policy. Test [installing a newer bundle](../user-guide/desktop.md#updates) and check that the Flatpak profile survives. The Flatpak manifest pins the sources for libmpv and its extra dependencies under `apps/client/src-tauri/flatpak/`.
 
-The Linux packaging step uses epoch 1 to migrate existing installs. Debian represents prereleases with `~beta.N`. RPM uses release `0.beta.N` for betas and `1` for the final build. This lets both package managers move from a beta to the corresponding final version. Download filenames, the executable and the signed manifest keep the public CalVer.
+The Linux packaging step uses epoch 1 to migrate existing installs. Debian represents prereleases with `~beta.N` and `~rc.N`. RPM uses release `0.beta.N` for betas, `0.rc.N` for candidates and `1` for the final build. Both package managers sort candidates after betas and before the final version. Download filenames, the executable and the signed manifest keep the public CalVer.
 
 After sign-in, `GET /api/settings/system` supplies `desktop_update.minimum` and `desktop_update.recommended`. The recommendation follows the server's installed CalVer. Update the minimum in `DesktopUpdatePolicy` when an API change requires a newer client. A release must fall in that inclusive range, be newer than the running app and match its channel. The native client selects published Streamarr releases on GitHub and verifies the signed version and package name. Server settings cannot point it at another source or change the verification key.
 

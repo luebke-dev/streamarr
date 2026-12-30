@@ -28,7 +28,9 @@ class Release:
 def check_bundle(manifest: bytes, release: str, tag: str) -> Release:
     """Check the compiled manifest before using the upload key or API token."""
     year, month, patch, sequence = version.parse(release)
-    code = (((year - 2000) * 100 + month) * 10000 + patch * 100 + sequence) * 10
+    code = (
+        (((year - 2000) * 100 + month) * 100 + patch) * version.FINAL + sequence
+    ) * 10
     root = ET.fromstring(manifest)
     if (
         tag != f"v{release}"
@@ -51,7 +53,7 @@ def check_bundle(manifest: bytes, release: str, tag: str) -> Release:
         )
     ):
         raise ValueError("Expected the release Firebase build")
-    return Release(release, code, "alpha" if sequence < 100 else "production")
+    return Release(release, code, "alpha" if sequence < version.FINAL else "production")
 
 
 def check_play_assets(bundle: Path) -> None:
@@ -165,6 +167,9 @@ def main():
         version.read_version(),
         os.environ["GITHUB_REF_NAME"],
     )
+    expected = "play-closed" if release.track == "alpha" else "play-production"
+    if os.environ.get("PLAY_ENVIRONMENT") != expected:
+        raise ValueError(f"Expected {expected} for {release.name}")
     print(f"{PACKAGE} {release.name} ({release.code}) -> {release.track}")
     if args.command == "publish":
         publish(

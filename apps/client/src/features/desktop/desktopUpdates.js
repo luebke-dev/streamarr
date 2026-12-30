@@ -33,7 +33,7 @@ export const useDesktopUpdates = defineStore('desktopUpdates', {
       current,
       channel: channels.includes(saved?.channel)
         ? saved.channel
-        : current?.includes('-beta.')
+        : /-(beta|rc)\.\d+$/.test(current)
           ? 'beta'
           : 'stable',
       automatic: saved?.automatic !== false,

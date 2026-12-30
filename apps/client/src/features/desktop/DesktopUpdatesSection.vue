@@ -31,7 +31,7 @@
           toggle-color="primary"
           :options="[
             { label: 'Stable', value: 'stable' },
-            { label: 'Beta', value: 'beta' },
+            { label: 'Beta / RC', value: 'beta' },
           ]"
           @update:model-value="(value) => updates.preferences(value, updates.automatic)"
         />

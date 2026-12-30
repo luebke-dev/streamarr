@@ -72,6 +72,13 @@ beforeEach(() => {
   updates.connection(true)
 })
 
+it('defaults to the preview channel for RC installs and respects a saved choice', () => {
+  vi.stubEnv('STREAMARR_VERSION', '2026.12.0-rc.1')
+  expect(useDesktopUpdates(createPinia()).channel).toBe('beta')
+  mock.saved = { channel: 'stable' }
+  expect(useDesktopUpdates(createPinia()).channel).toBe('stable')
+})
+
 it('shows the server policy without offering an in-app installer for Flatpak', async () => {
   mock.invoke.mockResolvedValue({ version: null, belowMinimum: true, flatpak: true })
   updates.connection(true)

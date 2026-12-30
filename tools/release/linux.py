@@ -15,9 +15,10 @@ def package_versions(release: str) -> tuple[str, str, str]:
     # managers consider newer than the final release. Epoch 1 migrates them once.
     year, month, patch, sequence = version.parse(release)
     base = f"{year}.{month}.{patch}"
-    if sequence == 100:
+    if sequence == version.FINAL:
         return f"1:{base}", base, "1"
-    return f"1:{base}~beta.{sequence}", base, f"0.beta.{sequence}"
+    stage = release.split("-", 1)[1]
+    return f"1:{base}~{stage}", base, f"0.{stage}"
 
 
 def set_deb_version(package: Path, expected: str, new: str) -> None:

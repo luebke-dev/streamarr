@@ -4,7 +4,7 @@ description: Understand Streamarr’s calendar versioning, release process and c
 
 # Versioning and releases
 
-Streamarr uses **CalVer**. The first release of a month is `YYYY.M.0`, followed by fixes such as `2026.12.1`. A preview looks like `2026.12.0-beta.1`. Months use 1–12, patches 0–99 and betas 1–99, all without leading zeros.
+Streamarr uses **CalVer**. The first release of a month is `YYYY.M.0`, followed by fixes such as `2026.12.1`. A monthly line starts with a beta such as `2026.12.0-beta.1` and can include release candidates such as `2026.12.0-rc.1`. Months use 1–12, patches 0–99 and prerelease numbers 1–99, all without leading zeros.
 
 ## Prepare a release
 
@@ -13,11 +13,12 @@ Use the existing version script from the repository root. Choose one command for
 | Command | Result |
 | --- | --- |
 | `python3 tools/release/version.py next beta` | Start the current calendar month or increment its beta number. |
-| `python3 tools/release/version.py next stable` | Finalize the current beta. |
+| `python3 tools/release/version.py next rc` | Move from beta to the first release candidate or increment the candidate number. |
+| `python3 tools/release/version.py next stable` | Finalize the current beta or release candidate. |
 | `python3 tools/release/version.py next patch` | Increment the current stable patch, even after the month changes. |
 | `python3 tools/release/version.py set 2027.1.0-beta.1` | Prepare a specific version, for example a preview for next month. |
 
-`VERSION` is the source of truth. The script updates the Python, web, Capacitor and Tauri manifests, the Rust and Python lockfiles and Helm’s `appVersion`. Internal crates and the Helm chart itself have independent versions. Python package metadata normalizes `-beta.1` to `b1`. The system API displays the original form. Android derives a numeric code with space for successive betas before the final release.
+`VERSION` is the source of truth. The script updates the Python, web, Capacitor and Tauri manifests, the Rust and Python lockfiles and Helm’s `appVersion`. Internal crates and the Helm chart itself have independent versions. Python package metadata normalizes `-beta.1` to `b1` and `-rc.1` to `rc1`. The system API displays the original form. Android reserves positions 1–99 for betas, 101–199 for candidates and 200 for the final build. The last digit remains available for store corrections.
 
 1. Record operator actions under **Upgrade notes** in `CHANGELOG.md`. Review the version changes with `python3 tools/release/version.py check`.
 2. Commit and review the release changes. For a maintenance fix, start from the previous release of that month.
@@ -25,7 +26,7 @@ Use the existing version script from the repository root. Choose one command for
 
 ```bash
 version=$(python3 tools/release/version.py show)
-git tag -a "v$version" -m "Streamarr $version"
+git tag -s "v$version" -m "Streamarr $version"
 git push origin "v$version"
 ```
 
@@ -36,7 +37,7 @@ The tag starts publication. The calendar alone never deploys code. Each new mont
 The image workflow builds a candidate for each component on GHCR. Both installation paths test that build before promotion. The browser test creates the administrator and a library, signs in and requests a scan. The workflow also checks systemd restart and backup recovery.
 
 - **stable** and **latest** always follow the same stable image. A monthly tag such as `2026.12` follows its patches.
-- **beta** follows the latest preview and then the final release. A maintenance patch cannot replace a newer preview.
+- **beta** follows betas, release candidates and then the final release. A maintenance patch cannot replace a newer preview.
 - **dev** follows tested pushes to main. The old `main` alias remains available for existing deployments.
 - A full version selects one release. `sha-<commit>` selects the verified build from the main branch. A release of the same source has a separate tag and signing identity. Use a digest to pin exact image content.
 
@@ -57,7 +58,7 @@ The helper checks every signature against the image workflow on `refs/heads/main
 
 Run `python3 tools/release/version.py notes` to preview the changelog section for the current version. The tag workflow requires exactly one matching entry with an **Upgrade notes** section. GitHub appends the pull request summary.
 
-The workflow publishes the Compose and runner files, gaming overrides, environment example, bundled management script, signed apps and desktop update manifest. It signs the combined `SHA256SUMS` with the same workflow identity as the desktop installers. See [Verify a release](../getting-started/installation.md#verify-a-release). GitHub marks betas as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
+The workflow publishes the Compose and runner files, gaming overrides, environment example, bundled management script, signed apps and desktop update manifest. It signs the combined `SHA256SUMS` with the same workflow identity as the desktop installers. See [Verify a release](../getting-started/installation.md#verify-a-release). GitHub marks betas and release candidates as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
 
 ## Upgrade notes and migrations
 
@@ -79,12 +80,12 @@ The tag workflow also builds a separate [Android App Bundle](android-push.md#and
 
 | Git tag | Repository variable | GitHub environment | Play track |
 |---|---|---|---|
-| `vYYYY.M.PATCH-beta.N` | `PLAY_CLOSED_ENABLED` | `play-closed` | Closed testing (`alpha`) |
+| `vYYYY.M.PATCH-beta.N` or `vYYYY.M.PATCH-rc.N` | `PLAY_CLOSED_ENABLED` | `play-closed` | Closed testing (`alpha`) |
 | `vYYYY.M.PATCH` | `PLAY_PRODUCTION_ENABLED` | `play-production` | Production after approval |
 
 1. Create `dev.luebke.streamarr` in Play Console. Complete the app declarations, listing, tester group and first closed release there. Use [Play App Signing](https://developer.android.com/studio/publish/app-signing) with the existing Android app signing certificate to allow updates across channels. Export the encrypted signing key with Google's PEPK tool when prompted. Register a separate upload certificate. Verify both fingerprints in **App integrity**.
 2. Enable the [Android Publisher API](https://developers.google.com/android-publisher/getting_started). Invite dedicated service accounts with access limited to this app. Grant testing-track releases to the closed account. Keep production access on a separate account.
-3. Configure [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) for GitHub Actions. Restrict trust to the owning organization and repository IDs, the tag workflow in `.github/workflows/images.yml`, version tags and the corresponding environment. Give each identity access to its own service account. Set `PLAY_IDENTITY_PROVIDER` and `PLAY_SERVICE_ACCOUNT` in each GitHub environment.
+3. Configure [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) for GitHub Actions. Restrict trust to the owning organization and repository IDs, the tag workflow in `.github/workflows/images.yml`, version tags and the corresponding environment. Match both `-beta.N` and `-rc.N` only in the closed testing environment and allow only unsuffixed versions in production. Apply the same restrictions to the environment deployment tags. Give each identity access to its own service account. Set `PLAY_IDENTITY_PROVIDER` and `PLAY_SERVICE_ACCOUNT` in each GitHub environment.
 4. Limit both environments to protected release tags. Require a reviewer for `play-production`. Store the base64-encoded upload keystore as `PLAY_UPLOAD_KEYSTORE_BASE64` and the shared store and key password as `PLAY_UPLOAD_PASSWORD`. The alias is `streamarr-upload`. Keep the app signing key in the separate Android signing environment.
 5. Set the repository variable for the intended track to `true` when it is ready. Keep production disabled until Google grants [production access](https://support.google.com/googleplay/android-developer/answer/14151465). For a stable release, review the tag and bundle before approving the production job.
 
