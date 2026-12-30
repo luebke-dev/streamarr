@@ -5,6 +5,67 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
+## [2026.12.0-rc.1] - 2026-12-30
+
+Streamarr’s first release candidate brings two more Linux packages, a shared
+search catalog and more control over how your library looks. These changes
+are relative to Beta 6.
+
+### Upgrade notes
+
+- **Desktop users** moving from Beta 6 need to install RC1 manually once.
+  The older updater cannot read RC tags. From RC1 onward, **Beta / RC**
+  includes release candidates. Use Flatpak to update a standalone Flatpak
+  installation. See the [desktop guide](docs/docs/user-guide/desktop.md#installation).
+- **Server operators** should [back up](docs/docs/administration/maintenance.md#backups)
+  and let games and conversions finish before updating the stack. RC1 adds
+  no database migrations over Beta 6. The `beta` container channel includes
+  RC1. The `stable` and `latest` channels stay unchanged.
+- **Using Elasticsearch?** Run **Reindex All Media (Elasticsearch)** once
+  under **Administration → Tasks** to populate the shared catalog. The
+  old indices remain intact. PostgreSQL-only servers can skip this step.
+- **Mass operations have been removed** from the admin interface, API and
+  scheduler. Saved rules and run history remain in the database. Scheduled
+  mass edits no longer run. Smart collections and individual metadata edits
+  still work. See the [Beta 6 upgrade guide](docs/docs/administration/updates.md#upgrading-from-beta-6).
+
+### Added
+
+- Linux users can download an **AppImage** or a **standalone Flatpak**
+  alongside the DEB and RPM packages. AppImage supports signed in-app updates.
+- Film details show the full **TMDB movie collection**, including visible
+  entries missing from your library. Opening another part loads its details
+  without starting a download.
+- Game recommendations use **IGDB similar games** when available, group
+  editions and fall back to genres.
+- Admins can edit and protect original metadata and individual translations
+  separately. Open detail pages update live and preserve edits in progress.
+
+### Changed
+
+- Home and library banners show title logos when available. They default to
+  20 titles on Home and 10 per library. You can adjust the count. Provider
+  charts come first, followed by the most played titles on your server over
+  the past 14 days and available new arrivals. A banner can also feature
+  something you’re continuing. Other rows still avoid duplicates.
+- The optional Elasticsearch catalog covers movies, series, episodes, games,
+  music, books and audiobooks. It checks matches against library permissions
+  and falls back to PostgreSQL when needed.
+- Game descriptions prefer the IGDB storyline. Metadata refreshes now wait
+  for enabled description translations to finish before reporting the result.
+
+### Fixed
+
+- Game streaming avoids periodic NVENC blur and preserves more detail during
+  fast camera movements when the decoder struggles. The proxy forwards the
+  desktop HEVC preference, and remote game launches respect split view.
+- Poster menus use localized descriptions, missing TMDB descriptions can
+  fall back to another language and duplicate external links are filtered out.
+- Repeat scans skip unchanged files more reliably and avoid creating duplicate
+  series for an already matched folder.
+- Game posters fill their frames. Game release matching distinguishes sequels
+  from console tags more reliably.
+
 ## [2026.12.0-beta.6] - 2026-12-29
 
 ### Upgrade notes

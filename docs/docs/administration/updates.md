@@ -38,7 +38,7 @@ Setting `IMAGE_TAG` in `.env` overrides these pins for every Streamarr service. 
 | IMAGE_TAG | Updates |
 | --- | --- |
 | `stable` | Monthly releases and fixes once published. `latest` is an alias. |
-| `beta` | Previews followed by the final release. |
+| `beta` | Betas, release candidates and then the final release. |
 | `main` or `dev` | Tested development builds on the main branch. |
 | `2026.12` | Only stable fixes for December 2026. |
 | `2026.12.1` | One specific release. |
@@ -46,6 +46,14 @@ Setting `IMAGE_TAG` in `.env` overrides these pins for every Streamarr service. 
 The version numbers are examples. Check [published releases](https://github.com/luebke-dev/streamarr/releases) before pinning. Back up before switching channels. An older image may need a database restore after migrations.
 
 Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you keep the original version for rollback. Review the new file and preserve the matching overrides, then run `sudo bash streamarr.sh update`.
+
+### Upgrading from Beta 6
+
+RC1 adds no database migrations. Back up your installation and let active games and conversions finish. Update the server, Coordinator and web client together using the files from the same release.
+
+- **Desktop users** need to [install RC1 manually](../user-guide/desktop.md#installation) once. The updater in Beta 6 cannot read a release candidate tag. In RC1, the **Beta / RC** channel accepts both kinds of prerelease. Update standalone Flatpak bundles with Flatpak.
+- **Elasticsearch users** should run **Reindex All Media (Elasticsearch)** once under **Administration → Tasks**. RC1 creates a shared catalog for all media types. It leaves the old indices intact. PostgreSQL-only servers need no reindex.
+- **Administrators** should retire any integrations that call the mass operations API. Scheduled mass edits stop running. Their stored rules and history remain in the database. Smart collections and individual metadata edits still work.
 
 ### Upgrading from Beta 5
 

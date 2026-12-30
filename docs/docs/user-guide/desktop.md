@@ -12,10 +12,10 @@ The desktop app combines the Streamarr library with native playback and game str
 
 ## Installation
 
-Choose the matching Linux or Windows installer from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). Close Streamarr before installing. For a CalVer beta, download the matching `.sigstore.json` bundle alongside the installer. Use the exact release tag and downloaded filename with Cosign.
+Choose the matching Linux or Windows installer from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). Close Streamarr before installing. When upgrading from Beta 6 to RC1, install the new package manually once. The Beta 6 updater cannot read RC tags. Download the matching `.sigstore.json` bundle alongside the installer. Use the exact release tag and downloaded filename with Cosign.
 
 ```bash
-tag=v2026.12.0-beta.6  # Use the exact published tag you selected
+tag=v2026.12.0-rc.1  # Use the exact published tag you selected
 file="Streamarr_${tag#v}_amd64.deb"  # Use the exact name of the downloaded installer
 cosign verify-blob --bundle "$file.sigstore.json" \
   --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@refs/tags/$tag" \
@@ -211,7 +211,7 @@ Open **Settings → Desktop updates** to check the installed version, the server
 **Other installers, including AppImage**, check after sign-in and every six hours while idle. Streamarr downloads the newest compatible signed package for your installation, up to the version recommended by the connected server. You can turn off automatic checks and downloads on this computer and use **Check now** instead.
 
 - **Stable** offers stable releases only.
-- **Beta** also offers prereleases. Switching back to Stable keeps the current app until a newer compatible stable version is available.
+- **Beta / RC** also offers betas and release candidates. Switching back to Stable keeps the current app until a newer compatible stable version is available.
 
 After the signature check, Streamarr asks before installing and restarting. Choose **Later** to keep using the app. You can return to **Desktop updates** and choose **Review update**. A pending download stays in memory until you quit. When you accept, Streamarr checks the server's version range again. The operating system may ask you to authorize package installation.
 

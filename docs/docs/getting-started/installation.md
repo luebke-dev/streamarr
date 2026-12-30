@@ -66,12 +66,12 @@ docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
 
 Open [the setup wizard](http://localhost:3000/install) and use the key from the second command. Run that command again if the key expires before you create the first administrator. The repository's top-level `compose.yaml` includes the same production file. Use `compose.dev.yaml` for source builds.
 
-### Installing a beta
+### Installing a beta or release candidate
 
 Choose a version on [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). For Beta 3 and later, download its installer in a new, empty directory. The script contains the matching Compose files and image digests.
 
 ```bash
-tag=v2026.12.0-beta.6  # Use the exact published tag you selected
+tag=v2026.12.0-rc.1  # Use the exact published tag you selected
 release="https://github.com/luebke-dev/streamarr/releases/download/$tag"
 curl -qfsSL --proto '=https' "$release/streamarr.sh" -o streamarr.sh
 ```

@@ -2214,7 +2214,7 @@ wheels = [
 
 [[package]]
 name = "streamarr"
-version = "2026.12.0b6"
+version = "2026.12.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

@@ -8,7 +8,7 @@ issues, pull requests and Discord.
 
 ## Supported versions
 
-During the beta, we focus security fixes on the [latest published beta](https://github.com/luebke-dev/streamarr/releases)
+Before the first stable release, we focus security fixes on the [latest prerelease](https://github.com/luebke-dev/streamarr/releases)
 and the `main` branch. We welcome reports about older builds, but we can't
 guarantee backports. You don't need to upgrade a running server to file a report.
 
