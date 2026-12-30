@@ -38,7 +38,7 @@ function requestLayout(mediaType, options, continuing = []) {
       ...layoutOptions,
       ...options,
       conditional: true,
-      cacheVersion: 'selection-v3',
+      cacheVersion: 'selection-v4',
     },
   )
 }

@@ -54,14 +54,9 @@
               <p v-if="heroSlide.description && !isMobile" class="carousel-description">
                 {{ truncateDescription(heroSlide.description, descriptionLength) }}
               </p>
-              <div v-if="heroSlide.releaseDate || heroSlide.rating" class="carousel-meta">
-                <span v-if="heroSlide.releaseDate" class="release-year">
-                  {{ formatReleaseYear(heroSlide.releaseDate) }}
-                </span>
-                <span v-if="heroSlide.rating" class="rating">
-                  <q-icon name="mdi-star" color="yellow" size="sm" />
-                  {{ heroSlide.rating.toFixed(1) }}
-                </span>
+              <div v-if="heroSlide.rating" class="carousel-rating">
+                <q-icon name="mdi-star" color="yellow" size="sm" />
+                {{ heroSlide.rating.toFixed(1) }}
               </div>
               <div class="carousel-actions">
                 <q-btn
@@ -286,26 +281,9 @@ export default {
       return item.description || item.overview || item.summary || item.synopsis || ''
     }
 
-    function getItemReleaseDate(item) {
-      return item.release_date || item.first_air_date || item.first_release_date
-    }
-
     function getItemRating(item) {
       const rating = Number(item.vote_average ?? item.rating)
       return Number.isFinite(rating) ? rating : null
-    }
-
-    // Format release date to year only
-    function formatReleaseYear(dateString) {
-      if (!dateString) return 'TBA'
-
-      // Handle UNIX timestamp (games)
-      if (typeof dateString === 'number') {
-        return new Date(dateString * 1000).getFullYear().toString()
-      }
-
-      // Handle date string
-      return new Date(dateString).getFullYear().toString()
     }
 
     // Truncate description for hero section
@@ -350,7 +328,6 @@ export default {
           subtitle: props.subtitleFn ? props.subtitleFn(item) : null,
           description: isMusic.value ? null : getItemDescription(item),
           background: isMusic.value && !item.backdrop_path ? cover : getSlideBackgroundImage(item),
-          releaseDate: isMusic.value ? null : getItemReleaseDate(item),
           rating: isMusic.value ? null : getItemRating(item),
           primaryLabel: props.primaryButtonLabelFn
             ? props.primaryButtonLabelFn(item)
@@ -371,7 +348,6 @@ export default {
       descriptionLength,
       pauseAutoplay,
       resumeAutoplay,
-      formatReleaseYear,
       truncateDescription,
     }
   },
@@ -446,7 +422,7 @@ export default {
   text-shadow: 0 1px 5px #000b;
 }
 .hero-label,
-.carousel-meta,
+.carousel-rating,
 .carousel-actions {
   display: flex;
   align-items: center;
@@ -492,7 +468,8 @@ export default {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.carousel-meta {
+.carousel-rating {
+  gap: 5px;
   margin-top: 12px;
   font-weight: 500;
 }

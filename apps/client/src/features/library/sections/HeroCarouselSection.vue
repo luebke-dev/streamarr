@@ -114,11 +114,7 @@ function getSubtitle(item) {
   const type = getItemType(item)
   if (isMusic.value) {
     const label = { artist: 'artistType', song: 'trackType', album: 'albumType' }[type]
-    return [
-      label && t('audioPlayer.' + label),
-      type !== 'artist' && musicPerformer(item),
-      String(item.release_date || item.year || '').slice(0, 4),
-    ]
+    return [label && t('audioPlayer.' + label), type !== 'artist' && musicPerformer(item)]
       .filter(Boolean)
       .join(' · ')
   }

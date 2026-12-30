@@ -41,7 +41,8 @@ const config = () => ({
   mocks: { $t: (key) => key },
   components: { QIcon, QBtn, QCarousel, QCarouselControl, QCarouselSlide },
   stubs: {
-    ArtworkImage: true,
+    // Keep requests pending so a loading slot would expose a duplicate title.
+    ArtworkImage: { template: '<div><slot name="loading" /></div>' },
     QCard: { template: '<div><slot /></div>' },
     QSkeleton: true,
   },
@@ -66,6 +67,8 @@ it.each([null, 'MOVIES', 'SHOWS'])(
       title: 'First',
       media_type: mediaType || 'MOVIES',
       backdrop_path: '/hero.jpg',
+      release_date: '2021-06-18',
+      vote_average: 8.6,
       extra_data: { logo_path: '/first.png' },
     }
     const second = { ...first, guid: 'next', title: 'Next', extra_data: null }
@@ -75,6 +78,8 @@ it.each([null, 'MOVIES', 'SHOWS'])(
       expect(decodeURIComponent(logo.attributes('src'))).toContain('/w500/first.png')
       expect(logo.attributes('alt')).toBe('First')
       expect(view.get('.carousel-title').text()).toBe('')
+      expect(view.get('.carousel-rating').text()).toBe('8.6')
+      expect(view.get('.hero-slide').text()).not.toContain('2021')
       if (mediaType === 'SHOWS') {
         expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/first/resume')
       } else {
@@ -158,7 +163,7 @@ it('uses the standard carousel and row for local hits, with a cover first and no
   ])
   const current = { ...album, guid: album.id }
   expect(view.get('.carousel-title').text()).toBe(album.title)
-  expect(view.get('.carousel-subtitle').text()).toBe('audioPlayer.albumType · The Artist · 1993')
+  expect(view.get('.carousel-subtitle').text()).toBe('audioPlayer.albumType · The Artist')
   expect(view.get('.hero-btn-primary').attributes('aria-label')).toBe('common.listen')
   expect(view.findAll('.poster-caption')).toHaveLength(2)
   expect(view.get('.poster-caption .ellipsis').text()).toBe('The Artist · 1993')
@@ -233,7 +238,7 @@ it('plays an album from a genre row through the audio player, without opening a 
 })
 
 it.each(['GAMES', null])(
-  'shows IGDB games with artwork and year, without a false Play button (%s)',
+  'shows IGDB games with artwork, without a year or a false Play button (%s)',
   async (mediaType) => {
     const item = {
       guid: 'game-1',
@@ -250,7 +255,8 @@ it.each(['GAMES', null])(
     })
     try {
       await flushPromises()
-      expect(view.get('.release-year').text()).toBe('2022')
+      expect(view.get('.hero-slide').text()).not.toContain('2022')
+      expect(view.find('.carousel-rating').exists()).toBe(false)
       expect(view.find('.hero-btn-primary').exists()).toBe(false)
       await view.get('.hero-btn-secondary').trigger('click')
       expect(view.emitted('navigate-to-item')[0][0]).toMatchObject({ guid: 'game-1' })
