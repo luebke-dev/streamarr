@@ -39,9 +39,10 @@ async def test_book_favorite_is_independent_of_author_and_other_works(
     assert not (await favorites.status_for_item(a, test_user.guid)).is_favorited
 
 
+@pytest.mark.parametrize("admin", [False, True])
 @pytest.mark.parametrize("kind", ["SHOWS", "MUSIC"])
 async def test_permanent_favorite_copies_only_existing_files_in_scope(
-    db_session, test_user, tmp_path, monkeypatch, kind
+    db_session, test_user, tmp_path, monkeypatch, kind, admin
 ):
     @asynccontextmanager
     async def session():
@@ -54,6 +55,7 @@ async def test_permanent_favorite_copies_only_existing_files_in_scope(
         "worker_task",
         lambda key: enqueue if key == "promote_favorite_to_library" else AsyncMock(),
     )
+    test_user.is_superuser = admin
     test_user.favorites_permanent = True
     root = tmp_path / "permanent"
     root.mkdir()

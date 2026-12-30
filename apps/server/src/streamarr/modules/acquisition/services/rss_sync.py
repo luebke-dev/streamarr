@@ -19,6 +19,7 @@ from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.infrastructure.observability.monitoring import MonitoringService
 from streamarr.modules.acquisition.models.media_watch import MediaRequest
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.collections.services.favorite_scope import favorite_owners
 from streamarr.modules.indexers.models.indexer import Indexer
 from streamarr.modules.indexers.services.indexer import IndexerService
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
@@ -333,7 +334,6 @@ class RssSyncService:
 async def _may_acquire(db: AsyncSession, item: MediaItem, source: uuid.UUID) -> bool:
     """A search's existence never grants permission to transfer any data."""
     from streamarr.modules.acquisition.services.review_alerts import owner_can_read
-    from streamarr.modules.collections.services.list import ListService
 
     root = await db.scalar(
         MonitoringService.favorite_roots_query().where(MediaItem.guid == source)
@@ -344,7 +344,7 @@ async def _may_acquire(db: AsyncSession, item: MediaItem, source: uuid.UUID) -> 
         parent = await db.get(MediaItem, item.parent_guid) if item.parent_guid else None
         if not parent or parent.parent_guid != source:
             return False
-    for owner in await db.scalars(ListService.favorite_owners(source)):
+    for owner in await db.scalars(favorite_owners({source})):
         if await owner_can_read(db, owner, item, permanent_favorite=True):
             return True
     return False

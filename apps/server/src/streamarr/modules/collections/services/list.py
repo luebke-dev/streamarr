@@ -31,7 +31,6 @@ from streamarr.modules.collections.schemas.list import (
     UserListInteractionCreate,
 )
 from streamarr.modules.collections.services.favorite_scope import (
-    active_favorites,
     has_favorite,
     lock_lineage,
 )
@@ -1249,15 +1248,6 @@ class ListService:
         db_list.last_auto_update = datetime.now(UTC)
 
         await self.db.commit()
-
-    @staticmethod
-    def favorite_owners(item_guid):
-        """Actual list membership, even while the asynchronous monitor catches up."""
-        return (
-            select(List.owner_guid)
-            .join(ListItem, ListItem.list_guid == List.guid)
-            .where(*active_favorites(), ListItem.item_guid == item_guid)
-        )
 
     @staticmethod
     def favorites_id(user_guid: str | uuid.UUID):

@@ -76,6 +76,16 @@ def favorite_ids(owner_guid: UUID | None = None):
     return query if owner_guid is None else query.where(List.owner_guid == owner_guid)
 
 
+def favorite_owners(items: set[UUID]):
+    """Actual list membership, even while the asynchronous monitor catches up."""
+    return (
+        select(List.owner_guid)
+        .join(ListItem, ListItem.list_guid == List.guid)
+        .where(*active_favorites(), ListItem.item_guid.in_(items))
+        .distinct()
+    )
+
+
 def has_favorite(owner_guid: UUID, item_guid: UUID):
     """SQL expression for a current favorite, including inside a locked file query."""
     return favorite_ids(owner_guid).where(ListItem.item_guid == item_guid).exists()

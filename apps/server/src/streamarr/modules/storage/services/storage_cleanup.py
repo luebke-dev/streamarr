@@ -9,9 +9,12 @@ import logging
 import os
 import shutil
 import time
+from collections import defaultdict
 from collections.abc import Mapping
+from itertools import batched
 from pathlib import Path
 from typing import NotRequired, TypedDict
+from uuid import UUID
 
 from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,8 +24,12 @@ from streamarr.modules.acquisition.services.events import record_file
 from streamarr.modules.collections.services.favorite_scope import protected_items
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.media.models.media import MediaFile
-from streamarr.modules.playback.services import trickplay
 from streamarr.modules.storage.models import FileRetention
+from streamarr.modules.storage.services.cleanup_sources import (
+    CleanupFile,
+    candidates,
+    remove_candidate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,14 +80,14 @@ def _confirmed_missing(rows):
     return missing
 
 
-def _unlink_media(path: Path, size: int | None, *, purge: bool) -> int | None:
-    if not path.exists():
-        return None
-    freed = size or path.stat().st_size
-    path.unlink()
-    if purge:
-        trickplay.purge(str(path))
-    return freed
+def _references_under(prefix: str):
+    return select(MediaFile.file_path).where(
+        MediaFile.file_path.startswith(prefix, autoescape=True)
+    ).union_all(
+        select(FileRetention.file_path).where(
+            FileRetention.file_path.startswith(prefix, autoescape=True)
+        )
+    )
 
 
 def _download_directories(root: Path) -> list[Path]:
@@ -519,18 +526,7 @@ class StorageCleanupService:
         library_path: str,
         keep_newest: bool = True,
     ) -> _Cleanup:
-        """Find and remove duplicate media files per media item in a library.
-
-        When multiple files exist for the same media item, keeps only the
-        newest (or oldest if keep_newest=False) file.
-
-        Args:
-            library_path: Library path to check for duplicates
-            keep_newest: If True, keeps the newest file; if False, keeps the oldest
-
-        Returns:
-            Cleanup result dict
-        """
+        """Prune redundant copies while retaining the largest or smallest file."""
         if self.db is None:
             return {"error": "No database session available", "duplicates_removed": 0}
 
@@ -542,72 +538,26 @@ class StorageCleanupService:
         }
 
         try:
-            # Find media files in this library path
-            files_result = await self.db.execute(
-                select(MediaFile).where(
-                    MediaFile.file_path.like(f"{library_path}%"),
-                    MediaFile.file_path.not_in(select(FileRetention.file_path)),
-                )
-            )
-            media_files = files_result.scalars().all()
-
-            # Group by media_item_guid
-            by_item: dict[str, list] = {}
-            for mf in media_files:
-                key = str(mf.media_item_guid)
-                if key not in by_item:
-                    by_item[key] = []
-                by_item[key].append(mf)
-
+            by_item: dict[UUID, list[CleanupFile]] = defaultdict(list)
+            for file in await candidates(self.db, library_path):
+                by_item[file.item].append(file)
             result["items_checked"] = len(by_item)
+            multiple = {item for item, files in by_item.items() if len(files) > 1}
+            protected = await self._collect_protected_lineage(multiple)
+            await self.db.commit()
 
-            # Never prune extra qualities of monitored/favorited items —
-            # Subsystem 3's upgrade logic is the sole owner of removing
-            # superseded qualities for those.
-            protected_strs: set[str] = set()
-            if media_files:
-                protected = await self._collect_protected_lineage(
-                    {mf.media_item_guid for mf in media_files}
-                )
-                protected_strs = {str(g) for g in protected}
-
-            for _item_guid, files in by_item.items():
-                if len(files) <= 1:
-                    continue
-                if _item_guid in protected_strs:
-                    continue
-
-                # Sort by file_size descending (keep largest = best quality)
-                files.sort(
-                    key=lambda f: f.file_size or 0,
-                    reverse=keep_newest,
-                )
-
-                # Keep the first one, remove the rest
-                keep = files[0]
+            for item in multiple - protected:
+                files = by_item[item]
+                files.sort(key=lambda f: f.size or 0, reverse=keep_newest)
                 for dup in files[1:]:
                     try:
-                        dup_path = Path(dup.file_path)
-                        freed = await asyncio.to_thread(
-                            _unlink_media, dup_path, dup.file_size, purge=False
-                        )
-                        if freed is not None:
-                            result["bytes_freed"] += freed
-                            logger.info(
-                                "Deleted duplicate: %s (kept: %s)",
-                                dup.file_path, keep.file_path,
-                            )
-
-                        record_file(self.db, dup.media_item_guid, "duplicate" if freed is not None else "missing", dup.file_path)
-                        await self.db.delete(dup)
-                        result["duplicates_removed"] += 1
+                        removed = await remove_candidate(self.db, [dup], keep=files[0])
+                        result["duplicates_removed"] += removed.rows
+                        result["bytes_freed"] += removed.bytes_freed
                     except Exception as e:
                         result["errors"].append(
-                            f"Failed to remove duplicate {dup.file_path}: {e}"
+                            f"Failed to remove duplicate {dup.path}: {e}"
                         )
-
-            if result["duplicates_removed"] > 0:
-                await self.db.commit()
 
             logger.info(
                 "Library duplicates check (%s): %s items, %s duplicates removed, %.1f MB freed",
@@ -629,8 +579,8 @@ class StorageCleanupService:
     ) -> dict:
         """Delete rclone-backed media files older than retention_days.
 
-        Files whose media_item (or any ancestor up to the root show) is in
-        someone's favorites are skipped when ``favorites.permanent`` is on.
+        Monitored items and permanent favorites protect all their descendants.
+        Every registration of a shared file must independently be eligible.
         The deletion goes through the rclone mount, so it removes the file
         from the remote too. The media_file row is also dropped; if that was
         the only file for an item, its availability_status becomes a natural
@@ -655,22 +605,16 @@ class StorageCleanupService:
 
         cutoff = datetime.now(UTC) - timedelta(days=retention_days)
 
-        result = await self.db.execute(
-            select(MediaFile)
-            .where(MediaFile.file_path.like(f"{mount_prefix}%"))
-            .where(MediaFile.created_at < cutoff)
-            .where(MediaFile.file_path.not_in(select(FileRetention.file_path)))
+        mount_prefix = f"{Path(mount_prefix)}/"
+        by_path: dict[str, list[CleanupFile]] = defaultdict(list)
+        for file in await candidates(self.db, mount_prefix, before=cutoff):
+            by_path[file.path].append(file)
+        # Cheap bulk skip. The decision to unlink is made under lock per path.
+        protected = await self._collect_protected_lineage(
+            {file.item for group in by_path.values() for file in group},
+            include_favorites=bool(protect_favorites),
         )
-        candidates = list(result.scalars().all())
-
-        # Build the set of media_item guids that must survive: monitored
-        # lineage (always) + favorited lineage (when favorites.permanent).
-        protected: set = set()
-        if candidates:
-            protected = await self._collect_protected_lineage(
-                {mf.media_item_guid for mf in candidates},
-                include_favorites=bool(protect_favorites),
-            )
+        await self.db.commit()
 
         files_deleted = 0
         rows_deleted = 0
@@ -678,25 +622,20 @@ class StorageCleanupService:
         errors: list[str] = []
         bytes_freed = 0
 
-        for mf in candidates:
-            if mf.media_item_guid in protected:
-                skipped += 1
+        for path, group in by_path.items():
+            if any(file.item in protected for file in group):
+                skipped += len(group)
                 continue
-
-            path = Path(mf.file_path)
             try:
-                size = await asyncio.to_thread(_unlink_media, path, mf.file_size, purge=True)
-                if size is not None:
+                removed = await remove_candidate(self.db, group)
+                if removed.protected:
+                    skipped += len(group)
+                if removed.bytes_freed:
                     files_deleted += 1
-                    bytes_freed += size
-                record_file(self.db, mf.media_item_guid, "expired" if size is not None else "missing", mf.file_path)
-                await self.db.delete(mf)
-                rows_deleted += 1
+                    bytes_freed += removed.bytes_freed
+                rows_deleted += removed.rows
             except Exception as e:
-                errors.append(f"{mf.file_path}: {e}")
-
-        if rows_deleted:
-            await self.db.commit()
+                errors.append(f"{path}: {e}")
 
         # Sweep orphan directories: things in /downloads/ that no media_file
         # references. These come from completed jobs whose import never
@@ -753,16 +692,8 @@ class StorageCleanupService:
         if self.db is None:
             raise RuntimeError("Cannot check file references without a database session")
 
-        # Pull all media_file paths under this mount in one query, build a
-        # set of "referenced top-level dir names" so we can decide locally
-        # without N+1 lookups.
-        rows = await self.db.execute(
-            select(MediaFile.file_path).where(
-                MediaFile.file_path.like(f"{mount_prefix}%")
-            ).union(
-                select(FileRetention.file_path).where(FileRetention.file_path.like(f"{mount_prefix}%"))
-            )
-        )
+        # Filter known directories in bulk. Recheck only apparent orphans.
+        rows = await self.db.execute(_references_under(mount_prefix))
         referenced_top_level: set[str] = set()
         prefix_len = len(mount_prefix)
         for (path,) in rows.all():
@@ -777,6 +708,8 @@ class StorageCleanupService:
             if dir_path.name in referenced_top_level:
                 continue
             try:
+                if await self.db.scalar(_references_under(f"{dir_path}/").limit(1)):
+                    continue
                 size_bytes = await asyncio.to_thread(_purge_orphan, dir_path, cutoff_seconds)
                 if size_bytes is None:
                     continue
@@ -793,21 +726,24 @@ class StorageCleanupService:
 
 
     async def _collect_protected_lineage(
-        self, media_item_guids: set, *, include_favorites: bool = True
-    ) -> set:
-        """Guids that must survive cleanup because their lineage (self + up
-        to 3 ancestors) is either favorited (when ``include_favorites``) OR
-        monitored. ``monitored`` is the durable retention flag and is always
-        protected; the favorites part mirrors the legacy
-        ``favorites.permanent`` behaviour and is gated by the caller.
-        """
+        self, media_item_guids: set[UUID], *, include_favorites: bool = True
+    ) -> set[UUID]:
+        """Bulk prefilter for monitored items and their favorited ancestors."""
         if not media_item_guids:
             return set()
 
         if self.db is None:
             raise RuntimeError("Cannot check protected items without a database session")
 
-        return await protected_items(self.db, media_item_guids, favorites=include_favorites)
+        # Bound the number of bind parameters even for large libraries.
+        protected: set[UUID] = set()
+        for batch in batched(media_item_guids, 5000, strict=False):
+            protected.update(
+                await protected_items(
+                    self.db, set(batch), favorites=include_favorites
+                )
+            )
+        return protected
 
     async def cleanup_expired_favorites(self) -> Mapping[str, int | str]:
         from streamarr.modules.storage.services.retention_cleanup import FavoriteCleanup

@@ -33,6 +33,7 @@ from streamarr.infrastructure.observability.monitoring import (
     favorite_writable,
 )
 from streamarr.modules.collections.services.favorite_scope import (
+    favorite_owners,
     has_favorite,
     lock_lineage,
     protected_items,
@@ -256,12 +257,11 @@ async def _backfill(root_guid: str, user_guid: str | None) -> dict:
 
 
 async def unmonitor_favorite_impl(root_guid: str) -> dict:
-    from streamarr.modules.collections.services.list import ListService
-
     try:
         async with sessionmanager.session() as db:
-            await lock_lineage(db, {uuid.UUID(str(root_guid))})
-            if await db.scalar(ListService.favorite_owners(uuid.UUID(str(root_guid)))):
+            roots = {uuid.UUID(str(root_guid))}
+            await lock_lineage(db, roots)
+            if await db.scalar(favorite_owners(roots)):
                 return {"skipped": "still_favorited", "root": root_guid}
             rows = await _collect_subtree(db, root_guid)
             if not rows:

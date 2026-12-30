@@ -164,12 +164,21 @@ class PermissionService:
             and group_perms.mcp_enabled
             and user.mcp_enabled is not False
         )
+        has_groups = bool(group_perms.group_names)
+        # Personal preferences override groups, but cannot disable global permanence.
+        permanent = user.favorites_permanent
+        if permanent is None:
+            permanent = has_groups and group_perms.favorites_permanent
+        favorites_permanent = global_perms["favorites_permanent"] or permanent
+
         if user.is_superuser:
-            return await self._superuser_permissions(user_id, mcp_enabled=mcp_enabled)
+            return await self._superuser_permissions(
+                user_id,
+                mcp_enabled=mcp_enabled,
+                favorites_permanent=favorites_permanent,
+            )
 
         enabled_libraries, offered = await self._get_library_options()
-
-        has_groups = len(group_perms.group_names) > 0
         source = "global"
 
         # Resolve each field: user-override → group → global
@@ -224,12 +233,6 @@ class PermissionService:
         )
 
         rates = _rate_limits(user, group_perms, global_perms)
-
-        # Personal preferences override groups, but cannot disable global permanence.
-        permanent = user.favorites_permanent
-        if permanent is None:
-            permanent = has_groups and group_perms.favorites_permanent
-        favorites_permanent = global_perms["favorites_permanent"] or permanent
 
         library_access = await resolve_library_access(
             self.db, user, group_perms, global_perms
@@ -361,7 +364,7 @@ class PermissionService:
         )
 
     async def _superuser_permissions(
-        self, user_id: uuid.UUID, *, mcp_enabled: bool
+        self, user_id: uuid.UUID, *, mcp_enabled: bool, favorites_permanent: bool
     ) -> EffectivePermissions:
         """Return maximum permissions for superuser."""
         enabled_libraries, offered = await self._get_library_options()
@@ -387,7 +390,7 @@ class PermissionService:
             indexer_downloads_period_minutes=1,
             playback_limit=None,
             playback_period_minutes=1,
-            favorites_permanent=False,
+            favorites_permanent=favorites_permanent,
             remote_access_enabled=True,
             mcp_enabled=mcp_enabled,
             access_schedules=[],
