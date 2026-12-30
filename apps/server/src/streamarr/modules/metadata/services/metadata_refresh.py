@@ -61,6 +61,21 @@ def _secondary_ids(extra: dict) -> dict[str, str]:
     }
 
 
+def _preserve_game_overrides(
+    item: MediaItem, metadata: NormalizedMetadata, locked: set[str]
+) -> NormalizedMetadata:
+    """Keep local rating pairs intact and retain the source title behind an alias."""
+    if (
+        item.min_age is not None
+        or item.content_rating is not None
+        or locked.intersection({"content_rating", "min_age"})
+    ):
+        metadata = replace(metadata, min_age=None, content_rating=None)
+    if "title" in locked and metadata.title != item.title:
+        metadata = replace(metadata, original_title=metadata.title)
+    return metadata
+
+
 def _update_child_fields(
     item: MediaItem, fields: dict[str, Any], data: dict, *, only_missing: bool
 ) -> None:
@@ -506,16 +521,7 @@ class MetadataService:
         descriptions = []
         for item, metadata in entries:
             locked = metadata_locks(item)
-            # A local age limit and its label must never come from separate ratings.
-            if (
-                item.min_age is not None
-                or item.content_rating is not None
-                or locked.intersection({"content_rating", "min_age"})
-            ):
-                metadata = replace(metadata, min_age=None, content_rating=None)
-            # Preserve the provider title separately when the display name is a local alias.
-            if "title" in locked and metadata.title != item.title:
-                metadata = replace(metadata, original_title=metadata.title)
+            metadata = _preserve_game_overrides(item, metadata, locked)
             previous = item.description
             self._apply_normalized(item, metadata, missing_only=not refresh)
             if refresh or item.description != previous:
