@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from urllib.parse import quote
 
 from streamarr.modules.media.models.media import MediaItem, MediaType
@@ -53,38 +54,33 @@ def _external_link(provider: str, provider_id: str, media_type: MediaType, *, sl
     )
 
 
-def _external_id_entries(media_item: MediaItem) -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = [
-        (external_id.provider, external_id.external_id)
-        for external_id in media_item.external_ids
-    ]
-
-    raw_external_ids = load_extra_data(media_item).get("external_ids")
-    if isinstance(raw_external_ids, dict):
-        for provider, provider_id in raw_external_ids.items():
+def _external_id_entries(media_item: MediaItem, extra_ids: object) -> Iterator[tuple[str, str]]:
+    for entry in media_item.external_ids:
+        yield entry.provider, entry.external_id
+    if isinstance(extra_ids, dict):
+        for provider, provider_id in extra_ids.items():
             if provider_id is not None:
-                entries.append((str(provider), str(provider_id)))
-
-    seen = set()
-    unique_entries = []
-    for provider, provider_id in entries:
-        key = (_provider_key(provider), str(provider_id).strip())
-        if not key[0] or not key[1] or key in seen:
-            continue
-        seen.add(key)
-        unique_entries.append(key)
-    return unique_entries
+                yield str(provider), str(provider_id)
 
 
 def external_links_for_media(media_item: MediaItem) -> list[MediaExternalLinkRead]:
-    links = []
+    links: dict[str, MediaExternalLinkRead] = {}
     data = load_extra_data(media_item)
     slug = data.get("igdb_slug") or data.get("slug")
-    for provider, provider_id in _external_id_entries(media_item):
-        link = _external_link(provider, provider_id, media_item.media_type, slug=slug if isinstance(slug, str) else None)
+    for provider, provider_id in _external_id_entries(media_item, data.get("external_ids")):
+        provider_id = provider_id.strip()
+        if not provider_id:
+            continue
+        link = _external_link(
+            _provider_key(provider),
+            provider_id,
+            media_item.media_type,
+            slug=slug if isinstance(slug, str) else None,
+        )
         if link:
-            links.append(link)
-    return links
+            # Aliases can resolve to the same URL. Prefer the stored ID over imported extras.
+            links.setdefault(link.url, link)
+    return list(links.values())
 
 
 def _media_file_payload(file) -> dict:

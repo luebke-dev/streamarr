@@ -718,7 +718,7 @@ class TestGetMediaItem:
             db_session,
             title="The Matrix",
             media_type=MediaType.MOVIES,
-            extra_data={"external_ids": {"imdb": "tt0133093"}},
+            extra_data={"external_ids": {"imdb": "tt0133093", "tmdb_id": 603, "tmdb_movie": "603"}},
         )
         db_session.add(
             MediaExternalId(
@@ -733,7 +733,9 @@ class TestGetMediaItem:
         resp = await client.get(f"/api/media/{item.guid}", headers=user_headers)
 
         assert resp.status_code == 200
-        links = {link["provider"]: link for link in resp.json()["external_links"]}
+        external_links = resp.json()["external_links"]
+        assert len(external_links) == 2
+        links = {link["provider"]: link for link in external_links}
         assert links["tmdb"]["url"] == "https://www.themoviedb.org/movie/603"
         assert links["imdb"]["url"] == "https://www.imdb.com/title/tt0133093/"
 
@@ -1584,6 +1586,36 @@ class TestExternalIds:
     ):
         resp = await client.get(f"/api/media/{uuid.uuid4()}/external-links", headers=user_headers)
         assert resp.status_code == 404
+
+    async def test_external_links_resolve_aliases_before_deduplicating(
+        self, client: AsyncClient, db_session: AsyncSession, user_headers
+    ):
+        item = await _create_media_item(
+            db_session,
+            media_type=MediaType.SHOWS,
+            extra_data={
+                "external_ids": {
+                    "TMDB-ID": 42,
+                    "tmdb_tv": "42",
+                    "tvdb_id": " 12345 ",
+                    "imdb_id": "tt0000042",
+                }
+            },
+        )
+        for provider, value in (("tmdb", "42"), ("tvdb", "12345"), ("imdb", "tt0000042")):
+            db_session.add(MediaExternalId(media_item=item, provider=provider, external_id=value))
+        await db_session.commit()
+
+        resp = await client.get(f"/api/media/{item.guid}/external-links", headers=user_headers)
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == len(data["items"]) == 3
+        assert {link["provider"]: link["url"] for link in data["items"]} == {
+            "tmdb": "https://www.themoviedb.org/tv/42",
+            "tvdb": "https://thetvdb.com/dereferrer/series/12345",
+            "imdb": "https://www.imdb.com/title/tt0000042/",
+        }
 
 
 # ============================================================================
@@ -3854,6 +3886,21 @@ def test_external_provider_links(provider, media_type, identifier, label, url):
     )
     [link] = external_links_for_media(item)
     assert (link.display_name, link.url) == (label, url)
+
+
+def test_external_links_preserve_distinct_destinations_with_the_same_label():
+    from streamarr.modules.media.services.media_serializer import external_links_for_media
+
+    item = SimpleNamespace(
+        media_type=MediaType.SHOWS,
+        external_ids=[SimpleNamespace(provider="tmdb", external_id="42")],
+        extra_data={"external_ids": {"tmdb_tv": "42", "tmdb_movie": "42", "tmdb_id": 7}},
+    )
+    assert [link.url for link in external_links_for_media(item)] == [
+        "https://www.themoviedb.org/tv/42",
+        "https://www.themoviedb.org/movie/42",
+        "https://www.themoviedb.org/tv/7",
+    ]
 
 
 @pytest.mark.parametrize("route", [
