@@ -19,7 +19,6 @@ export default {
     noMatches: 'No entries match these filters',
     retry: 'Try again',
     gameDownload: 'Download available',
-    gameUnknown: 'Status unknown',
     gameTime: 'Session length {duration}',
     title: 'Viewing History',
     subtitle: 'Everything you have watched so far',

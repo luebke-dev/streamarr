@@ -8,21 +8,7 @@
     :see-all-filters="{ media_type: effectiveMediaType, sort_by: 'created_at', sort_order: 'desc' }"
     :empty-text="t('pageLayouts.noLatestItems')"
     empty-icon="mdi-clock-outline"
-  >
-    <template #caption="{ item }">
-      <div
-        v-if="getItemType(item) === 'game' && item.availability_status !== 'available'"
-        class="text-grey-5 text-center"
-      >
-        {{
-          $t(
-            'viewingHistory.' +
-              (item.availability_status === 'downloadable' ? 'gameDownload' : 'gameUnknown'),
-          )
-        }}
-      </div>
-    </template>
-  </MediaRowSection>
+  />
 </template>
 
 <script setup>
@@ -30,7 +16,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { useSectionData } from 'src/features/library/home/useSectionData'
-import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
 
 const props = defineProps({
@@ -41,7 +26,6 @@ const props = defineProps({
 defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
-const { getItemType } = useMediaSection()
 
 const sectionTitle = computed(() => props.section.title || t('pageLayouts.latestItems'))
 const effectiveMediaType = computed(

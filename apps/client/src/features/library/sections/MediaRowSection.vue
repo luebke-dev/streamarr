@@ -46,7 +46,6 @@
             />
             <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
           </slot>
-          <slot v-if="index < renderLimit" name="caption" :item="item" />
         </div>
         <div
           v-if="seeAllFilters && items.length"

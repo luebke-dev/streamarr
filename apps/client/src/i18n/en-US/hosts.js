@@ -71,6 +71,7 @@ export default {
     codecs: 'Codecs',
   },
   adminRuntimes: {
+    experimental: 'Experimental',
     ps5Formats: 'KytyPS5 accepts ELF and ZAR files.',
     emulatorHint:
       'Streamarr prepares each program version once per server. Supply your own games, keys and firmware.',

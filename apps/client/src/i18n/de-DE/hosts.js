@@ -75,6 +75,7 @@ export default {
     codecs: 'Codecs',
   },
   adminRuntimes: {
+    experimental: 'Experimentell',
     ps5Formats: 'Unterstützte Formate für KytyPS5 sind ELF und ZAR.',
     emulatorHint:
       'Die benötigten Programme werden pro Version einmal für den Server bereitgestellt. Spiele, Schlüssel und Firmware stellst du selbst bereit.',

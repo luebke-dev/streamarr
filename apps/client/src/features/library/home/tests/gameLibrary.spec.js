@@ -9,7 +9,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('src/shared/api/cachedRequests', () => ({ cachedApiGet: vi.fn() }))
 
 describe('game library', () => {
-  it('keeps games without artwork, routes play through the section and marks unknown status', async () => {
+  it('uses only the regular poster caption and restricts play to available games', async () => {
     const game = {
       title: 'Test',
       guid: 'game',
@@ -17,8 +17,15 @@ describe('game library', () => {
       availability_status: 'available',
     }
     const other = { ...game, guid: 'other', title: 'Other', availability_status: 'unknown' }
+    const offer = {
+      ...game,
+      guid: 'offer',
+      title: 'Offer',
+      availability_status: 'downloadable',
+      release_date: '2021-08-03',
+    }
     const wrapper = mount(LatestItemsSection, {
-      props: { section: { rendered_items: [game, other] }, mediaType: 'GAMES' },
+      props: { section: { rendered_items: [game, other, offer] }, mediaType: 'GAMES' },
       global: {
         plugins: [createPinia()],
         mocks: { $t: (key) => key },
@@ -30,8 +37,11 @@ describe('game library', () => {
       },
     })
     await nextTick()
-    expect(wrapper.findAll('.artwork-fallback')).toHaveLength(2)
-    expect(wrapper.text()).toContain('viewingHistory.gameUnknown')
+    expect(wrapper.findAll('.artwork-fallback')).toHaveLength(3)
+    expect(wrapper.text()).not.toContain('viewingHistory.gameUnknown')
+    expect(wrapper.text()).not.toContain('viewingHistory.gameDownload')
+    expect(wrapper.text()).toContain('2021')
+    await wrapper.get('[data-couch-item="offer"]').trigger('tv-play')
     await wrapper.get('[data-couch-item="other"]').trigger('tv-play')
     expect(wrapper.emitted('play-item')).toBeUndefined()
     await wrapper.get('[data-couch-item="game"]').trigger('tv-play')

@@ -19,7 +19,6 @@ export default {
     noMatches: 'Keine Einträge für diese Auswahl',
     retry: 'Erneut versuchen',
     gameDownload: 'Zum Download',
-    gameUnknown: 'Status unbekannt',
     gameTime: 'Spieldauer {duration}',
     title: 'Abspielhistorie',
     subtitle: 'Alles was du bisher angesehen hast',
