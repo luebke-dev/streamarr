@@ -38,6 +38,9 @@ export function useContinueSelection(sections, refill) {
       return !ids.has(item.guid || item.id)
     }
     const rows = sections.value.map((row) => {
+      // Continue is a shortcut. It can share a title with the hero without
+      // evicting a slide or triggering a refill on every playback update.
+      if (row.section_type === 'hero_carousel') return row
       let result = row
       const items = row.rendered_items
       if (items?.some((item) => !keep(item))) {

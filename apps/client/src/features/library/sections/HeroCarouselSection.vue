@@ -14,16 +14,7 @@
       @details="$emit('navigate-to-item', $event)"
     />
     <MusicMixCards v-if="isMusic" />
-    <MediaRowSection
-      v-if="isMusic && items.length > 1"
-      :title="section.title || t('audioPlayer.yourCollection')"
-      :items="items"
-      @item-click="$emit('navigate-to-item', $event)"
-      @play-item="$emit('play-item', $event)"
-    >
-      <template #actions><MusicLibraryLinks /></template>
-    </MediaRowSection>
-    <div v-else-if="isMusic" class="section-container">
+    <div v-if="isMusic" class="section-container">
       <MusicLibraryLinks />
     </div>
   </div>
@@ -31,7 +22,6 @@
 
 <script setup>
 import { computed } from 'vue'
-import MediaRowSection from './MediaRowSection.vue'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'

@@ -192,7 +192,7 @@ it('offers only music filters in the library and leaves search to the main navig
   view.unmount()
 })
 
-it('uses the standard carousel and row for local hits, with a cover first and no unrelated media', async () => {
+it('keeps music navigation without repeating the hero as a row of posters', async () => {
   const view = await hero([
     song,
     album,
@@ -203,14 +203,17 @@ it('uses the standard carousel and row for local hits, with a cover first and no
   expect(view.get('.carousel-title').text()).toBe(album.title)
   expect(view.get('.carousel-subtitle').text()).toBe('audioPlayer.albumType · The Artist')
   expect(view.get('.hero-btn-primary').attributes('aria-label')).toBe('common.listen')
-  expect(view.findAll('.poster-caption')).toHaveLength(2)
-  expect(view.get('.poster-caption .ellipsis').text()).toBe('The Artist · 1993')
+  expect(view.find('.media-row').exists()).toBe(false)
+  expect(view.findAll('nav')).toHaveLength(1)
+  expect(view.getComponent({ name: 'HeroCarousel' }).props('items')).toEqual([current, song])
   await view.get('.hero-btn-primary').trigger('click')
   await view.get('.hero-details').trigger('click')
-  await view.get('[data-couch-item="song-1"]').trigger('tv-play')
-  await view.get('[data-couch-item="album-1"]').trigger('click')
+  view.getComponent(QCarousel).vm.$emit('update:modelValue', 2)
+  await flushPromises()
+  await view.get('.hero-details').trigger('tv-play')
+  await view.get('.hero-details').trigger('click')
   expect(view.emitted('play-item')).toEqual([[current], [song]])
-  expect(view.emitted('navigate-to-item')).toEqual([[current], [current]])
+  expect(view.emitted('navigate-to-item')).toEqual([[current], [song]])
   view.unmount()
 })
 

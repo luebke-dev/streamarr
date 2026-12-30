@@ -13,6 +13,7 @@ it('requests a server refill once when new playback overlaps a cached row', asyn
     { rendered_items: [{ media_item: song }, other] },
     { rendered_prefix_lists: [{ items: [album, other] }] },
     { rendered_genres: [{ items: [album, other] }] },
+    { section_type: 'hero_carousel', rendered_items: [album, song] },
   ])
   const LiveRow = defineComponent({
     setup() {
@@ -37,12 +38,13 @@ it('requests a server refill once when new playback overlaps a cached row', asyn
   expect(selected.value[0].rendered_items).toEqual([other])
   expect(selected.value[1].rendered_prefix_lists[0].items).toEqual([other])
   expect(selected.value[2].rendered_genres[0].items).toEqual([other])
+  expect(selected.value[3]).toBe(sections.value[3])
   expect(sections.value[0].rendered_items).toHaveLength(2)
 
   resume.value = [{ ...live, progress_seconds: 15 }]
   await nextTick()
   expect(refill).toHaveBeenCalledOnce()
-  sections.value = [{ rendered_items: [other] }]
+  sections.value = [sections.value[3], { rendered_items: [other] }]
   await nextTick()
   expect(selected.value).toEqual(sections.value)
   expect(refill).toHaveBeenCalledOnce()
