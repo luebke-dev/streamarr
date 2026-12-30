@@ -4,6 +4,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.automation.jobs.descriptions import translation_status
 from streamarr.modules.gaming.services import launchers
 from streamarr.modules.gaming.services.game_editions import game_editions
 from streamarr.modules.libraries.services.library import (
@@ -17,6 +18,7 @@ from streamarr.modules.media.schemas.media import (
 )
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
+    can_mutate_media,
     catalog_limit,
     lock_fields,
     require_library_access_for_media_type,
@@ -120,6 +122,13 @@ async def get_media_item(
     denial = lock_fields(current_user, permissions, media_item)
     if denial:
         load_files = load_releases = False
+    # Read before the localized text. A job that finishes between these reads
+    # may delay the UI until the next event, but cannot expose a partial result as final.
+    refresh_state = (
+        await translation_status(db, item_guid)
+        if can_mutate_media(current_user, media_item)
+        else None
+    )
     item_dict = await MediaDetailService(db).build_detail_payload(
         media_item,
         library_service=service,
@@ -138,4 +147,4 @@ async def get_media_item(
             releases=[],
             extra_data=None,
         )
-    return MediaItemDetail(**item_dict)
+    return MediaItemDetail(**item_dict, metadata_translation_status=refresh_state)

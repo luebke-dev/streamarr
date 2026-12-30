@@ -2,8 +2,9 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -154,6 +155,57 @@ async def queue_descriptions(
     return changed
 
 
+async def translation_status(
+    db: AsyncSession, item_guid: uuid.UUID
+) -> Literal["pending", "failed"] | None:
+    """Only outstanding translations of this title's current source delay a refresh."""
+    jobs = await db.execute(
+        select(
+            Job.language,
+            Job.source_revision,
+            Job.state,
+            MediaItem.description,
+            MediaItem.extra_data,
+        )
+        .join(MediaItem, MediaItem.guid == Job.item_guid)
+        .outerjoin(
+            Provider,
+            and_(
+                Provider.media_item_guid == Job.item_guid,
+                Provider.language == Job.language,
+            ),
+        )
+        .where(
+            Job.item_guid == item_guid,
+            Job.state != "complete",
+            func.trim(func.coalesce(Provider.description, "")) == "",
+        )
+    )
+    failed = set()
+    for row in jobs:
+        if row.source_revision != source_key(
+            row.description, row.extra_data, row.language
+        ):
+            continue
+        if row.state in {"queued", "running"}:
+            return "pending"
+        failed.add(row.language)
+    if failed:
+        options = connection(await get_settings(db)).config.translation
+        if options.enabled and failed.intersection(options.languages):
+            return "failed"
+    return None
+
+
+async def notify_refresh_result(db: AsyncSession, item_guid: uuid.UUID) -> None:
+    """The last language to settle owns the completion event, including after a retry."""
+    status = await translation_status(db, item_guid)
+    if status != "pending":
+        await notify_metadata_updated(
+            item_guid, success=status is None, translation_failed=status == "failed"
+        )
+
+
 async def _source(db: AsyncSession, job: Job) -> str | None:
     row = (
         await db.execute(
@@ -196,18 +248,21 @@ async def run_next(db: AsyncSession) -> bool:
     if job is None:
         await db.commit()
         return False
+    item_guid = job.item_guid
     service = connection(await get_settings(db))
     options = service.config.translation
     text = await _source(db, job)
     if not text or not options.enabled or job.language not in options.languages:
         cancel(job)
         await db.commit()
+        await notify_refresh_result(db, item_guid)
         return True
     if job.attempts >= MAX_ATTEMPTS:
         job.state = "failed"
         job.error = "timeout"
         job.lease = None
         await db.commit()
+        await notify_refresh_result(db, item_guid)
         return True
     token = uuid.uuid4()
     job.lease = token
@@ -232,7 +287,6 @@ async def run_next(db: AsyncSession) -> bool:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    translated = None
     if job is not None:
         current = connection(await get_settings(db))
         job.lease = None
@@ -249,8 +303,8 @@ async def run_next(db: AsyncSession) -> bool:
         else:
             job.state = "complete"
             job.description = result
-            translated = job.item_guid
+    settled = job is not None and job.state != "queued"
     await db.commit()
-    if translated is not None:
-        await notify_metadata_updated(translated)
+    if settled:
+        await notify_refresh_result(db, item_guid)
     return True

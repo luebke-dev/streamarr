@@ -426,6 +426,7 @@ class MetadataService:
             await self._import_genres(media_item, ms, normalized.extra)
             await self._import_platforms(media_item, ms, normalized.extra)
 
+        media_item.last_metadata_updated_at = datetime.now(UTC)
         await queue_descriptions(self.db, [media_item])
         await self.db.commit()
         await self.db.refresh(media_item)
@@ -780,6 +781,7 @@ class MetadataService:
                 commit=False,
                 **fields,
             )
+        item.last_metadata_updated_at = datetime.now(UTC)
         # TMDB numbers can coincide across movies, seasons and episodes.
         # Older rows with an unqualified key stay valid on the same child.
         if data.get("id") and not assigned:

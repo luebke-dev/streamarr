@@ -9,7 +9,11 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.api.private_input import PrivateInputRoute
-from streamarr.modules.automation.jobs.descriptions import cancel, queue_descriptions
+from streamarr.modules.automation.jobs.descriptions import (
+    cancel,
+    notify_refresh_result,
+    queue_descriptions,
+)
 from streamarr.modules.automation.models.assistant import (
     AssistantSettings,
     DescriptionJob,
@@ -155,8 +159,10 @@ async def cancel_description(
     if not job:
         raise HTTPException(404, "job_missing")
     if job.state in {"queued", "running"}:
+        item_guid = job.item_guid
         cancel(job, manual=True)
         await db.commit()
+        await notify_refresh_result(db, item_guid)
     return {"state": job.state}
 
 

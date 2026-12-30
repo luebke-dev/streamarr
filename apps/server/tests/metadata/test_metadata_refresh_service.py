@@ -211,6 +211,7 @@ async def test_worker_refreshes_season_with_parent_show_tmdb_id():
     metadata_service = AsyncMock()
 
     with (
+        patch("streamarr.modules.metadata.tasks.notify_refresh_result", new_callable=AsyncMock) as notify,
         patch("streamarr.modules.metadata.tasks.sessionmanager") as sessionmanager_mock,
         patch("streamarr.modules.metadata.tasks.get_tmdb_api_key", AsyncMock(return_value="key")),
         patch("streamarr.modules.metadata.tasks.TMDB", return_value=tmdb_plugin),
@@ -223,6 +224,7 @@ async def test_worker_refreshes_season_with_parent_show_tmdb_id():
 
         await refresh_media_item_metadata(str(season_guid))
 
+    notify.assert_awaited_once_with(session, season_guid)
     metadata_service.refresh.assert_not_awaited()
     metadata_service.refresh_season.assert_awaited_once_with(
         season_guid,

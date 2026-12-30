@@ -266,6 +266,7 @@ class GameEditionRead(BaseSchema):
 class MediaItemDetail(MediaItemRead):
     """Detailed media item schema with all relationships."""
 
+    metadata_translation_status: Literal["pending", "failed"] | None = None
     game_editions: list[GameEditionRead] = Field(default_factory=list)
     is_audiobook: bool = False
     files: list[MediaFileRead] = []

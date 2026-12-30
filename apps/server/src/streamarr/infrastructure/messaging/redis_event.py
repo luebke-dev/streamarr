@@ -257,14 +257,18 @@ class RedisEventService:
                 try:
                     self._handlers[full_channel].remove(handler)
                 except ValueError:
-                    logger.debug("Handler already removed from channel %s", full_channel)
+                    logger.debug(
+                        "Handler already removed from channel %s", full_channel
+                    )
 
                 # If no more handlers, unsubscribe from Redis
                 if not self._handlers[full_channel]:
                     del self._handlers[full_channel]
                     if self._pubsub:
                         await self._pubsub.unsubscribe(full_channel)
-                        logger.debug("Unsubscribed from Redis channel: %s", full_channel)
+                        logger.debug(
+                            "Unsubscribed from Redis channel: %s", full_channel
+                        )
 
     async def _start_subscriber(self):
         """Start the background task that listens for Redis messages."""
@@ -362,14 +366,21 @@ def get_redis_event_service() -> RedisEventService:
     return _redis_event_service
 
 
-async def notify_metadata_updated(item_guid: UUID, *, success: bool | None = None) -> None:
+async def notify_metadata_updated(
+    item_guid: UUID, *, success: bool | None = None, translation_failed: bool = False
+) -> None:
     """Signal a committed edit without exposing the text or artwork to subscribers."""
     try:
+        payload = {} if success is None else {"success": success}
+        if translation_failed:
+            payload["translation_failed"] = True
         await get_redis_event_service().publish_media_item_updated(
-            item_guid, "metadata_updated", {} if success is None else {"success": success}
+            item_guid, "metadata_updated", payload
         )
     except Exception as exc:
-        logger.warning("Metadata notification for %s failed (%s)", item_guid, type(exc).__name__)
+        logger.warning(
+            "Metadata notification for %s failed (%s)", item_guid, type(exc).__name__
+        )
 
 
 async def shutdown_redis_event_service():
