@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from typing import Literal
 
+from sqlalchemy import or_
+from sqlalchemy.sql.elements import ColumnElement
+
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
@@ -20,6 +23,11 @@ from streamarr.modules.media.services.media_access import (
     require_library_access_for_media_type,
 )
 from streamarr.shared.age_rating import age_filter_clause
+
+
+def catalog_root() -> ColumnElement[bool]:
+    """Books remain independent titles even when grouped under an author."""
+    return or_(MediaItem.parent_guid.is_(None), MediaItem.media_type == MediaType.BOOKS)
 
 
 def media_types_for_library(library: str) -> list[MediaType]:

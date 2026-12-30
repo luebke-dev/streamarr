@@ -14,7 +14,7 @@ from streamarr.modules.artwork.services.paths import card_logo_fields
 from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions
 from streamarr.modules.libraries.services.catalog_availability import (
     BrowseSources,
-    browse_sources,
+    bind_availability,
     media_ids,
 )
 from streamarr.modules.libraries.services.library import (
@@ -132,41 +132,6 @@ class LocalSearchService:
             filters["game_matches"] = matches
         return editions
 
-    async def _inventory(
-        self,
-        request: SearchRequest,
-        media_type: MediaType | None,
-        filters: MediaFilters,
-    ) -> BrowseSources | None:
-        sources = self.sources
-        max_age = filters.get("max_age")
-        user_guid = filters.get("user_guid")
-        if sources is None and request.availability in {
-            "ready",
-            "local",
-            "releases",
-            "none",
-            "missing_favorites",
-        }:
-            sources = await browse_sources(
-                self.db, max_age, None if request.with_facets else media_type
-            )
-        if sources is not None:
-            mode = filters.pop("availability")
-            # A saved page rule may narrow the available catalog, never invert it.
-            if self.sources is not None and mode == "none":
-                mode = "ready"
-            if mode == "missing_favorites":
-                condition = sources.missing_favorites(
-                    user_guid, max_age, filters.get("allowed_media_types")
-                )
-                if self.sources is not None:
-                    condition = condition & sources.condition()
-                filters["catalog_filter"] = condition
-            else:
-                filters["catalog_filter"] = sources.condition(mode)
-        return sources
-
     async def browse_local(
         self,
         request: SearchRequest,
@@ -193,7 +158,12 @@ class LocalSearchService:
             allowed_media_types=allowed_media_types,
         )
 
-        sources = await self._inventory(request, media_type_enum, filter_kwargs)
+        sources = await bind_availability(
+            self.db,
+            filter_kwargs,
+            sources=self.sources,
+            with_facets=request.with_facets,
+        )
         editions = await self._group_games(filter_kwargs, sources, request.with_facets)
         page: dict[str, Any] = {
             **filter_kwargs,
@@ -391,9 +361,7 @@ class LocalSearchService:
             "platform_id": request.platform_id,
             "platform_ids": request.platform_ids,
             "exclude_platform_ids": request.exclude_platform_ids,
-            "top_level_only": not (
-                collection or explicit_subtype or media_type_enum == MediaType.BOOKS
-            ),
+            "top_level_only": not (collection or explicit_subtype),
             "allowed_media_types": allowed_media_types,
             "availability": request.availability,
             "has_poster": request.has_poster,

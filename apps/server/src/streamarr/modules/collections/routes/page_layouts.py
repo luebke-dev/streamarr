@@ -68,11 +68,13 @@ from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.catalog_availability import (
     BrowseSources,
     browse_sources,
+    media_card,
     media_ids,
     visible_catalog,
 )
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.schemas.media import MediaItemSummary
 from streamarr.modules.media.services.genre import GenreService
 from streamarr.modules.media.services.media_access import (
     catalog_limit,
@@ -81,7 +83,7 @@ from streamarr.modules.media.services.media_visibility import (
     media_types_for_library,
     visibility_conditions,
 )
-from streamarr.modules.media.services.summaries import media_summaries
+from streamarr.modules.media.services.summaries import prepare_cards
 from streamarr.modules.playback.services.trailer_browse import browse_trailers
 from streamarr.modules.recommendations.services.trend_rows import CHARTS
 from streamarr.modules.recommendations.services.trend_rows import (
@@ -272,7 +274,7 @@ async def _render_list_items(
         str(list_obj.guid),
         0,
         limit,
-        language=getattr(current_user, "ui_language", None),
+        language=None,
         friend_watchers_for_user=friend_watchers_for_user,
         library_type=media_type,
         catalog_filter=catalog_filter,
@@ -430,10 +432,9 @@ async def _render_latest_items(
         return []
     conditions = visibility_conditions(current_user, permissions, media_type_filter)
     items = await SuggestionService(db).latest([*conditions, catalog_filter], limit)
-    summaries = await media_summaries(
-        db, items, getattr(current_user, "ui_language", None)
-    )
-    return [summary.model_dump(mode="json") for summary in summaries]
+    return [
+        MediaItemSummary.model_validate(item).model_dump(mode="json") for item in items
+    ]
 
 
 async def _render_trailer_items(
@@ -475,7 +476,6 @@ async def _render_favorite_items(
     response = await FavoriteService(db, viewer=current_user).list_favorites(
         current_user.guid,
         None,
-        ui_language=getattr(current_user, "ui_language", None),
         library_type=target_media_type or None,
         catalog_filter=catalog_filter,
         limit=limit,
@@ -772,6 +772,12 @@ async def _render_layout_payload(
 
     cards = [item for row in rendered_sections for item in section_cards(row)]
     await sources.label_cards(db, cards)
+    # Share a single translation lookup across genres, search rows, lists and the hero.
+    await prepare_cards(
+        db,
+        ((guid, item) for guid, item in map(media_card, cards) if guid),
+        getattr(current_user, "ui_language", None) or "en",
+    )
     payload["sections"] = sorted(rendered_sections, key=lambda row: row["order_index"])
     payload["cache_status"] = "fresh"
     # A missing recommendation alone says nothing about the whole catalog.

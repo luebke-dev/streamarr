@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Query
 from sqlalchemy import and_
 
+from streamarr.modules.libraries.services.library_filters import MediaFilters
 from streamarr.modules.libraries.types.categories import MEDIA_TYPE_TO_LIBRARY
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.users.schemas.library_rules import LibraryKey
@@ -187,7 +188,7 @@ class MediaListQuery:
     def offset(self) -> int:
         return (self.page - 1) * self.per_page
 
-    def service_kwargs(self) -> dict:
+    def service_kwargs(self) -> MediaFilters:
         clauses = []
         if self.guids:
             clauses.append(MediaItem.guid.in_(self.guids))
@@ -198,10 +199,9 @@ class MediaListQuery:
                 if MEDIA_TYPE_TO_LIBRARY.get(kind.value) == self.library_kind
             ]
             clauses.append(MediaItem.media_type.in_(kinds))
-        return {
+        filters: MediaFilters = {
             "library_guid": self.library_guid,
             "media_type": self.media_type,
-            **({"catalog_filter": and_(*clauses)} if clauses else {}),
             "parent_guid": self.parent_guid,
             "genre_id": self.genre_id,
             "genre_ids": self.genre_ids,
@@ -235,3 +235,6 @@ class MediaListQuery:
             "top_level_only": self.parent_guid is None and not self.include_children,
             "include_music_children": self.include_children,
         }
+        if clauses:
+            filters["catalog_filter"] = and_(*clauses)
+        return filters

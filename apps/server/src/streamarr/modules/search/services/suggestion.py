@@ -22,6 +22,7 @@ from streamarr.modules.media.models.media import (
     media_genre_table,
 )
 from streamarr.modules.media.models.person import MediaCast, Person
+from streamarr.modules.media.services.media_visibility import catalog_root
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 
 # Eager-load the relationships every summary needs.
@@ -196,7 +197,7 @@ class SuggestionService:
         parent = (
             MediaItem.parent_guid == parent_guid
             if parent_guid is not None
-            else MediaItem.parent_guid.is_(None)
+            else catalog_root()
         )
         result = await self.db.execute(
             select(MediaItem)

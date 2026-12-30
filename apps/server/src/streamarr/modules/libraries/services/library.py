@@ -543,21 +543,12 @@ class LibraryService:
         load_external_ids: bool = False,
     ) -> MediaItem | None:
         """Get media item by GUID with optional eager loading."""
-        query = select(MediaItem).where(MediaItem.guid == item_guid)
-        query = query.options(*_MEDIA_ITEM_SLIM_LOAD_OPTIONS)
-
-        if load_files:
-            query = query.options(selectinload(MediaItem.files))
-        if load_releases:
-            # Eager load releases and their links to avoid lazy loading issues
-            query = query.options(
-                selectinload(MediaItem.releases).selectinload(MediaRelease.links)
-            )
-        if load_external_ids:
-            query = query.options(selectinload(MediaItem.external_ids))
-
-        result = await self.db.execute(query)
-        return result.scalars().first()
+        return await self.media.get_by_id(
+            item_guid,
+            load_files=load_files,
+            load_releases=load_releases,
+            load_external_ids=load_external_ids,
+        )
 
     async def get_disabled_media_types(self) -> set[str]:
         """Hide retired types even if an old database still has the library enabled."""
@@ -668,6 +659,12 @@ class LibraryService:
     async def _filtered_media(
         self, query, filters: MediaFilters, *, rank_lists: bool = False
     ):
+        if filters.get("availability"):
+            from streamarr.modules.libraries.services.catalog_availability import (
+                bind_availability,
+            )
+
+            await bind_availability(self.db, filters)
         query = await self._visible_media(
             query,
             filters.get("allowed_media_types"),

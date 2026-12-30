@@ -7,11 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.automation.jobs.descriptions import translation_status
 from streamarr.modules.gaming.services import launchers
 from streamarr.modules.gaming.services.game_editions import game_editions
+from streamarr.modules.libraries.services.catalog_availability import bind_availability
 from streamarr.modules.libraries.services.library import (
     MEDIA_ITEM_SLIM_LOAD_OPTIONS,
     LibraryService,
 )
-from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.libraries.services.library_filters import MediaFilters
+from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 from streamarr.modules.media.schemas.media import (
     MediaItemDetail,
     PaginatedMediaSummaryResponse,
@@ -34,7 +36,7 @@ async def media_page(
     db: AsyncSession,
     current_user: User,
     permissions: EffectivePermissions,
-    filters: dict,
+    filters: MediaFilters,
     *,
     page: int,
     per_page: int,
@@ -43,11 +45,11 @@ async def media_page(
 ) -> PaginatedMediaSummaryResponse:
     """Apply identical access, age and translation rules for HTTP and MCP."""
     service = LibraryService(db)
-    if filters.get("media_type"):
-        require_library_access_for_media_type(
-            current_user, permissions, filters["media_type"]
-        )
-    filter_kwargs = {
+    media_type = filters.get("media_type")
+    if media_type:
+        for kind in media_type if isinstance(media_type, tuple) else (media_type,):
+            require_library_access_for_media_type(current_user, permissions, kind)
+    filter_kwargs: MediaFilters = {
         **filters,
         "user_guid": current_user.guid,
         "max_age": catalog_limit(current_user, permissions),
@@ -55,6 +57,7 @@ async def media_page(
             current_user, permissions
         ),
     }
+    await bind_availability(db, filter_kwargs)
     items = await service.list_media_items(
         **filter_kwargs,
         limit=per_page,
@@ -66,6 +69,16 @@ async def media_page(
     total = await service.count_media_items(**filter_kwargs)
     total_pages = math.ceil(total / per_page) if total > 0 else 1
     items_read = await media_summaries(db, items, current_user.ui_language)
+    # Each public listing filter already determines the status, including for
+    # a series with playable episodes. Avoid another query or changing ORM rows.
+    status = {
+        "local": AvailabilityStatus.AVAILABLE,
+        "releases": AvailabilityStatus.DOWNLOADABLE,
+        "none": AvailabilityStatus.UNKNOWN,
+    }.get(filters.get("availability") or "")
+    if status is not None:
+        for summary in items_read:
+            summary.availability_status = status
 
     return PaginatedMediaSummaryResponse(
         items=items_read,

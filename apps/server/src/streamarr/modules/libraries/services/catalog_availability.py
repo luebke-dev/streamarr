@@ -25,6 +25,7 @@ from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.gaming.services.container_profiles import catalog_game_starts
 from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions
 from streamarr.modules.gaming.services.game_releases import game_release_targets
+from streamarr.modules.libraries.services.library_filters import MediaFilters
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -264,6 +265,40 @@ async def browse_sources(
             media_ids(db, linked_ids),
         ),
     )
+
+
+async def bind_availability(
+    db: AsyncSession,
+    filters: MediaFilters,
+    *,
+    sources: BrowseSources | None = None,
+    with_facets: bool = False,
+) -> BrowseSources | None:
+    """Resolve inventory once before copying the filters to rows, counts and facets."""
+    mode = filters.pop("availability", None)
+    max_age = filters.get("max_age")
+    layout = sources is not None
+    if sources is None:
+        if mode not in {"ready", "local", "releases", "none", "missing_favorites"}:
+            return None
+        kind = filters.get("media_type")
+        if isinstance(kind, tuple):
+            categories = {category_for(k) for k in kind}
+            kind = kind[0] if len(categories) == 1 else None
+        sources = await browse_sources(db, max_age, None if with_facets else kind)
+
+    if mode == "missing_favorites":
+        condition = sources.missing_favorites(
+            filters.get("user_guid"), max_age, filters.get("allowed_media_types")
+        )
+        if layout:
+            condition = condition & sources.condition()
+    else:
+        # A saved page rule may narrow the available catalog, never invert it.
+        condition = sources.condition("ready" if layout and mode == "none" else mode)
+    current = filters.get("catalog_filter")
+    filters["catalog_filter"] = condition if current is None else current & condition
+    return sources
 
 
 async def visible_catalog(db, user, permissions=None) -> ColumnElement[bool]:

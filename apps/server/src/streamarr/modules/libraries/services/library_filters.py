@@ -18,14 +18,13 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from streamarr.modules.media.models.media import (
-    AvailabilityStatus,
     MediaFile,
     MediaItem,
-    MediaRelease,
     MediaType,
     media_genre_table,
     media_platform_table,
 )
+from streamarr.modules.media.services.media_visibility import catalog_root
 from streamarr.modules.media.services.normalizers import TRAILER_KEYS
 from streamarr.modules.music.services.tracks import music_query_words
 from streamarr.shared.age_rating import CatalogLimit
@@ -344,26 +343,6 @@ def _user_history(query, filters: MediaFilters):
     return query
 
 
-def _availability(query, availability):
-    if not availability:
-        return query
-    files: ColumnElement[bool] = MediaItem.guid.in_(select(MediaFile.media_item_guid))
-    # A local artist or album is playable through its tracks.
-    files = or_(
-        files,
-        MediaItem.media_type.in_((MediaType.ARTISTS, MediaType.ALBUMS))
-        & (MediaItem.availability_status == AvailabilityStatus.AVAILABLE),
-    )
-    releases = MediaItem.guid.in_(select(MediaRelease.media_item_guid))
-    if availability == "local":
-        return query.where(files)
-    if availability == "releases":
-        return query.where(~files, releases)
-    if availability == "none":
-        return query.where(~files, ~releases)
-    return query
-
-
 def media_text_match(
     term: str, *, title_only: bool = False, include_music_children: bool = False
 ) -> ColumnElement[bool]:
@@ -416,7 +395,7 @@ def apply_media_filters(query, filters: MediaFilters, *, rank_lists: bool = Fals
     if (parent := filters.get("parent_guid")) is not None:
         query = query.where(MediaItem.parent_guid == parent)
     elif filters.get("top_level_only"):
-        root: ColumnElement[bool] = MediaItem.parent_guid.is_(None)
+        root = catalog_root()
         if filters.get("include_music_children"):
             root = or_(
                 root, MediaItem.media_type.in_((MediaType.ALBUMS, MediaType.SONGS))
@@ -452,6 +431,4 @@ def apply_media_filters(query, filters: MediaFilters, *, rank_lists: bool = Fals
     query = _containers(query, filters)
     query = _artwork_and_description(query, filters)
     query = _list_items(query, filters, ranked=rank_lists)
-    query = _user_history(query, filters)
-
-    return _availability(query, filters.get("availability"))
+    return _user_history(query, filters)

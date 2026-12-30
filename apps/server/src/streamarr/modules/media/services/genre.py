@@ -18,7 +18,10 @@ from streamarr.modules.libraries.services.library_filters import (
 from streamarr.modules.media.models.genre import Genre
 from streamarr.modules.media.models.media import MediaItem, media_genre_table
 from streamarr.modules.media.schemas.genre import GenreCreate, GenreRead, GenreUpdate
-from streamarr.modules.media.services.media_visibility import media_types_for_library
+from streamarr.modules.media.services.media_visibility import (
+    catalog_root,
+    media_types_for_library,
+)
 from streamarr.shared.age_rating import CatalogLimit
 
 logger = logging.getLogger(__name__)
@@ -245,7 +248,7 @@ class GenreService:
             select(Genre.id, Genre.name, MediaItem.guid)
             .join(media_genre_table, media_genre_table.c.genre_id == Genre.id)
             .join(MediaItem, MediaItem.guid == media_genre_table.c.media_item_guid)
-            .where(catalog_filter, MediaItem.parent_guid.is_(None))
+            .where(catalog_filter, catalog_root())
             .order_by(Genre.name, Genre.id, MediaItem.created_at.desc(), MediaItem.guid)
         )
         if media_type:

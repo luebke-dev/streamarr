@@ -225,7 +225,7 @@ async def trend_cards(
     rounds = zip_longest(*(group[:limit] for group in groups.values()))
     ordered = [g for row in rounds for g in row if g is not None][:limit]
     cards = await ListService(db, viewer=current_user).get_card_data(
-        ordered, getattr(current_user, "ui_language", None)
+        ordered, language=None
     )
     return [
         {**cards[g], "type": MEDIA_TYPE_TO_ITEM_TYPE[by_id[g].value]}

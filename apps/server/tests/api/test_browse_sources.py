@@ -854,3 +854,143 @@ async def test_game_rows_use_enabled_platforms_and_store_bindings(db_session):
     store.enabled = True
     await db_session.flush()
     assert await selected(db_session, MediaType.GAMES) == {"Both", "Other", "Store"}
+
+
+async def test_media_page_uses_catalog_sources_for_filtered_rows_and_totals(
+    db_session, test_superuser, monkeypatch
+):
+    from streamarr.modules.libraries.services import catalog_availability
+    from streamarr.modules.media.services.catalog_queries import media_page
+    from streamarr.modules.users.services.permission import PermissionService
+
+    db = db_session
+    perms = await PermissionService(db).resolve_user_permissions(test_superuser.guid)
+    show = card("Series", MediaType.SHOWS)
+    season = card("Season", MediaType.SEASONS, parent=show)
+    episode = card("Episode", MediaType.EPISODES, parent=season, local=True)
+    album = card("Album", MediaType.ALBUMS)
+    song = card("Song", MediaType.SONGS, parent=album, local=True)
+    blocked = card("Failed")
+    offer(blocked, blocked=True)
+    blank = card("Blank")
+    offer(blank, url=" ")
+    ready = card("Ready")
+    offer(ready)
+    other = card("Excluded")
+    offer(other)
+    db.add_all([episode, song, blocked, blank, ready, other])
+    await db.flush()
+    resolve = AsyncMock(wraps=catalog_availability.download_sources)
+    monkeypatch.setattr(catalog_availability, "download_sources", resolve)
+    for kind, mode, expected, total, status in (
+        (MediaType.SHOWS, "local", show, 1, AvailabilityStatus.AVAILABLE),
+        (MediaType.ALBUMS, "local", album, 1, AvailabilityStatus.AVAILABLE),
+        (MediaType.MOVIES, "releases", ready, 1, AvailabilityStatus.DOWNLOADABLE),
+        (MediaType.MOVIES, "none", blank, 2, AvailabilityStatus.UNKNOWN),
+    ):
+        result = await media_page(
+            db,
+            test_superuser,
+            perms,
+            {
+                "media_type": kind,
+                "availability": mode,
+                "catalog_filter": MediaItem.guid != other.guid,
+            },
+            page=1,
+            per_page=1,
+            order_by="title",
+            order_desc=False,
+        )
+        assert (result.total, result.total_pages) == (total, total)
+        assert [(row.guid, row.availability_status) for row in result.items] == [
+            (expected.guid, status)
+        ]
+        resolve.assert_awaited_once()
+        resolve.reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("category", "kind"),
+    [
+        ("MOVIES", MediaType.MOVIES),
+        ("SHOWS", MediaType.SHOWS),
+        ("MUSIC", MediaType.ARTISTS),
+        ("GAMES", MediaType.GAMES),
+        ("BOOKS", MediaType.BOOKS),
+    ],
+)
+async def test_visible_library_cards_use_the_same_language_and_book_format(
+    db_session, test_superuser, category, kind
+):
+    from streamarr.modules.collections.routes.page_layouts import _render_layout_payload
+    from streamarr.modules.collections.schemas.page_layout import (
+        PageLayoutRead,
+        PageSectionRead,
+    )
+    from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
+    from streamarr.modules.users.services.permission import PermissionService
+
+    user = test_superuser
+    user.ui_language = "de-DE"
+    genre = Genre(id=42, name="Demo")
+    author = card("Author", MediaType.AUTHORS) if kind == MediaType.BOOKS else None
+    item = card(
+        "Original",
+        kind,
+        parent=author,
+        local=True,
+        genres=[genre],
+        poster_path="poster.jpg",
+    )
+    if author:
+        item.files[0].file_path += ".m4b"
+    db_session.add(item)
+    db_session.add(
+        MediaItemTranslation(
+            media_item_guid=item.guid, language="de", title="Übersetzt"
+        )
+    )
+    await db_session.flush()
+    permissions = await PermissionService(db_session).resolve_user_permissions(
+        user.guid
+    )
+    result = {}
+    for section in (
+        SectionType.LATEST_ITEMS,
+        SectionType.ALL_GENRES,
+        SectionType.GENRE,
+        SectionType.DYNAMIC_SEARCH,
+    ):
+        layout = PageLayoutRead(
+            guid=uuid4(),
+            slug="home",
+            name="Example",
+            sections=[
+                PageSectionRead(
+                    guid=uuid4(), section_type=section, config={"genre_id": 42}
+                )
+            ],
+        )
+        response = await _render_layout_payload(
+            db_session, layout, category, user, permissions, drop_empty=False
+        )
+        row = response["sections"][0]
+        cards = row["rendered_items"] + [
+            entry
+            for group in row.get("rendered_genres") or []
+            for entry in group["items"]
+        ]
+        result[section] = [
+            (
+                str(c.get("guid") or c.get("id")),
+                c["title"],
+                c.get("is_audiobook", False),
+            )
+            for c in cards
+        ]
+    assert result == {
+        section: [(str(item.guid), "Übersetzt", kind == MediaType.BOOKS)]
+        for section in result
+    }
+    assert item.title == "Original"

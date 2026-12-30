@@ -258,17 +258,23 @@ class TestListMediaItems:
     async def test_filter_by_availability_releases(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
     ):
-        from streamarr.modules.media.models.media import MediaRelease
+        from streamarr.modules.downloads.models.downloader import Downloader
+        from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
         with_release = await _create_media_item(db_session, title="Has Release")
+        without_link = await _create_media_item(db_session, title="No Link")
         await _create_media_item(db_session, title="No Release")
-        db_session.add(
+        db_session.add_all([
+            Downloader(
+                guid=uuid.uuid4(), type="usenet_downloader", label="Usenet",
+                host="http://usenet-downloader:3000",
+            ),
+            MediaRelease(media_item_guid=without_link.guid, title="Unlinked"),
             MediaRelease(
-                guid=uuid.uuid4(),
-                media_item_guid=with_release.guid,
-                title="Release",
-            )
-        )
+                media_item_guid=with_release.guid, title="Release",
+                links=[MediaReleaseLink(link_type="nzb", link="https://example.invalid/release")],
+            ),
+        ])
         await db_session.commit()
 
         resp = await client.get(
@@ -281,6 +287,7 @@ class TestListMediaItems:
         titles = [i["title"] for i in resp.json()["items"]]
         assert "Has Release" in titles
         assert "No Release" not in titles
+        assert "No Link" not in titles
 
     async def test_filter_by_metadata_completeness(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers

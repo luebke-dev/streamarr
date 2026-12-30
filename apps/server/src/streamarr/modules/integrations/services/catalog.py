@@ -1,6 +1,6 @@
 """Account-scoped catalog shared by REST and MCP."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Unpack
 from uuid import UUID
 
 from pydantic import StringConstraints
@@ -12,6 +12,7 @@ from streamarr.modules.integrations.services.access import (
     Limit,
     Page,
 )
+from streamarr.modules.libraries.services.library_filters import MediaFilters
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.media.services.catalog_queries import media_page
 
@@ -31,13 +32,15 @@ def summary(row) -> dict[str, Any]:
     }
 
 
-async def _listing(a: Account, media_type, page, limit, **filters):
+async def _listing(
+    a: Account, page: Page, limit: Limit, **filters: Unpack[MediaFilters]
+):
     try:
         result = await media_page(
             a.db,
             a.user,
             a.permissions,
-            {"media_type": media_type, **filters},
+            filters,
             page=page,
             per_page=limit,
         )
@@ -63,9 +66,9 @@ async def search_library(
 ) -> dict[str, Any]:
     return await _listing(
         a,
-        media_type,
         page,
         limit,
+        media_type=media_type,
         search_term=query,
         availability=availability,
         year=year,
@@ -76,7 +79,7 @@ async def search_library(
 async def local_titles(
     a: Account, media_type: MediaType | None = None, page: Page = 1, limit: Limit = 10
 ) -> dict[str, Any]:
-    return await _listing(a, media_type, page, limit, availability="local")
+    return await _listing(a, page, limit, media_type=media_type, availability="local")
 
 
 async def browse_children(
