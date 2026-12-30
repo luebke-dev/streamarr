@@ -13,6 +13,7 @@ export default {
     artwork: 'Bilder',
     story: 'Handlung',
     updated: 'Metadaten aktualisiert',
+    translationFailed: 'Die Übersetzung der Beschreibung konnte nicht abgeschlossen werden.',
     fields: {
       title: 'Titel',
       original_title: 'Originaltitel',

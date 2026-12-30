@@ -165,34 +165,43 @@ export function useMediaAdminActions({
     })
   }
 
-  function finishMetadataRefresh(request, success) {
+  function finishMetadataRefresh(request, success, translationFailed = false) {
     if (!request || request !== pendingRefresh || guid() !== request.id) return
     timers.clear(request.timer)
     pendingRefresh = null
     refreshingMetadata.value = false
-    if (!request.automatic) onMetadataRefresh?.(success)
+    if (request.automatic) return
+    if (translationFailed) onMetadataRefresh?.(false, 'translation')
+    else onMetadataRefresh?.(success)
   }
 
-  async function reloadMetadata(updated) {
+  async function reloadMetadata(updated, translationFailed) {
     const id = guid()
     if (!id) return
     const request = pendingRefresh
     const revision = ++metadataRead
-    if (updated === false) return finishMetadataRefresh(request, false)
+    if (updated === false) return finishMetadataRefresh(request, false, translationFailed)
     try {
       const item = await mediaService.reloadMediaItem(id)
       if (revision !== metadataRead || guid() !== id || item?.guid !== id) return
+      const changed =
+        item.last_metadata_updated_at && item.last_metadata_updated_at !== request?.previous
+      if (request && !updated && !changed && !request.translating) return
+      // The provider can commit the new original well before the final
+      // translation. Keep the current detail intact across polls and reconnects.
+      if (item.metadata_translation_status === 'pending') {
+        if (request) request.translating = true
+        return
+      }
+      if (request && item.metadata_translation_status === 'failed')
+        return finishMetadataRefresh(request, false, true)
       mediaItem.value = {
         ...item,
         files: mediaItem.value.files,
         releases: mediaItem.value.releases,
       }
       if (externalLinks) externalLinks.value = item.external_links || []
-      if (
-        updated ||
-        (item.last_metadata_updated_at && item.last_metadata_updated_at !== request?.previous)
-      )
-        finishMetadataRefresh(request, true)
+      finishMetadataRefresh(request, true)
     } catch (error) {
       logger.warn('Could not reload metadata', error)
     }
@@ -227,11 +236,14 @@ export function useMediaAdminActions({
       const delays = [5000, 10000, 20000, 30000, 30000]
       const retry = () => {
         if (request !== pendingRefresh) return
-        if (!delays.length) return finishMetadataRefresh(request, false)
+        // A retry after a transient model error can take several minutes.
+        // After the server confirms a translation, a dropped connection is
+        // inconclusive. Keep checking while this detail page is still open.
+        if (!delays.length && !request.translating) return finishMetadataRefresh(request, false)
         request.timer = timers.schedule(async () => {
           await reloadMetadata()
           retry()
-        }, delays.shift())
+        }, delays.shift() ?? 30000)
       }
       retry()
     } catch (error) {

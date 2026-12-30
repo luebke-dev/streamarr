@@ -115,6 +115,56 @@ it('waits for the IGDB result, preserves play targets and ignores late reloads',
   expect(mediaService.reloadMediaItem).toHaveBeenCalledTimes(1)
 })
 
+it('keeps the displayed translation until the final language is ready, including long retries', async () => {
+  vi.useFakeTimers()
+  const { actions, mediaItem, onMetadataRefresh } = setup()
+  const before = { guid: 'game', description: 'Vorher', last_metadata_updated_at: 'before' }
+  const during = {
+    ...before,
+    description: 'New source',
+    last_metadata_updated_at: 'after',
+    metadata_translation_status: 'pending',
+  }
+  mediaItem.value = before
+  mediaService.reloadMediaItem.mockResolvedValue(during)
+  await actions.refreshMetadata()
+  await actions.reloadMetadata(true)
+  await vi.advanceTimersByTimeAsync(185000)
+  expect(mediaItem.value).toEqual(before)
+  expect(actions.refreshingMetadata.value).toBe(true)
+  expect(onMetadataRefresh).not.toHaveBeenCalled()
+  mediaService.reloadMediaItem.mockRejectedValueOnce(new Error('offline'))
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(actions.refreshingMetadata.value).toBe(true)
+  expect(onMetadataRefresh).not.toHaveBeenCalled()
+  const after = { ...during, description: 'Danach', metadata_translation_status: null }
+  mediaService.reloadMediaItem.mockResolvedValue(after)
+  // The final websocket message was lost.
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(mediaItem.value.description).toBe('Danach')
+  expect(actions.refreshingMetadata.value).toBe(false)
+  await actions.reloadMetadata(true)
+  expect(onMetadataRefresh).toHaveBeenCalledExactlyOnceWith(true)
+})
+
+it.each(['socket', 'fallback'])('reports a failed translation once via %s', async (transport) => {
+  vi.useFakeTimers()
+  const { actions, mediaItem, onMetadataRefresh } = setup()
+  mediaItem.value.description = 'Bestehender Text'
+  mediaService.reloadMediaItem.mockResolvedValue({
+    guid: 'movie',
+    description: 'Source',
+    last_metadata_updated_at: 'now',
+    metadata_translation_status: 'failed',
+  })
+  await actions.refreshMetadata()
+  if (transport === 'socket') await actions.reloadMetadata(false, true)
+  await vi.advanceTimersByTimeAsync(100000)
+  expect(actions.refreshingMetadata.value).toBe(false)
+  expect(mediaItem.value.description).toBe('Bestehender Text')
+  expect(onMetadataRefresh).toHaveBeenCalledExactlyOnceWith(false, 'translation')
+})
+
 it('does not request a metadata write without admin access', async () => {
   const { mediaItem, actions } = setup(false)
   mediaItem.value = artist

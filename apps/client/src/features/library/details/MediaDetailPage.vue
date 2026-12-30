@@ -637,13 +637,15 @@ export default {
           type: 'warning',
           message: t(status === 429 ? 'acquisition.watchLimit' : 'common.actionFailed'),
         }),
-      onMetadataRefresh: (ok) => {
+      onMetadataRefresh: (ok, reason) => {
         const artist = mediaItem.value?.media_type === 'ARTISTS'
         const success = artist ? 'artist.updated' : 'metadataEditor.updated'
         const failure = artist ? 'artist.refreshFailed' : 'mediaDetail.failedToRefreshMetadata'
         $q.notify({
           type: ok ? 'positive' : 'warning',
-          message: t(ok ? success : failure),
+          message: t(
+            reason === 'translation' ? 'metadataEditor.translationFailed' : ok ? success : failure,
+          ),
         })
       },
     })
