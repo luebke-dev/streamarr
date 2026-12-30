@@ -671,6 +671,22 @@ class LibraryScanner:
         folder = clean_provider_ids(folder_name)
         name, year = split_title_year(folder)
         show = await match_catalog_title(self.db, MediaType.SHOWS, ids, titles=(name,), year=year)
+        if show is None and year and not ids:
+            # A provider entry and an older folder entry can both match title/year.
+            # Reuse only the exact, unlinked folder. Never infer a provider merge.
+            folders = await self.db.scalars(
+                select(MediaItem)
+                .where(
+                    MediaItem.media_type == MediaType.SHOWS,
+                    MediaItem.parent_guid.is_(None),
+                    MediaItem.title == folder,
+                    MediaItem.release_date.is_(None),
+                    ~MediaItem.external_ids.any(),
+                )
+                .limit(2)
+            )
+            if len(matches := folders.all()) == 1:
+                show = matches[0]
         if show is None and not year:
             show = await self._get_or_create(MediaType.SHOWS, folder)
         if show is None:

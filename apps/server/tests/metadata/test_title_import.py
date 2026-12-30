@@ -391,6 +391,35 @@ async def test_unique_folder_year_matches_tmdb_in_either_order(db_session, scan_
     assert len((await db_session.scalars(select(MediaItem.guid))).all()) == 2
 
 
+async def test_rescan_reuses_exact_unlinked_folder_when_a_catalog_duplicate_exists(
+    db_session,
+):
+    from streamarr.modules.libraries.services.library_scanner import LibraryScanner
+
+    scanner = LibraryScanner(db_session)
+    folder = await scanner._resolve_show("Example (2022)")
+    other = MediaItem(
+        media_type=MediaType.SHOWS,
+        title="Example",
+        release_date=datetime(2022, 8, 15, tzinfo=UTC),
+    )
+    db_session.add(MediaExternalId(media_item=other, provider="tmdb", external_id="31"))
+    await db_session.flush()
+
+    for _ in range(2):
+        assert (await scanner._resolve_show("Example (2022)")).guid == folder.guid
+    keyed = await scanner._resolve_show("Example (2022) [tmdbid-31]")
+    assert keyed.guid == other.guid != folder.guid
+    assert len((await db_session.scalars(select(MediaItem.guid))).all()) == 2
+    assert not (
+        await db_session.scalar(
+            select(MediaExternalId).where(
+                MediaExternalId.media_item_guid == folder.guid
+            )
+        )
+    )
+
+
 async def test_title_year_cannot_override_a_conflicting_id(db_session):
     from streamarr.modules.libraries.services.library_scanner import LibraryScanner
 
