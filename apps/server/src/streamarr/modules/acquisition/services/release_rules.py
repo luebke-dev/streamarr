@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from streamarr.modules.media.models.media import MediaRelease, is_download_link
 from streamarr.shared.dates import release_timestamp
+from streamarr.shared.extra_data import load_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +95,12 @@ def _usable(release, entry):
     return False
 
 
-async def _base_score(release, plugin, preferences):
+async def base_score(release, plugin, preferences, *, fallback=25.0):
+    """Compute an independent base score without modifying cached metadata."""
+    original = load_json_object(release.release_metadata)
     try:
         # Never add derived data to the ORM object's JSON field.
-        metadata = dict(release.release_metadata or {})
+        metadata = original.copy()
         if not metadata and plugin is not None:
             metadata = dict(await plugin.extract_release_metadata(release.title) or {})
         if published := release_timestamp(getattr(release, "publish_date", None)):
@@ -110,7 +113,7 @@ async def _base_score(release, plugin, preferences):
         return score, metadata
     except Exception as exc:
         logger.warning("Failed to score release %s: %s", release.title, exc)
-        return 25.0, {}
+        return fallback, original.copy()
 
 
 def _profile_rank(
@@ -173,7 +176,7 @@ async def select_release(
             decisions[str(release.guid)] = entry
         if require_links and not _usable(release, entry):
             continue
-        score, metadata = await _base_score(release, plugin, preferences)
+        score, metadata = await base_score(release, plugin, preferences)
         entry["base"] = score
         if not score > 0:
             entry["reason"] = "plugin_rejected"

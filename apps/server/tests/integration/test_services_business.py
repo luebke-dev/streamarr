@@ -473,9 +473,10 @@ class TestLibraryRescoreReleases:
 
         # No plugin registered for this type - should return releases unchanged
         with patch.object(service, "get_plugin", return_value=None):
-            result = await service.rescore_releases(mi, [release])
+            view = await service.get_media_item(mi.guid, load_releases=True)
+            result = await service.rescore_releases(view, view.releases)
 
-        assert result == [release]
+        assert [(row.guid, row.score) for row in result] == [(release.guid, release.score)]
 
     @pytest.mark.asyncio
     async def test_rescore_releases_plugin_without_score_method(
@@ -496,9 +497,10 @@ class TestLibraryRescoreReleases:
         del mock_plugin.score_release
 
         with patch.object(service, "get_plugin", return_value=mock_plugin):
-            result = await service.rescore_releases(mi, [release])
+            view = await service.get_media_item(mi.guid, load_releases=True)
+            result = await service.rescore_releases(view, view.releases)
 
-        assert result == [release]
+        assert [(row.guid, row.score) for row in result] == [(release.guid, release.score)]
 
     @pytest.mark.asyncio
     async def test_rescore_releases_with_working_plugin(
@@ -521,10 +523,12 @@ class TestLibraryRescoreReleases:
         mock_plugin.score_release = AsyncMock(return_value=85.0)
 
         with patch.object(service, "get_plugin", return_value=mock_plugin):
-            result = await service.rescore_releases(mi, [release])
+            view = await service.get_media_item(mi.guid, load_releases=True)
+            result = await service.rescore_releases(view, view.releases)
 
         assert len(result) == 1
         assert result[0].score == 85
+        assert release.score == 50
 
     @pytest.mark.asyncio
     async def test_rescore_releases_scoring_error_continues(
@@ -542,12 +546,9 @@ class TestLibraryRescoreReleases:
         )
 
         mock_plugin = AsyncMock()
-        call_count = 0
 
         async def extract_side_effect(title):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
+            if title == "Bad.Release":
                 raise RuntimeError("parse error")
             return {"quality": "720p"}
 
@@ -555,10 +556,11 @@ class TestLibraryRescoreReleases:
         mock_plugin.score_release = AsyncMock(return_value=70.0)
 
         with patch.object(service, "get_plugin", return_value=mock_plugin):
-            result = await service.rescore_releases(mi, [r1, r2])
+            view = await service.get_media_item(mi.guid, load_releases=True)
+            result = await service.rescore_releases(view, view.releases)
 
         # Both should be returned, first one errored but didn't crash
-        assert len(result) == 2
+        assert {view.guid: view.score for view in result} == {r1.guid: r1.score, r2.guid: 70}
 
 
 class TestLibraryGetLibraryStatsNoPlugin:

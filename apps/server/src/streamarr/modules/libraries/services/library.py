@@ -26,7 +26,7 @@ from streamarr.modules.libraries.services.library_paths import (
     parse_library_settings,
 )
 from streamarr.modules.libraries.types import get_registered_plugins
-from streamarr.modules.libraries.types.categories import category_for
+from streamarr.modules.libraries.types.categories import category_for, plugin_key_for
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -35,6 +35,7 @@ from streamarr.modules.media.models.media import (
     MediaRelease,
     MediaType,
 )
+from streamarr.modules.media.schemas.media import MediaReleaseRead
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.normalizers import _trailer_candidates
 from streamarr.modules.settings.services.store import SettingsService
@@ -1106,103 +1107,28 @@ class LibraryService:
         self,
         media_item: MediaItem,
         releases: list[MediaRelease],
-    ) -> list[MediaRelease]:
-        """
-        Re-score releases using current scoring rules.
-
-        This should be called when retrieving releases to ensure
-        scores reflect current preferences and rules.
-
-        Args:
-            media_item: The media item the releases belong to
-            releases: List of releases to re-score
-
-        Returns:
-            List of releases with updated scores
-        """
-        if not releases:
-            return releases
-
-        # Get the library plugin for this media type
-        library_type = (
-            media_item.media_type.value
-            if hasattr(media_item.media_type, "value")
-            else str(media_item.media_type)
+    ) -> list[MediaReleaseRead]:
+        """Score detached response objects. Viewing a release never edits it."""
+        from streamarr.modules.acquisition.services.quality_profile import (
+            QualityProfileService,
         )
-        plugin = self.get_plugin(library_type)
+        from streamarr.modules.acquisition.services.release_rules import base_score
 
-        if (
-            not plugin
-            or not hasattr(plugin, "score_release")
-            or not hasattr(plugin, "extract_release_metadata")
-        ):
-            logger.debug("No scoring plugin available for %s", library_type)
-            return releases
+        views = [MediaReleaseRead.model_validate(release) for release in releases]
+        plugin = self.get_plugin(plugin_key_for(media_item.media_type))
+        if not views or not plugin or not hasattr(plugin, "score_release"):
+            return views
 
-        # Load scoring config from settings for this media type
-        scoring_preferences: dict[str, Any] | None = None
-        try:
-            settings_service = SettingsService(self.db)
-            config_key = f"scoring.config.{library_type.lower()}"
-            scoring_preferences = await settings_service.get(config_key, None)
-        except Exception as e:
-            logger.warning("Could not load scoring config for %s: %s", library_type, e)
-
-        # Inject allowed_languages from library settings into scoring preferences
-        try:
-            settings_service = SettingsService(self.db)
-            raw_allowed = await settings_service.get(
-                f"plugin.{library_type.lower()}.allowed_languages", []
+        _, preferences = await QualityProfileService(self.db).scoring_options(
+            media_item
+        )
+        for view in views:
+            score, metadata = await base_score(
+                view, plugin, preferences, fallback=view.score
             )
-            if isinstance(raw_allowed, list) and raw_allowed:
-                if scoring_preferences is None:
-                    scoring_preferences = {}
-                scoring_preferences.setdefault("allowed_languages", raw_allowed)
-        except Exception as e:
-            logger.warning(
-                "Could not load allowed_languages for %s: %s", library_type, e
-            )
-
-        # Inject codec preferences from the requesting user's quality_preferences.
-        # These are stored on the User model as quality_preferences JSON and include:
-        #   supported_video_codecs, supported_audio_codecs,
-        #   codec_match_bonus, codec_mismatch_penalty
-        # Only inject if not already present in scoring_preferences.
-        # Re-score each release
-        updated = False
-        for release in releases:
-            try:
-                # Always re-parse metadata to pick up any parser improvements
-                # (e.g. new 4K/UHD synonym support, HDR pattern fixes)
-                metadata = await plugin.extract_release_metadata(release.title)
-                # Inject publish_date for age-based scoring
-                if hasattr(release, "publish_date") and release.publish_date:
-                    metadata["publish_date"] = release.publish_date.isoformat()
-
-                # Calculate new score
-                new_score = await plugin.score_release(metadata, scoring_preferences)
-                new_score_int = int(new_score)
-
-                # Only persist when the score actually changes so pure GETs
-                # (detail/releases) don't write to the DB on every request.
-                if release.score != new_score_int:
-                    release.release_metadata = metadata
-                    release.score = new_score_int
-                    updated = True
-
-            except Exception as e:
-                logger.warning("Error scoring release %s: %s", release.title, e)
-                continue
-
-        # Commit changes if any
-        if updated:
-            try:
-                await self.db.commit()
-            except Exception as e:
-                logger.error("Error committing release score updates: %s", e)
-                await self.db.rollback()
-
-        return releases
+            view.score = int(score)
+            view.release_metadata = metadata or view.release_metadata
+        return views
 
 
 class LibraryConfigService:

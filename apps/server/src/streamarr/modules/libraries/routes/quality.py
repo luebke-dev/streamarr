@@ -1,15 +1,17 @@
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.api.dependencies import get_db_session
 from streamarr.modules.acquisition.schemas.scoring import (
-    MovieScoringConfig,
+    VIDEO_SCORING_CONFIGS,
     QualityProfile,
-    ShowScoringConfig,
 )
 from streamarr.modules.auth.security.dependencies import get_current_superuser
+from streamarr.modules.libraries.types.categories import DOWNLOADABLE_CATEGORIES
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -21,110 +23,54 @@ router = APIRouter()
 # SCORING CONFIGURATION ENDPOINTS
 # ============================================================================
 
-_SCORING_CONFIG_KEYS: dict[str, str] = {
-    "movies": "scoring.config.movies",
-    "shows": "scoring.config.shows",
-}
+VideoKind = Literal["movies", "shows"]
 
 
-@router.get("/movies/scoring")
-async def get_movie_scoring_config(
+@router.get("/{kind}/scoring")
+async def get_scoring_config(
+    kind: VideoKind,
     session: AsyncSession = Depends(get_db_session),
     current_user=Depends(get_current_superuser),
 ):
-    """Get scoring configuration for movies (admin only)."""
-    settings_service = SettingsService(session)
-    raw = await settings_service.get(_SCORING_CONFIG_KEYS["movies"], None)
-    if raw is None:
-        return MovieScoringConfig().model_dump(by_alias=True)
+    """Return the full scoring configuration, including omitted defaults."""
+    schema = VIDEO_SCORING_CONFIGS[kind]
+    raw = await SettingsService(session).get(f"scoring.config.{kind}", None)
     try:
-        return MovieScoringConfig.model_validate(raw).model_dump(by_alias=True)
-    except Exception:
-        return MovieScoringConfig().model_dump(by_alias=True)
+        config = schema.model_validate(raw or {})
+    except ValidationError:
+        config = schema()
+    return config.model_dump(by_alias=True)
 
 
-@router.put("/movies/scoring")
-async def update_movie_scoring_config(
+@router.put("/{kind}/scoring")
+async def update_scoring_config(
+    kind: VideoKind,
     config_data: dict,
     session: AsyncSession = Depends(get_db_session),
     current_user=Depends(get_current_superuser),
 ):
-    """Update scoring configuration for movies (admin only)."""
+    """Save validated scoring rules for a video library."""
     try:
-        config = MovieScoringConfig.model_validate(config_data)
-    except Exception as e:
+        config = VIDEO_SCORING_CONFIGS[kind].model_validate(config_data)
+    except ValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)
-        )
-    settings_service = SettingsService(session)
-    await settings_service.set(
-        _SCORING_CONFIG_KEYS["movies"], config.model_dump(by_alias=True)
-    )
-    return config.model_dump(by_alias=True)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    data = config.model_dump(by_alias=True)
+    await SettingsService(session).set(f"scoring.config.{kind}", data)
+    return data
 
 
-@router.post("/movies/scoring/reset")
-async def reset_movie_scoring_config(
+@router.post("/{kind}/scoring/reset")
+async def reset_scoring_config(
+    kind: VideoKind,
     session: AsyncSession = Depends(get_db_session),
     current_user=Depends(get_current_superuser),
 ):
-    """Reset movie scoring configuration to defaults (admin only)."""
-    config = MovieScoringConfig()
-    settings_service = SettingsService(session)
-    await settings_service.set(
-        _SCORING_CONFIG_KEYS["movies"], config.model_dump(by_alias=True)
-    )
-    return config.model_dump(by_alias=True)
-
-
-@router.get("/shows/scoring")
-async def get_show_scoring_config(
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Get scoring configuration for shows (admin only)."""
-    settings_service = SettingsService(session)
-    raw = await settings_service.get(_SCORING_CONFIG_KEYS["shows"], None)
-    if raw is None:
-        return ShowScoringConfig().model_dump(by_alias=True)
-    try:
-        return ShowScoringConfig.model_validate(raw).model_dump(by_alias=True)
-    except Exception:
-        return ShowScoringConfig().model_dump(by_alias=True)
-
-
-@router.put("/shows/scoring")
-async def update_show_scoring_config(
-    config_data: dict,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Update scoring configuration for shows (admin only)."""
-    try:
-        config = ShowScoringConfig.model_validate(config_data)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)
-        )
-    settings_service = SettingsService(session)
-    await settings_service.set(
-        _SCORING_CONFIG_KEYS["shows"], config.model_dump(by_alias=True)
-    )
-    return config.model_dump(by_alias=True)
-
-
-@router.post("/shows/scoring/reset")
-async def reset_show_scoring_config(
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Reset show scoring configuration to defaults (admin only)."""
-    config = ShowScoringConfig()
-    settings_service = SettingsService(session)
-    await settings_service.set(
-        _SCORING_CONFIG_KEYS["shows"], config.model_dump(by_alias=True)
-    )
-    return config.model_dump(by_alias=True)
+    """Reset the library's scoring rules to its defaults."""
+    defaults = VIDEO_SCORING_CONFIGS[kind]().model_dump(by_alias=True)
+    await SettingsService(session).set(f"scoring.config.{kind}", defaults)
+    return defaults
 
 
 # ============================================================================
@@ -137,13 +83,7 @@ async def reset_show_scoring_config(
 # ============================================================================
 
 # profile type segment -> representative MediaType name for ladder/default
-_PROFILE_TYPE_MEDIA = {
-    "movies": "MOVIES",
-    "shows": "SHOWS",
-    "music": "MUSIC",
-    "books": "BOOKS",
-    "games": "GAMES",
-}
+_PROFILE_TYPE_MEDIA = {kind.lower(): kind for kind in DOWNLOADABLE_CATEGORIES}
 
 
 def _validate_profile_type(profile_type: str) -> str:

@@ -243,114 +243,77 @@ class TestMatchMediaMetadata:
 
 
 # ---------------------------------------------------------------------------
-# rescore_releases (lines 708-709, 718-722, 755-757)
+# Release scoring is a read operation.
 # ---------------------------------------------------------------------------
 
 
 class TestRescoreReleases:
-    @pytest.mark.asyncio
-    async def test_rescore_empty_releases(self, db_session: AsyncSession):
-        """rescore_releases returns empty list for empty input."""
+    @pytest.fixture
+    def movie(self):
+        from datetime import UTC, datetime
+
+        from streamarr.modules.media.models.media import MediaItem, MediaRelease
+
+        item = MediaItem(guid=uuid.uuid4(), title="Movie", media_type=MediaType.MOVIES)
+        item.releases = [
+            MediaRelease(
+                guid=uuid.uuid4(), media_item_guid=item.guid, title="Movie.1080p",
+                score=50, created_at=datetime.now(UTC), links=[],
+            )
+        ]
+        return item
+
+    async def test_rescore_empty_releases(self, db_session, movie):
         service = LibraryService(db_session)
-        media_item = MagicMock()
-        result = await service.rescore_releases(media_item, [])
-        assert result == []
+        assert await service.rescore_releases(movie, []) == []
 
-    @pytest.mark.asyncio
-    async def test_rescore_no_scoring_plugin(self, db_session: AsyncSession):
-        """rescore_releases returns releases unchanged when no plugin."""
+    async def test_rescore_no_scoring_plugin(self, db_session, movie):
         service = LibraryService(db_session)
-        media_item = MagicMock()
-        media_item.media_type = MediaType.MOVIES
-
-        releases = [MagicMock(title="Release 1", score=50)]
-
         with patch.object(service, "get_plugin", return_value=None):
-            result = await service.rescore_releases(media_item, releases)
+            result = await service.rescore_releases(movie, movie.releases)
+        assert result[0].guid == movie.releases[0].guid
+        assert result[0].score == 50
 
-        assert result == releases
+    async def test_rescore_with_allowed_languages(self, db_session, movie):
+        from streamarr.modules.settings.services.store import SettingsService
 
-    @pytest.mark.asyncio
-    async def test_rescore_with_allowed_languages(self, db_session: AsyncSession):
-        """rescore_releases injects allowed_languages into scoring preferences."""
         service = LibraryService(db_session)
-        media_item = MagicMock()
-        media_item.media_type = MediaType.MOVIES
+        await SettingsService(db_session).set("plugin.movies.allowed_languages", ["en", "de"])
+        plugin = AsyncMock()
+        plugin.extract_release_metadata.return_value = {"resolution": "1080p"}
+        plugin.score_release.return_value = 75
+        with patch.object(service, "get_plugin", return_value=plugin):
+            result = await service.rescore_releases(movie, movie.releases)
+        assert plugin.score_release.await_args.args[1]["allowed_languages"] == ["en", "de"]
+        assert result[0].score == 75
+        assert movie.releases[0].score == 50
 
-        mock_release = MagicMock()
-        mock_release.title = "Test Release"
-        mock_release.score = 50
-        mock_release.release_metadata = {}
-
-        mock_plugin = MagicMock()
-        mock_plugin.extract_release_metadata = AsyncMock(return_value={"resolution": "1080p"})
-        mock_plugin.score_release = AsyncMock(return_value=75)
-
-        with patch.object(service, "get_plugin", return_value=mock_plugin), \
-             patch("streamarr.modules.libraries.services.library.SettingsService") as MockSS:
-            mock_ss = MagicMock()
-            mock_ss.get = AsyncMock(side_effect=[None, ["en", "de"]])
-            MockSS.return_value = mock_ss
-
-            with patch.object(db_session, "commit", new_callable=AsyncMock):
-                result = await service.rescore_releases(media_item, [mock_release])
-
-        assert result == [mock_release]
-        assert mock_release.score == 75
-
-    @pytest.mark.asyncio
-    async def test_rescore_commit_error(self, db_session: AsyncSession):
-        """rescore_releases catches commit errors (lines 755-757)."""
+    async def test_rescore_read_only_preserves_provider_metadata(self, db_session, movie):
         service = LibraryService(db_session)
-        media_item = MagicMock()
-        media_item.media_type = MediaType.MOVIES
+        movie.releases[0].release_metadata = {"quality": "provider"}
+        plugin = AsyncMock()
+        plugin.score_release.return_value = 80
+        with (
+            patch.object(service, "get_plugin", return_value=plugin),
+            patch.object(db_session, "commit") as commit,
+            patch.object(db_session, "rollback") as rollback,
+        ):
+            result = await service.rescore_releases(movie, movie.releases)
+        assert result[0].score == 80
+        assert result[0].release_metadata == {"quality": "provider"}
+        assert result[0].release_metadata is not movie.releases[0].release_metadata
+        plugin.extract_release_metadata.assert_not_awaited()
+        commit.assert_not_awaited()
+        rollback.assert_not_awaited()
 
-        mock_release = MagicMock()
-        mock_release.title = "Test Release"
-        mock_release.score = 50
-        mock_release.release_metadata = {}
-
-        mock_plugin = MagicMock()
-        mock_plugin.extract_release_metadata = AsyncMock(return_value={"resolution": "1080p"})
-        mock_plugin.score_release = AsyncMock(return_value=80)
-
-        with patch.object(service, "get_plugin", return_value=mock_plugin), \
-             patch("streamarr.modules.libraries.services.library.SettingsService") as MockSS:
-            mock_ss = MagicMock()
-            mock_ss.get = AsyncMock(return_value=None)
-            MockSS.return_value = mock_ss
-
-            with patch.object(db_session, "commit", side_effect=Exception("commit error")), \
-                 patch.object(db_session, "rollback", new_callable=AsyncMock):
-                result = await service.rescore_releases(media_item, [mock_release])
-
-        # Should still return releases despite commit error
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_rescore_scoring_error(self, db_session: AsyncSession):
-        """rescore_releases catches per-release scoring errors."""
+    async def test_rescore_scoring_error(self, db_session, movie):
         service = LibraryService(db_session)
-        media_item = MagicMock()
-        media_item.media_type = MediaType.MOVIES
-
-        mock_release = MagicMock()
-        mock_release.title = "Test Release"
-        mock_release.score = 50
-
-        mock_plugin = MagicMock()
-        mock_plugin.extract_release_metadata = AsyncMock(side_effect=Exception("parse error"))
-        mock_plugin.score_release = AsyncMock(return_value=80)
-
-        with patch.object(service, "get_plugin", return_value=mock_plugin), \
-             patch("streamarr.modules.libraries.services.library.SettingsService") as MockSS:
-            mock_ss = MagicMock()
-            mock_ss.get = AsyncMock(return_value=None)
-            MockSS.return_value = mock_ss
-
-            result = await service.rescore_releases(media_item, [mock_release])
-
-        assert len(result) == 1
+        plugin = AsyncMock()
+        plugin.extract_release_metadata.side_effect = ValueError("parse error")
+        with patch.object(service, "get_plugin", return_value=plugin):
+            result = await service.rescore_releases(movie, movie.releases)
+        assert result[0].score == 50
+        assert result[0].release_metadata is None
 
 
 # ---------------------------------------------------------------------------

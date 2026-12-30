@@ -35,13 +35,16 @@ class MediaDetailService:
             if parent
             else empty_hierarchy()
         )
-        if load_releases and media_item.releases:
+        releases = (
             await library_service.rescore_releases(media_item, media_item.releases)
+            if load_releases and media_item.releases
+            else []
+        )
 
         item_dict = media_item_detail_payload(
             media_item,
             load_files=load_files,
-            load_releases=load_releases,
+            releases=releases,
             load_external_ids=load_external_ids,
             cast_entries=await self._cast_entries(media_item, hierarchy["show_guid"]),
             **hierarchy,

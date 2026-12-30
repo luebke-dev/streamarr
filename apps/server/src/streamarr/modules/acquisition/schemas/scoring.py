@@ -41,7 +41,7 @@ class MovieSourceWeights(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class ShowSourceWeights(BaseModel):
+class ShowSourceWeights(MovieSourceWeights):
     """Scoring weights for release sources (shows - WEB-DL preferred)."""
 
     web_dl: int = Field(default=20, ge=0, le=100, alias="web-dl")
@@ -49,11 +49,6 @@ class ShowSourceWeights(BaseModel):
     bluray: int = Field(default=16, ge=0, le=100)
     remux: int = Field(default=16, ge=0, le=100)
     hdtv: int = Field(default=12, ge=0, le=100)
-    dvd: int = Field(default=5, ge=0, le=100)
-    screener: int = Field(default=2, ge=0, le=100)
-    cam: int = Field(default=1, ge=0, le=100)
-
-    model_config = {"populate_by_name": True}
 
 
 class CodecWeights(BaseModel):
@@ -66,14 +61,10 @@ class CodecWeights(BaseModel):
     divx: int = Field(default=5, ge=0, le=100)
 
 
-class ShowCodecWeights(BaseModel):
+class ShowCodecWeights(CodecWeights):
     """Scoring weights for video codecs (shows)."""
 
-    h265: int = Field(default=15, ge=0, le=100)
-    av1: int = Field(default=15, ge=0, le=100)
     h264: int = Field(default=13, ge=0, le=100)
-    xvid: int = Field(default=5, ge=0, le=100)
-    divx: int = Field(default=5, ge=0, le=100)
 
 
 class AudioWeights(BaseModel):
@@ -90,32 +81,20 @@ class AudioWeights(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class ShowAudioWeights(BaseModel):
+class ShowAudioWeights(AudioWeights):
     """Scoring weights for audio codecs (shows - slightly higher AAC/AC3)."""
 
-    truehd: int = Field(default=10, ge=0, le=100)
-    dts_hd: int = Field(default=10, ge=0, le=100, alias="dts-hd")
-    atmos: int = Field(default=10, ge=0, le=100)
-    dts: int = Field(default=8, ge=0, le=100)
     eac3: int = Field(default=7, ge=0, le=100)
     ac3: int = Field(default=7, ge=0, le=100)
     aac: int = Field(default=5, ge=0, le=100)
 
-    model_config = {"populate_by_name": True}
 
-
-class MovieScoringConfig(BaseModel):
-    """Full scoring configuration for movie releases."""
-
-    resolution: ResolutionWeights = Field(default_factory=ResolutionWeights)
-    source: MovieSourceWeights = Field(default_factory=MovieSourceWeights)
-    codec: CodecWeights = Field(default_factory=CodecWeights)
-    audio: AudioWeights = Field(default_factory=AudioWeights)
+class VideoScoringConfig(BaseModel):
+    """Bonuses and restrictions common to movies and series."""
 
     # Bonus points for special features
     hdr_bonus: int = Field(default=5, ge=0, le=100)
     dolby_vision_bonus: int = Field(default=5, ge=0, le=100)
-    remux_bonus: int = Field(default=3, ge=0, le=100)
     proper_bonus: int = Field(default=5, ge=0, le=100)
     repack_bonus: int = Field(default=3, ge=0, le=100)
     trusted_group_bonus: int = Field(default=5, ge=0, le=100)
@@ -123,6 +102,19 @@ class MovieScoringConfig(BaseModel):
     # Language scoring
     language_match_bonus: int = Field(default=10, ge=0, le=100)
     language_mismatch_penalty: int = Field(default=0, ge=0, le=100)
+
+    blocked_groups: list[str] = Field(default_factory=list)
+
+
+class MovieScoringConfig(VideoScoringConfig):
+    """Full scoring configuration for movie releases."""
+
+    resolution: ResolutionWeights = Field(default_factory=ResolutionWeights)
+    source: MovieSourceWeights = Field(default_factory=MovieSourceWeights)
+    codec: CodecWeights = Field(default_factory=CodecWeights)
+    audio: AudioWeights = Field(default_factory=AudioWeights)
+
+    remux_bonus: int = Field(default=3, ge=0, le=100)
 
     # Release group lists
     trusted_groups: list[str] = Field(
@@ -141,27 +133,15 @@ class MovieScoringConfig(BaseModel):
             "NCmt",
         ]
     )
-    blocked_groups: list[str] = Field(default=[])
 
 
-class ShowScoringConfig(BaseModel):
+class ShowScoringConfig(VideoScoringConfig):
     """Full scoring configuration for TV show releases."""
 
     resolution: ShowResolutionWeights = Field(default_factory=ShowResolutionWeights)
     source: ShowSourceWeights = Field(default_factory=ShowSourceWeights)
     codec: ShowCodecWeights = Field(default_factory=ShowCodecWeights)
     audio: ShowAudioWeights = Field(default_factory=ShowAudioWeights)
-
-    # Bonus points for special features
-    hdr_bonus: int = Field(default=5, ge=0, le=100)
-    dolby_vision_bonus: int = Field(default=5, ge=0, le=100)
-    proper_bonus: int = Field(default=5, ge=0, le=100)
-    repack_bonus: int = Field(default=3, ge=0, le=100)
-    trusted_group_bonus: int = Field(default=5, ge=0, le=100)
-
-    # Language scoring
-    language_match_bonus: int = Field(default=10, ge=0, le=100)
-    language_mismatch_penalty: int = Field(default=0, ge=0, le=100)
 
     # Release group lists
     trusted_groups: list[str] = Field(
@@ -182,7 +162,12 @@ class ShowScoringConfig(BaseModel):
             "iSSEYMiYAKE",
         ]
     )
-    blocked_groups: list[str] = Field(default=[])
+
+
+VIDEO_SCORING_CONFIGS: dict[str, type[VideoScoringConfig]] = {
+    "movies": MovieScoringConfig,
+    "shows": ShowScoringConfig,
+}
 
 
 # --------------------------------------------------------------------------- #

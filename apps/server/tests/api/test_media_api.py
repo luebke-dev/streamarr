@@ -3916,3 +3916,52 @@ async def test_artwork_obeys_media_visibility_before_lookup(
     response = await client.get("/api/" + route.format(guid=item.guid), headers=user_headers)
     assert response.status_code == 404
     assert response.json()["detail"] == "Media item not found"
+
+
+@pytest.mark.parametrize(
+    ("kind", "title"), [
+        ("MOVIES", "Example.2026.1080p.WEB-DL.x264"),
+        ("EPISODES", "Example.S01E02.1080p.WEB-DL.x264"),
+        ("ALBUMS", "Example.FLAC"),
+        ("SONGS", "Example.FLAC"),
+    ],
+)
+async def test_release_views_recalculate_base_scores_without_changing_the_database(
+    db_session, client, admin_headers, kind, title
+):
+    from uuid import uuid4
+
+    from streamarr.modules.media.models.media import (
+        MediaItem,
+        MediaRelease,
+        MediaReleaseLink,
+        MediaType,
+    )
+    from streamarr.modules.media.services.media import MediaService
+
+    item = MediaItem(guid=uuid4(), title="Example", media_type=MediaType(kind))
+    release = MediaRelease(
+        title=title, score=3,
+        links=[MediaReleaseLink(link_type="nzb", link="https://example.invalid/test.nzb")],
+    )
+    item.releases.append(release)
+    db_session.add(item)
+    await db_session.commit()
+    decisions = {}
+    chosen = await MediaService(db_session).select_best_release(
+        item, [release], decisions=decisions, require_links=True
+    )
+    assert chosen is release
+    expected = decisions[str(release.guid)]["base"]
+    assert expected != 3
+
+    url = f"/api/media/{item.guid}"
+    for path, key in [(url, "releases"), (url + "/releases", "items")]:
+        response = await client.get(path, headers=admin_headers)
+        assert response.status_code == 200
+        assert response.json()[key][0]["score"] == expected
+        await db_session.refresh(release)
+        assert release.score == 3
+        assert not release.release_metadata
+    stored = await client.get(url + "/releases?rescore=false", headers=admin_headers)
+    assert stored.json()["items"][0]["score"] == 3

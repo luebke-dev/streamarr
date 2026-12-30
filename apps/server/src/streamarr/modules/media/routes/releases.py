@@ -66,28 +66,23 @@ async def get_media_item_releases(
         hide_age_denials=True,
     )
 
-    # Get releases
-    releases = media_item.releases
-
-    # Re-score releases if requested
-    if rescore and releases:
-        releases = await service.rescore_releases(media_item, releases)
-
-    total = len(releases)
-
-    # Sort by score descending before pagination
-    releases = sorted(releases, key=lambda r: r.score or 0, reverse=True)
-
+    total = len(media_item.releases)
     start = (page - 1) * per_page
     end = start + per_page
-    paginated_releases = releases[start:end]
+    if rescore:
+        releases = await service.rescore_releases(media_item, media_item.releases)
+        releases.sort(key=lambda release: release.score, reverse=True)
+        items = releases[start:end]
+    else:
+        stored = sorted(
+            media_item.releases, key=lambda release: release.score or 0, reverse=True
+        )
+        items = [MediaReleaseRead.model_validate(r) for r in stored[start:end]]
 
     total_pages = math.ceil(total / per_page) if total > 0 else 1
 
-    releases_read = [MediaReleaseRead.model_validate(r) for r in paginated_releases]
-
     return PaginatedMediaReleasesResponse(
-        items=releases_read,
+        items=items,
         total=total,
         page=page,
         per_page=per_page,

@@ -993,8 +993,6 @@ class MediaService:
         Returns:
             The best matching release, or None if no releases are provided
         """
-        from streamarr.modules.settings.services.store import SettingsService
-
         if not releases:
             return None
 
@@ -1005,36 +1003,15 @@ class MediaService:
         plugin_key = plugin_key_for(media_item.media_type)
         library_plugin = get_plugin_for_media_type(media_item.media_type)
 
-        # Effective quality profile. Gate selection only when a profile is
-        # explicitly configured (favorites variant wins for favorite-monitored
-        # items) AND no explicit per-call user_preferences were passed;
-        # otherwise behaviour is unchanged (legacy additive selection).
         qp_service = QualityProfileService(self.db)
-        try:
-            profile, profile_explicit = await qp_service.effective(media_item)
-        except Exception as e:
-            logger.warning("Could not resolve quality profile: %s", e)
-            profile, profile_explicit = None, False
-        use_profile = profile_explicit and user_preferences is None
-
-        if library_plugin is None and not use_profile and not require_links:
+        profile, scoring_preferences = await qp_service.scoring_options(
+            media_item, user_preferences
+        )
+        if library_plugin is None and profile is None and not require_links:
             logger.warning(
                 "No library plugin found for media type %s", media_item.media_type
             )
             return releases[0]
-
-        # Load scoring preferences: explicit user_preferences >
-        # profile.scoring (when profile-gated) > DB config > None (defaults)
-        scoring_preferences = user_preferences
-        if scoring_preferences is None and use_profile and profile is not None:
-            scoring_preferences = qp_service.to_scoring_preferences(profile)
-        if scoring_preferences is None:
-            try:
-                settings_service = SettingsService(self.db)
-                config_key = f"scoring.config.{plugin_key.lower()}"
-                scoring_preferences = await settings_service.get(config_key, None)
-            except Exception as e:
-                logger.warning("Could not load scoring config: %s", e)
 
         from streamarr.modules.acquisition.services.release_rules import (
             scoring_context,
@@ -1072,7 +1049,7 @@ class MediaService:
             media_type=media_item.media_type,
             plugin=library_plugin,
             preferences=preferences,
-            profile=profile if use_profile else None,
+            profile=profile,
             profile_service=qp_service,
             decisions=decisions,
             require_links=require_links,

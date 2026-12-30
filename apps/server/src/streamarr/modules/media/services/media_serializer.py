@@ -7,7 +7,10 @@ from collections.abc import Iterator
 from urllib.parse import quote
 
 from streamarr.modules.media.models.media import MediaItem, MediaType
-from streamarr.modules.media.schemas.media import MediaExternalLinkRead
+from streamarr.modules.media.schemas.media import (
+    MediaExternalLinkRead,
+    MediaReleaseRead,
+)
 from streamarr.shared.extra_data import load_extra_data
 
 _PROVIDERS = {
@@ -104,30 +107,6 @@ def _media_file_payload(file) -> dict:
     }
 
 
-def _release_payload(release) -> dict:
-    return {
-        "guid": release.guid,
-        "media_item_guid": release.media_item_guid,
-        "indexer_guid": release.indexer_guid,
-        "title": release.title,
-        "size": release.size,
-        "quality": release.quality,
-        "score": release.score,
-        "release_metadata": release.release_metadata,
-        "publish_date": release.publish_date,
-        "created_at": release.created_at,
-        "links": [
-            {
-                "guid": link.guid,
-                "link": link.link,
-                "link_type": link.link_type,
-                "created_at": link.created_at,
-            }
-            for link in release.links
-        ],
-    }
-
-
 def _external_id_payload(external_id) -> dict:
     return {
         "guid": external_id.guid,
@@ -163,7 +142,7 @@ def minimal_media_item_detail(media_item: MediaItem) -> dict:
     return media_item_detail_payload(
         media_item,
         load_files=False,
-        load_releases=False,
+        releases=[],
         load_external_ids=True,
     )
 
@@ -172,7 +151,7 @@ def media_item_detail_payload(
     media_item: MediaItem,
     *,
     load_files: bool,
-    load_releases: bool,
+    releases: list[MediaReleaseRead],
     load_external_ids: bool,
     show_title: str | None = None,
     show_guid=None,
@@ -209,10 +188,7 @@ def media_item_detail_payload(
             _media_file_payload(file)
             for file in (media_item.files if load_files else [])
         ],
-        "releases": [
-            _release_payload(release)
-            for release in (media_item.releases if load_releases else [])
-        ],
+        "releases": [view.model_dump(exclude={"blacklisted_reason"}) for view in releases],
         "external_ids": [
             _external_id_payload(external_id)
             for external_id in (

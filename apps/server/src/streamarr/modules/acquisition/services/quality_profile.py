@@ -168,9 +168,37 @@ class QualityProfileService:
             return std, True
         return default_profile(media_item.media_type), False
 
-    def to_scoring_preferences(self, profile: QualityProfile) -> dict | None:
-        """The additive within-rung tiebreaker config (or None = defaults)."""
-        return profile.scoring or None
+    async def scoring_options(
+        self, item: MediaItem, overrides: dict[str, Any] | None = None,
+    ) -> tuple[QualityProfile | None, dict[str, Any] | None]:
+        """Resolve the same profile and base weights for previews and selection."""
+        from streamarr.modules.settings.services.store import SettingsService
+
+        if overrides is not None:
+            return None, dict(overrides)
+        try:
+            effective, configured = await self.effective(item)
+            profile = effective if configured else None
+        except Exception as exc:
+            logger.warning("Could not resolve quality profile: %s", exc)
+            profile = None
+
+        kind = plugin_key_for(item.media_type).lower()
+        config_key = f"scoring.config.{kind}"
+        languages_key = f"plugin.{kind}.allowed_languages"
+        try:
+            stored = await SettingsService(self.db).get_many([config_key, languages_key])
+        except Exception as exc:
+            logger.warning("Could not load scoring options for %s: %s", kind, exc)
+            stored = {}
+        weights = profile.scoring if profile else None
+        if not weights:
+            weights = stored.get(config_key)
+        preferences = dict(weights) if isinstance(weights, dict) else {}
+        languages = stored.get(languages_key)
+        if isinstance(languages, list) and languages:
+            preferences.setdefault("allowed_languages", languages)
+        return profile, preferences or None
 
     # ----- quality parsing ---------------------------------------------- #
 
