@@ -16,6 +16,12 @@ function render(props) {
 const color = (card) =>
   card.get('.artwork-fallback').element.style.getPropertyValue('--cover-color')
 
+it.each(['game', 'movie', 'show'])('fills the portrait card with the %s cover', (type) => {
+  const card = render({ type, imageUrl: '/cover.jpg' })
+  expect(card.classes()).not.toContain('poster-card--square')
+  expect(card.getComponent({ name: 'ArtworkImage' }).attributes('fit')).toBe('cover')
+})
+
 it.each([
   ['movie', { media_type: 'MOVIES' }, 'movies'],
   ['show', { item_type: 'EPISODES' }, 'shows'],

@@ -26,7 +26,8 @@
         :type="type"
         :src="imageUrl"
         :alt="title"
-        :class="imageClass"
+        class="poster-image"
+        fit="cover"
         spinner
         spinner-color="primary"
       >
@@ -192,13 +193,6 @@ export default {
       return [baseClass, typeClass, variantClass, clickableClass, squareClass, 'q-mb-md']
     })
 
-    const imageClass = computed(() => {
-      const baseClass = 'poster-image'
-      const typeClass = `${props.type}-${props.type === 'show' ? 'poster' : props.type === 'game' ? 'cover' : 'poster'}`
-
-      return [baseClass, typeClass]
-    })
-
     // Get status color for shows
     function getStatusColor(status) {
       switch (status?.toLowerCase()) {
@@ -224,7 +218,6 @@ export default {
 
     return {
       cardClass,
-      imageClass,
       getStatusColor,
       handleClick,
       friendWatchersLabel,
@@ -310,49 +303,7 @@ export default {
   position: relative;
   background: linear-gradient(135deg, #1a1a1a 0%, #333 100%);
   height: 100%;
-
-  // Ensure consistent aspect ratio
-  .q-img__container {
-    background: inherit;
-  }
-
-  // Style for loading/error states
-  .q-img__loading,
-  .q-img__error {
-    background: inherit;
-    color: rgba(255, 255, 255, 0.6);
-  }
-}
-
-// Game covers have different aspect ratio
-.game-cover {
-  height: 100%;
   width: 100%;
-
-  // Ensure images fill the card completely
-  :deep(.q-img__image) {
-    object-fit: contain !important;
-  }
-
-  :deep(.q-img__container) {
-    background: #1a1a1a;
-  }
-}
-
-// Movie and show posters
-.movie-poster,
-.show-poster {
-  height: 100%;
-  width: 100%;
-
-  // Ensure images fill the card completely
-  :deep(.q-img__image) {
-    object-fit: cover !important;
-  }
-
-  :deep(.q-img__container) {
-    background: #1a1a1a;
-  }
 }
 
 .poster-overlay {
