@@ -134,6 +134,8 @@ class TestIngestPersistsPlatforms:
 
         assert first.added == 4
         assert second.added == 0
+        assert second.updated == 0
+        assert not second.media_item_guids
         # No duplicate association rows on a re-scan.
         assert await _platforms_of(db_session, "Super Mario 64") == {"Nintendo 64"}
 

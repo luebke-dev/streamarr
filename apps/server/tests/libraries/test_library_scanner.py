@@ -15,6 +15,65 @@ from streamarr.modules.libraries.services.library_scanner import (
     LibraryScanIncompleteError,
     LibraryScanner,
 )
+from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
+from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plugin", "relative"),
+    [
+        (MovieLibraryPlugin(), "Example (2025).MKV"),
+        (ShowLibraryPlugin(), "Example/Season 01/S01E01.mkv"),
+    ],
+)
+async def test_rescan_only_probes_changed_video_files(db_session, tmp_path, plugin, relative):
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+    kind = plugin.get_library_type()
+    library = Library(
+        name=kind,
+        type=kind,
+        plugin_id=kind.lower(),
+        path=str(tmp_path),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db_session.add(library)
+    await db_session.flush()
+    scanner = LibraryScanner(db_session)
+
+    async def scan():
+        return await scanner.reconcile(library, await plugin.scan_library(str(tmp_path)))
+
+    first = await scan()
+    row = (await db_session.scalars(select(MediaFile))).one()
+    assert first.probe_file_guids == [str(row.guid)]
+    row.probe_data = '{"streams": []}'
+    await db_session.commit()
+
+    unchanged = await scan()
+    assert row.format == "mkv"
+    assert unchanged.updated == 0
+    assert not unchanged.media_item_guids
+    assert not unchanged.probe_file_guids
+
+    path.write_bytes(b"new video")
+    changed = await scan()
+    assert changed.updated == 1
+    assert changed.media_item_guids == first.media_item_guids
+    assert changed.probe_file_guids == first.probe_file_guids
+    assert row.file_size == len(b"new video")
+
+
+@pytest.mark.parametrize("key", ["format", "ext", "extension"])
+def test_scanner_compares_stored_format_with_normalized_value(key):
+    row = MediaFile(format="mkv")
+    assert not LibraryScanner._update_file(row, {key: ".mkv"})
+    assert LibraryScanner._update_file(row, {key: ".mp4"})
+    assert row.format == "mp4"
+    assert not LibraryScanner._update_file(row, {key: "mp4"})
 
 
 @pytest.mark.asyncio

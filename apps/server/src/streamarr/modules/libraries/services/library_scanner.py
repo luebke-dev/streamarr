@@ -95,6 +95,12 @@ def _file_rows(entry: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**entry, "path": path}] if path and Path(str(path)).suffix else []
 
 
+def _file_format(info: dict[str, Any]) -> str | None:
+    """Plugins report suffixes such as .mkv. MediaFile stores mkv."""
+    value = info.get("format") or info.get("ext") or info.get("extension")
+    return str(value).lstrip(".") if value else None
+
+
 def _is_ignored(root: Path, path: Path) -> bool:
     """Apply one central ignore policy to every library plugin result."""
     relative = path.relative_to(root)
@@ -382,9 +388,7 @@ class LibraryScanner:
             or Path(path).name,
             file_size=file.get("size") or file.get("file_size"),
             quality=file.get("quality") or entry.get("quality"),
-            format=file.get("format")
-            or file.get("ext")
-            or Path(path).suffix.lstrip("."),
+            format=_file_format(file) or resolved.suffix.lstrip("."),
             imported_at=datetime.now(UTC),
         )
         if file.get("probe"):
@@ -418,7 +422,7 @@ class LibraryScanner:
             or info.get("file_name"),
             "file_size": info.get("size") or info.get("file_size"),
             "quality": info.get("quality"),
-            "format": info.get("format") or info.get("ext") or info.get("extension"),
+            "format": _file_format(info),
             "filesystem_device": info.get("filesystem_device"),
             "filesystem_inode": info.get("filesystem_inode"),
             "modified_ns": info.get("modified_ns"),
@@ -427,11 +431,7 @@ class LibraryScanner:
         changed = False
         for attribute, value in values.items():
             if value is not None and getattr(row, attribute) != value:
-                setattr(
-                    row,
-                    attribute,
-                    str(value).lstrip(".") if attribute == "format" else value,
-                )
+                setattr(row, attribute, value)
                 changed = True
         return changed
 
