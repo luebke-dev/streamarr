@@ -74,7 +74,7 @@ describe('games carousel', () => {
     expect(item.guid).toBe(hit.id)
     expect(carousel.props('primaryButtonLabelFn')(item)).toBe('common.playGame')
     carousel.vm.$emit('primaryAction', item)
-    carousel.vm.$emit('secondaryAction', item)
+    carousel.vm.$emit('details', item)
     expect(wrapper.emitted('play-item')[0][0].guid).toBe(hit.id)
     expect(wrapper.emitted('navigate-to-item')[0][0].guid).toBe(hit.id)
     wrapper.unmount()

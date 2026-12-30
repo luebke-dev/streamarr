@@ -61,7 +61,6 @@ afterEach(() => vi.clearAllMocks())
 it.each([null, 'MOVIES', 'SHOWS'])(
   'uses title artwork in the %s hero without fetching details, falling back per slide',
   async (mediaType) => {
-    api.get.mockResolvedValue({ data: { season_number: 1, episode_number: 3 } })
     const first = {
       guid: 'first',
       title: 'First',
@@ -75,16 +74,18 @@ it.each([null, 'MOVIES', 'SHOWS'])(
     const view = await hero([first, second], mediaType)
     try {
       const logo = view.get('.carousel-title .title-logo')
+      expect(view.find('.hero-label').exists()).toBe(false)
       expect(decodeURIComponent(logo.attributes('src'))).toContain('/w500/first.png')
       expect(logo.attributes('alt')).toBe('First')
       expect(view.get('.carousel-title').text()).toBe('')
-      expect(view.get('.carousel-rating').text()).toBe('8.6')
+      expect(view.find('.mdi-star').exists()).toBe(false)
+      expect(view.get('.hero-slide').text()).not.toContain('8.6')
+      expect(view.find('.mdi-information-outline').exists()).toBe(false)
+      await view.get('.hero-details').trigger('click')
+      expect(view.emitted('navigate-to-item')).toEqual([[first]])
+      expect(view.emitted('play-item')).toBeUndefined()
       expect(view.get('.hero-slide').text()).not.toContain('2021')
-      if (mediaType === 'SHOWS') {
-        expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/first/resume')
-      } else {
-        expect(api.get).not.toHaveBeenCalled()
-      }
+      expect(api.get).not.toHaveBeenCalled()
       await logo.trigger('error')
       expect(view.get('.carousel-title').text()).toBe('First')
       expect(view.find('.title-logo').exists()).toBe(false)
@@ -99,39 +100,31 @@ it.each([null, 'MOVIES', 'SHOWS'])(
   },
 )
 
-it('loads resume information only for the selected show, including rapid swipes back', async () => {
+it('keeps show heroes free of episode labels and resolves the right episode only on play', async () => {
   const rendered_items = Array.from({ length: 10 }, (_, i) => ({
     guid: 'show-' + i,
     media_type: 'SHOWS',
     backdrop_path: '/hero.jpg',
     title: 'Show ' + i,
   }))
-  let resolveFirst
-  api.get
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirst = resolve
-        }),
-    )
-    .mockResolvedValueOnce({ data: { season_number: 4, episode_number: 5 } })
+  api.get.mockResolvedValueOnce({ data: { episode: { guid: 'next-episode' } } })
+  const { playItem } = useMediaRowActions()
   const view = mount(HeroCarouselSection, {
-    props: { section: { rendered_items }, mediaType: 'SHOWS' },
+    props: { section: { rendered_items }, mediaType: 'SHOWS', onPlayItem: playItem },
     global: config(),
   })
   try {
     await flushPromises()
-    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/show-0/resume')
-    const carousel = view.getComponent(QCarousel)
-    carousel.vm.$emit('update:modelValue', 2)
+    view.getComponent(QCarousel).vm.$emit('update:modelValue', 2)
     await flushPromises()
-    expect(api.get).toHaveBeenLastCalledWith('/api/media/shows/show-1/resume')
-    carousel.vm.$emit('update:modelValue', 1)
+    expect(api.get).not.toHaveBeenCalled()
+    expect(view.find('.carousel-subtitle').exists()).toBe(false)
+    const play = view.get('.hero-btn-primary')
+    expect(play.attributes('aria-label')).toBe('common.watch')
+    await play.trigger('click')
     await flushPromises()
-    resolveFirst({ data: { season_number: 2, episode_number: 3 } })
-    await flushPromises()
-    expect(api.get).toHaveBeenCalledTimes(2)
-    expect(view.get('.carousel-subtitle').text()).toBe('S02E03')
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/show-1/resume')
+    expect(push).toHaveBeenCalledExactlyOnceWith('/play/next-episode?type=episode')
   } finally {
     view.unmount()
   }
@@ -168,7 +161,7 @@ it('uses the standard carousel and row for local hits, with a cover first and no
   expect(view.findAll('.poster-caption')).toHaveLength(2)
   expect(view.get('.poster-caption .ellipsis').text()).toBe('The Artist · 1993')
   await view.get('.hero-btn-primary').trigger('click')
-  await view.get('.hero-cover').trigger('click')
+  await view.get('.hero-details').trigger('click')
   await view.get('[data-couch-item="song-1"]').trigger('tv-play')
   await view.get('[data-couch-item="album-1"]').trigger('click')
   expect(view.emitted('play-item')).toEqual([[current], [song]])
@@ -183,10 +176,8 @@ it('offers only listen and details in the hero, even for a single album without 
   expect(view.find('.media-row').exists()).toBe(false)
   expect(view.findAll('nav')).toHaveLength(1)
   const actions = view.get('.carousel-actions').findAll('button')
-  expect(actions.map((button) => button.attributes('aria-label'))).toEqual([
-    'common.listen',
-    'common.moreInfo',
-  ])
+  expect(actions.map((button) => button.attributes('aria-label'))).toEqual(['common.listen'])
+  expect(view.get('.hero-details').attributes('aria-label')).toBe('common.moreInfo · Album')
   expect(api.get).not.toHaveBeenCalled()
   view.unmount()
 })
@@ -256,9 +247,12 @@ it.each(['GAMES', null])(
     try {
       await flushPromises()
       expect(view.get('.hero-slide').text()).not.toContain('2022')
-      expect(view.find('.carousel-rating').exists()).toBe(false)
+      expect(view.find('.hero-label').exists()).toBe(false)
+      expect(view.find('.mdi-star').exists()).toBe(false)
       expect(view.find('.hero-btn-primary').exists()).toBe(false)
-      await view.get('.hero-btn-secondary').trigger('click')
+      await view.get('.hero-details').trigger('tv-play')
+      expect(view.emitted('play-item')).toBeUndefined()
+      await view.get('.hero-details').trigger('click')
       expect(view.emitted('navigate-to-item')[0][0]).toMatchObject({ guid: 'game-1' })
       expect(api.get).not.toHaveBeenCalled()
     } finally {

@@ -5,16 +5,14 @@
       :items="items"
       :loading="loading"
       :item-type="itemType"
-      :trending-label="heroLabel"
+      :section-label="heroLabel"
       :primary-button-label="$t('common.watch')"
       :primary-button-label-fn="getPlayButtonLabel"
-      :subtitle-fn="getSubtitle"
-      :secondary-button-label="$t('common.moreInfo')"
+      :subtitle-fn="isMusic ? getMusicSubtitle : null"
       :empty-icon="emptyIcon"
       :empty-message="$t('common.noTrending', 'No trending items')"
-      @active-item="loadShowResume"
       @primary-action="$emit('play-item', $event)"
-      @secondary-action="$emit('navigate-to-item', $event)"
+      @details="$emit('navigate-to-item', $event)"
     />
     <MusicMixCards v-if="isMusic && !loading" />
     <MediaRowSection
@@ -33,13 +31,12 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import MediaRowSection from './MediaRowSection.vue'
 import MusicMixCards from 'src/features/music/MusicMixCards.vue'
 import MusicLibraryLinks from './MusicLibraryLinks.vue'
 import { useI18n } from 'vue-i18n'
 import { searchMedia } from 'src/features/search/searchApi'
-import { getShowResume } from 'src/features/playback/progress/historyApi'
 import { buildSearchPayload, useSectionData } from 'src/features/library/home/useSectionData'
 import {
   findSectionLists,
@@ -61,8 +58,6 @@ defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
 
-const showResumeInfo = ref({})
-
 const itemType = computed(() => {
   if (!props.mediaType) return 'mixed'
   const t = props.mediaType.toUpperCase()
@@ -82,7 +77,7 @@ const heroLabel = computed(() => {
     props.section.config.source_type !== 'trending'
   )
     return t('games')
-  return t('common.trendingNow')
+  return ''
 })
 
 const emptyIcon = computed(() => {
@@ -102,44 +97,15 @@ function getPlayButtonLabel(item) {
   }
   if (type === 'book') return t('common.read')
   if (libraryForType(type) === 'MUSIC') return t('common.listen')
-  if (type === 'show') {
-    const info = showResumeInfo.value[item.guid] || { season: 1, episode: 1 }
-    return `S${info.season}:E${info.episode} ${t('common.watch')}`
-  }
   return t('common.watch')
 }
 
-function getSubtitle(item) {
-  if (!item) return null
+function getMusicSubtitle(item) {
   const type = getItemType(item)
-  if (isMusic.value) {
-    const label = { artist: 'artistType', song: 'trackType', album: 'albumType' }[type]
-    return [label && t('audioPlayer.' + label), type !== 'artist' && musicPerformer(item)]
-      .filter(Boolean)
-      .join(' · ')
-  }
-  if (type === 'show' && showResumeInfo.value[item.guid]) {
-    const info = showResumeInfo.value[item.guid]
-    return `S${String(info.season).padStart(2, '0')}E${String(info.episode).padStart(2, '0')}`
-  }
-  return null
-}
-
-async function loadShowResume(item) {
-  const guid = item.guid
-  if (!guid || getItemType(item) !== 'show' || Object.hasOwn(showResumeInfo.value, guid)) return
-  // A fast swipe back to the same show can happen before the request completes.
-  showResumeInfo.value[guid] = null
-  try {
-    const res = await getShowResume(guid)
-    showResumeInfo.value[guid] = {
-      season: res?.season_number || 1,
-      episode: res?.episode_number || 1,
-    }
-  } catch (e) {
-    logger.debug('Failed to load resume info, defaulting to S01E01', e)
-    showResumeInfo.value[guid] = { season: 1, episode: 1 }
-  }
+  const label = { artist: 'artistType', song: 'trackType', album: 'albumType' }[type]
+  return [label && t('audioPlayer.' + label), type !== 'artist' && musicPerformer(item)]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 // Both the rendered layout and the editor's search return local hits with id.

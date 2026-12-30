@@ -162,7 +162,6 @@ export default {
     blacklisted: 'Blacklisted',
     startDownload: 'Start download',
     releaseHasNoLinks: 'Release has no links',
-    trendingNow: 'Trending Now',
     noTrending: 'No trending items',
     noFavorites: 'No favorites yet',
     noIdProvided: 'No ID provided',

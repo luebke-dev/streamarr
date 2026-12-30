@@ -22,7 +22,7 @@
         :key="heroSlide.key"
         :name="index + 1"
         class="hero-slide"
-        :class="{ 'hero-music': isMusic }"
+        :class="{ 'hero-music': isMusic, 'hero-playable': heroSlide.primaryLabel }"
       >
         <ArtworkImage
           v-if="heroSlide.background"
@@ -37,59 +37,24 @@
         />
         <div class="carousel-overlay">
           <div class="carousel-content">
-            <div class="carousel-text">
-              <div v-if="trendingLabel" class="hero-label">
-                <q-icon :name="isMusic ? 'mdi-music' : 'mdi-trending-up'" size="20px" />
-                {{ trendingLabel }}
-              </div>
-              <h1 class="carousel-title" :title="heroSlide.title">
-                <MediaTitle
-                  :title="heroSlide.title"
-                  :logo-path="heroSlide.item.extra_data?.logo_path"
-                />
-              </h1>
-              <div v-if="heroSlide.subtitle" class="carousel-subtitle">
-                {{ heroSlide.subtitle }}
-              </div>
-              <p v-if="heroSlide.description && !isMobile" class="carousel-description">
-                {{ truncateDescription(heroSlide.description, descriptionLength) }}
-              </p>
-              <div v-if="heroSlide.rating" class="carousel-rating">
-                <q-icon name="mdi-star" color="yellow" size="sm" />
-                {{ heroSlide.rating.toFixed(1) }}
-              </div>
-              <div class="carousel-actions">
-                <q-btn
-                  v-if="heroSlide.primaryLabel"
-                  color="white"
-                  text-color="black"
-                  unelevated
-                  :aria-label="heroSlide.primaryLabel"
-                  :round="isMobile"
-                  icon="mdi-play"
-                  :label="isMobile ? undefined : heroSlide.primaryLabel"
-                  @click="$emit('primaryAction', heroSlide.item)"
-                  class="hero-btn-primary"
-                />
-                <q-btn
-                  unelevated
-                  :aria-label="secondaryButtonLabel"
-                  :round="isMobile"
-                  icon="mdi-information-outline"
-                  :label="isMobile ? undefined : secondaryButtonLabel"
-                  @click="$emit('secondaryAction', heroSlide.item)"
-                  class="hero-btn-secondary"
-                />
-              </div>
+            <div v-if="sectionLabel" class="hero-label">
+              <q-icon :name="isMusic ? 'mdi-music' : 'mdi-trending-up'" size="20px" />
+              {{ sectionLabel }}
             </div>
+            <h1 class="carousel-title" :title="heroSlide.title">
+              <MediaTitle
+                :title="heroSlide.title"
+                :logo-path="heroSlide.item.extra_data?.logo_path"
+              />
+            </h1>
+            <div v-if="heroSlide.subtitle" class="carousel-subtitle">
+              {{ heroSlide.subtitle }}
+            </div>
+            <p v-if="heroSlide.description && !isMobile" class="carousel-description">
+              {{ truncateDescription(heroSlide.description, descriptionLength) }}
+            </p>
           </div>
-          <button
-            v-if="isMusic"
-            class="hero-cover"
-            type="button"
-            :aria-label="secondaryButtonLabel + ' · ' + heroSlide.title"
-            @click="$emit('secondaryAction', heroSlide.item)"
-          >
+          <div v-if="isMusic" class="hero-cover">
             <PosterFrame
               :media="heroSlide.item"
               flat
@@ -107,34 +72,56 @@
               </ArtworkImage>
               <q-icon v-else name="mdi-album" />
             </PosterFrame>
-          </button>
+          </div>
         </div>
+        <button
+          type="button"
+          class="hero-details absolute-full"
+          :aria-label="$t('common.moreInfo') + ' · ' + heroSlide.title"
+          :data-tv-play="heroSlide.primaryLabel ? '' : undefined"
+          @click="$emit('details', heroSlide.item)"
+          @tv-play="heroSlide.primaryLabel && $emit('primaryAction', heroSlide.item)"
+        />
       </q-carousel-slide>
 
       <template v-slot:control>
         <q-carousel-control
-          v-if="!isMobile && slides.length > 1"
+          v-if="activeSlide?.primaryLabel || showArrows"
           position="bottom-right"
-          :offset="[24, 24]"
-          class="hero-carousel-controls"
+          :offset="[0, isMobile ? 12 : 24]"
+          class="carousel-actions"
         >
+          <div v-if="showArrows" class="hero-carousel-controls">
+            <q-btn
+              flat
+              round
+              dense
+              color="white"
+              icon="mdi-arrow-left"
+              :aria-label="$t('remoteControl.previous')"
+              @click="$refs.carousel.previous()"
+            />
+            <q-btn
+              flat
+              round
+              dense
+              color="white"
+              icon="mdi-arrow-right"
+              :aria-label="$t('remoteControl.next')"
+              @click="$refs.carousel.next()"
+            />
+          </div>
           <q-btn
-            flat
-            round
-            dense
+            v-if="activeSlide?.primaryLabel"
             color="white"
-            icon="mdi-arrow-left"
-            :aria-label="$t('remoteControl.previous')"
-            @click="$refs.carousel.previous()"
-          />
-          <q-btn
-            flat
-            round
-            dense
-            color="white"
-            icon="mdi-arrow-right"
-            :aria-label="$t('remoteControl.next')"
-            @click="$refs.carousel.next()"
+            text-color="black"
+            unelevated
+            :aria-label="activeSlide.primaryLabel"
+            :round="isMobile"
+            icon="mdi-play"
+            :label="isMobile ? undefined : activeSlide.primaryLabel"
+            @click="$emit('primaryAction', activeSlide.item)"
+            class="hero-btn-primary"
           />
         </q-carousel-control>
       </template>
@@ -179,7 +166,7 @@ import { overlayServeUrl } from 'src/shared/utils/posterUrls'
 export default {
   name: 'HeroCarousel',
   components: { ArtworkImage, MediaTitle, PosterFrame },
-  emits: ['primaryAction', 'secondaryAction', 'active-item'],
+  emits: ['primaryAction', 'details'],
   props: {
     items: {
       type: Array,
@@ -194,9 +181,9 @@ export default {
       default: 'movie',
       validator: (value) => ['movie', 'show', 'game', 'music', 'mixed'].includes(value),
     },
-    trendingLabel: {
+    sectionLabel: {
       type: String,
-      default: 'Trending Now',
+      default: '',
     },
     primaryButtonLabel: {
       type: String,
@@ -210,10 +197,6 @@ export default {
       type: Function,
       default: null,
     },
-    secondaryButtonLabel: {
-      type: String,
-      default: 'More Info',
-    },
     emptyIcon: {
       type: String,
       default: 'movie',
@@ -223,7 +206,7 @@ export default {
       default: 'No trending items available',
     },
   },
-  setup(props, { emit }) {
+  setup(props) {
     const $q = useQuasar()
     const slide = ref(1)
     const hasFocus = ref(false)
@@ -236,15 +219,6 @@ export default {
           slide.value = 1
         }
       },
-    )
-
-    // Let the section request progress for the displayed title only.
-    watch(
-      () => props.items[slide.value - 1],
-      (item) => {
-        if (item) emit('active-item', item)
-      },
-      { immediate: true },
     )
 
     // Responsive breakpoints
@@ -279,11 +253,6 @@ export default {
 
     function getItemDescription(item) {
       return item.description || item.overview || item.summary || item.synopsis || ''
-    }
-
-    function getItemRating(item) {
-      const rating = Number(item.vote_average ?? item.rating)
-      return Number.isFinite(rating) ? rating : null
     }
 
     // Truncate description for hero section
@@ -328,7 +297,6 @@ export default {
           subtitle: props.subtitleFn ? props.subtitleFn(item) : null,
           description: isMusic.value ? null : getItemDescription(item),
           background: isMusic.value && !item.backdrop_path ? cover : getSlideBackgroundImage(item),
-          rating: isMusic.value ? null : getItemRating(item),
           primaryLabel: props.primaryButtonLabelFn
             ? props.primaryButtonLabelFn(item)
             : props.primaryButtonLabel,
@@ -339,6 +307,8 @@ export default {
     return {
       slide,
       slides,
+      activeSlide: computed(() => slides.value[slide.value - 1]),
+      showArrows: computed(() => !isMobile.value && slides.value.length > 1),
       isMusic,
       autoplay,
       hasFocus,
@@ -386,7 +356,7 @@ export default {
 .hero-cover {
   position: absolute;
   right: calc(var(--library-gutter) + clamp(106px, 8vw, 200px));
-  height: min(78%, 29vw);
+  height: min(78%, 29vw, calc(100% - 150px));
   aspect-ratio: 1;
   border: 0;
   border-radius: 12px;
@@ -395,15 +365,19 @@ export default {
   background: #171717;
   color: #ffffff70;
   font-size: 4rem;
-  cursor: pointer;
   box-shadow: 0 10px 38px #0007;
   .q-img {
     display: block;
     height: 100%;
   }
+}
+.hero-details {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   &:focus-visible {
-    outline: 2px solid white;
-    outline-offset: 3px;
+    outline: 3px solid white;
+    outline-offset: -4px;
   }
 }
 .carousel-overlay {
@@ -422,7 +396,6 @@ export default {
   text-shadow: 0 1px 5px #000b;
 }
 .hero-label,
-.carousel-rating,
 .carousel-actions {
   display: flex;
   align-items: center;
@@ -468,30 +441,22 @@ export default {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.carousel-rating {
-  gap: 5px;
-  margin-top: 12px;
-  font-weight: 500;
-}
 .carousel-actions {
-  margin-top: 20px;
-  text-shadow: none;
-  .q-btn {
-    min-height: 44px;
-    border-radius: 8px;
-    text-transform: none;
-    font-size: 1rem;
-    font-weight: 600;
-  }
+  right: var(--library-gutter) !important;
 }
-.hero-btn-secondary {
-  background: #ffffff30;
-  backdrop-filter: blur(12px);
+.hero-btn-primary {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 1rem;
+  font-weight: 600;
+  text-transform: none;
+  &:not(.q-btn--round) {
+    border-radius: 8px;
+  }
 }
 .hero-carousel-controls {
   display: flex;
   gap: 8px;
-  right: var(--library-gutter) !important;
   .q-btn {
     background: #0008;
   }
@@ -510,12 +475,12 @@ export default {
     --title-logo-height: clamp(56px, 10vh, 94px);
     font-size: clamp(1.6rem, 5vw, 2.25rem);
   }
-  .carousel-actions {
-    margin-top: 12px;
-  }
-  .carousel-actions .q-btn {
-    min-width: 44px;
-    border-radius: 50%;
+  .hero-playable .carousel-content {
+    min-height: 44px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding-right: 60px;
   }
   .hero-music {
     .carousel-overlay {

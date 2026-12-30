@@ -165,7 +165,6 @@ export default {
     blacklisted: 'Auf der Blacklist',
     startDownload: 'Download starten',
     releaseHasNoLinks: 'Release hat keine Links',
-    trendingNow: 'Aktuell im Trend',
     noTrending: 'Keine Trend-Einträge',
     noFavorites: 'Noch keine Favoriten',
     noIdProvided: 'Keine ID angegeben',
