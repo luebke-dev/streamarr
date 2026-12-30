@@ -1,5 +1,6 @@
 """A series is informational. Only explicit, authorized navigation imports one movie."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
@@ -7,9 +8,12 @@ import pytest
 from sqlalchemy import func, select
 
 from streamarr.integrations.tmdb import provider
+from streamarr.modules.acquisition import tasks
+from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
 from streamarr.modules.media.services import movie_collection
 from streamarr.modules.search.services.search import SearchService
+from tests.metadata.tmdb_stub import tmdb_stub
 
 pytestmark = pytest.mark.asyncio
 
@@ -125,6 +129,53 @@ async def test_resolve_only_an_explicit_member_and_reuse_search_import(
     assert response.status_code == 200, response.text
     assert response.json() == {"guid": str(target.guid)}
     resolve.assert_awaited_once_with(media_type_str="MOVIES", tmdb_id=23)
+
+
+async def test_selected_missing_part_becomes_one_detail_page_without_downloading(
+    client, user_headers, db_session, tmdb, monkeypatch
+):
+    anchor = register(db_session, 22, "Second")
+    now = datetime.now(UTC)
+    db_session.add(
+        Library(
+            name="Films",
+            type="MOVIES",
+            plugin_id="tmdb",
+            path="/test/movies",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    await db_session.commit()
+    provider_stub = tmdb_stub()
+    provider_stub.get_movie_details.return_value = {
+        "id": 23,
+        "title": "Third",
+        "belongs_to_collection": SERIES,
+        "original_language": "en",
+        "release_date": "2023-08-11",
+    }
+    monkeypatch.setattr(
+        SearchService, "_get_tmdb_client", AsyncMock(return_value=provider_stub)
+    )
+    download = AsyncMock()
+    monkeypatch.setattr(tasks.auto_download_media_item, "kiq", download)
+    url = f"/api/media/{anchor.guid}/collection"
+    first = await client.post(f"{url}/23/resolve", headers=user_headers)
+    assert first.status_code == 200, first.text
+    guid = first.json()["guid"]
+    again = await client.post(f"{url}/23/resolve", headers=user_headers)
+    assert again.json() == first.json()
+    detail = await client.get(f"/api/media/{guid}", headers=user_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["title"] == "Third"
+    assert detail.json()["extra_data"]["belongs_to_collection"] == SERIES
+    linked = (await client.get(url, headers=user_headers)).json()["parts"]
+    assert [row.get("guid") for row in linked if row["title"] == "Third"] == [guid]
+    assert await db_session.scalar(select(func.count()).select_from(MediaItem)) == 2
+    assert tmdb.await_count == 2
+    provider_stub.get_movie_details.assert_awaited_once()
+    download.assert_not_awaited()
 
 
 async def test_hidden_and_unrated_parts_do_not_bypass_parental_policy(
