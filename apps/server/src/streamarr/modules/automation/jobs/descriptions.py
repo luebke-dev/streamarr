@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.messaging.redis_event import notify_metadata_updated
+from streamarr.modules.automation.jobs.translation_wakeup import wake_after_commit
 from streamarr.modules.automation.models.assistant import DescriptionJob as Job
 from streamarr.modules.automation.services.assistant import (
     AssistantError,
@@ -148,6 +149,8 @@ async def queue_descriptions(
             ),
         ).returning(Job.guid)
         changed += len((await db.scalars(stmt)).all())
+    if changed:
+        wake_after_commit(db)
     return changed
 
 

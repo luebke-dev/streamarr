@@ -331,11 +331,15 @@ class MetadataService:
             seasons, episodes = await self._refresh_seasons(
                 item, plugin, external_id, details.seasons, only_missing=True
             )
-        if translations or details.translations:
-            if media_type in (MediaType.MOVIES, MediaType.SHOWS):
-                await self._refresh_translations(
-                    item, plugin, external_id, kind, prefetched=details.translations
-                )
+        if (translations or details.translations) and media_type in (
+            MediaType.MOVIES,
+            MediaType.SHOWS,
+        ):
+            await self._refresh_translations(
+                item, plugin, external_id, kind, prefetched=details.translations
+            )
+        # IGDB supplies a story without a translation map.
+        if translations or details.translations or media_type == MediaType.GAMES:
             await queue_descriptions(self.db, [item])
         return MediaImport(item, created, seasons, episodes)
 
@@ -374,7 +378,6 @@ class MetadataService:
             ) != str(external_id):
                 return None
             await self.fill_game_metadata([(media_item, normalized)], refresh=True)
-            await queue_descriptions(self.db, [media_item])
             await self.db.commit()
             await self.db.refresh(media_item)
             await clear_rendered_layout_cache("media_changed")
@@ -499,6 +502,7 @@ class MetadataService:
             extra_fields += EXTRA_FIELDS[MediaType.GAMES]
 
         genres = {}
+        descriptions = []
         for item, metadata in entries:
             locked = metadata_locks(item)
             # A local age limit and its label must never come from separate ratings.
@@ -511,7 +515,10 @@ class MetadataService:
             # Preserve the provider title separately when the display name is a local alias.
             if "title" in locked and metadata.title != item.title:
                 metadata = replace(metadata, original_title=metadata.title)
+            previous = item.description
             self._apply_normalized(item, metadata, missing_only=not refresh)
+            if refresh or item.description != previous:
+                descriptions.append(item)
             extra = dict(item.extra_data or {})
             for name in extra_fields:
                 key = "igdb_slug" if name == "slug" else name
@@ -530,6 +537,8 @@ class MetadataService:
                 genres, replace_existing=refresh
             )
         await self.db.flush()
+        if descriptions:
+            await queue_descriptions(self.db, descriptions)
 
     @staticmethod
     def _apply_normalized(
