@@ -7,6 +7,7 @@ similar to how Sonarr and Radarr match releases.
 
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -71,13 +72,29 @@ def _movie_candidate(name: str, year: int | None, key: str) -> tuple[str, int | 
     return name, year
 
 
-def _significant_tokens(title: str) -> set[str]:
-    """Lowercase alnum tokens of a title, minus stopwords and 1-char noise."""
-    cleaned = re.sub(r"[^a-z0-9 ]+", " ", str(title).lower())
-    return {
-        tok for tok in cleaned.split()
-        if len(tok) > 1 and tok not in _TITLE_STOPWORDS
-    }
+def _game_words(title: str) -> list[str]:
+    value = unicodedata.normalize("NFKD", title.casefold())
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    words = re.findall(r"[^\W_]+", value.replace("'", "").replace("’", ""))
+    return [_ROMAN_PARTS.get(w, w) for w in words if w not in _TITLE_STOPWORDS]
+
+
+def game_title_matches(release: str, game: str) -> bool:
+    """Keep title order and short sequel numbers, even with ROM prefixes and reordered articles."""
+    words = _game_words(release)
+    expected = _game_words(game)
+    if not expected:
+        return False
+    size = len(expected)
+    for start, word in enumerate(words):
+        if word != expected[0] or words[start : start + size] != expected:
+            continue
+        end = start + size
+        # A following part number identifies a different game. Versions such
+        # as v1.2 and four-digit release years may follow a complete title.
+        if end == len(words) or not re.fullmatch(r"[1-9]\d?", words[end]):
+            return True
+    return False
 
 
 @dataclass
@@ -356,8 +373,8 @@ class ReleaseMatcher:
            NOT rejected; it falls through to title matching.
         2. **no-intro / TOSEC naming.** ROM releases reorder the article
            ("Legend of Zelda, The - …") and append edition/region text, so a
-           plain fuzzy score often falls short. A token-containment check (all
-           significant game-title tokens present in the release) recovers them.
+           plain fuzzy score often falls short. Compare the significant words
+           in order so an unrelated subtitle cannot pass as a match.
         """
         from streamarr.modules.gaming.services.game_platforms import (
             platform_from_release_title,
@@ -369,10 +386,18 @@ class ReleaseMatcher:
             "game_year": game_year,
         }
 
+        if not game_title_matches(release_title, game_title):
+            return MatchResult(
+                False, 0.0, "no_match", {**details, "note": "different game"}
+            )
+
         # Standalone add-ons and soundtracks are not the requested game.
         # Keep bundles ("Game + DLC") and titles containing these words.
         words = re.sub(r"[._-]+", " ", release_title.casefold())
-        extra = re.search(r"\b(?:soundtrack|ost|trainer|patch|update|dlc|artbook|keygen)\b", words)
+        extra = re.search(
+            r"\b(?:soundtrack|ost|trainer|patch|update|dlc|artbook|keygen|crackfix|dedicated server)\b",
+            words,
+        )
         if (
             extra
             and not re.search(rf"\b{extra.group()}\b", game_title.casefold())
@@ -419,17 +444,9 @@ class ReleaseMatcher:
                 details={**details, "note": "lenient game match"},
             )
 
-        # no-intro recovery: all significant game tokens present in the release
-        # (handles ", The" reorder + edition suffixes like "& Master Quest").
-        game_tokens = _significant_tokens(game_title)
-        rel_tokens = _significant_tokens(clean)
-        if len(game_tokens) >= 2 and game_tokens <= rel_tokens:
-            return MatchResult(
-                is_match=True, score=max(match.score, 0.8), match_type="token_subset",
-                details={**details, "note": "no-intro token-containment match"},
-            )
-
-        return match
+        # The ordered identity check above also covers No-Intro article
+        # reordering and non-Latin titles that the fuzzy normalizer drops.
+        return MatchResult(True, max(match.score, 0.8), "token_subset", details)
 
     @classmethod
     def match_episode_release(

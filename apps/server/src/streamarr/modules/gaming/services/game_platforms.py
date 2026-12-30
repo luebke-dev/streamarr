@@ -288,6 +288,7 @@ _TAGS = sorted(
     reverse=True,
 )
 _TAG_RE = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, _TAGS)) + r")(?!\w)")
+GIGABYTE_SIZE = re.compile(r"\b(?:from[. _-]+\d+|\d+[.,]\d+)[. _-]*gb\b", re.IGNORECASE)
 _PC_PORT_RE = re.compile(r"\bpc[-_. ]?port\b", re.IGNORECASE)
 
 
@@ -308,6 +309,8 @@ def normalize_platforms(names) -> set[str]:
 def platform_from_release_title(title: str | None) -> str | None:
     if not title:
         return None
+    # Repack sizes such as "(From.15.5.GB)" are not Game Boy tags.
+    title = GIGABYTE_SIZE.sub(" ", title)
     return "pc" if _PC_PORT_RE.search(title) else normalize_platform(title)
 
 

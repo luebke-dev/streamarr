@@ -7,13 +7,13 @@ exist: a platform gate (reject releases whose named platform isn't one of the
 game's) and no-intro token-containment recovery. Lock both.
 """
 
+from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
 from streamarr.modules.gaming.services.game_platforms import (
     is_retro_platform,
     normalize_platforms,
     platform_from_release_title,
     retro_core_for,
 )
-from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
 
 GAME = "The Legend of Zelda: Ocarina of Time"
 # Ocarina's IGDB platforms.
@@ -38,12 +38,16 @@ def test_release_platform_parsing():
 
 
 def test_pc_port_rejected_for_n64_game():
-    m = ReleaseMatcher.match_game_release(PC_PORT, GAME, 1998, game_platforms=OCARINA_PLATFORMS)
+    m = ReleaseMatcher.match_game_release(
+        PC_PORT, GAME, 1998, game_platforms=OCARINA_PLATFORMS
+    )
     assert m.is_match is False
 
 
 def test_n64_rom_matches_via_token_containment():
-    m = ReleaseMatcher.match_game_release(N64_ROM, GAME, 1998, game_platforms=OCARINA_PLATFORMS)
+    m = ReleaseMatcher.match_game_release(
+        N64_ROM, GAME, 1998, game_platforms=OCARINA_PLATFORMS
+    )
     assert m.is_match is True
 
 
@@ -61,7 +65,40 @@ def test_retro_core_mapping():
 
 
 def test_all_canonical_platform_slugs_round_trip():
-    from streamarr.modules.gaming.services.game_platforms import _PLATFORMS, normalize_platform
+    from streamarr.modules.gaming.services.game_platforms import (
+        _PLATFORMS,
+        normalize_platform,
+    )
 
     for slug in _PLATFORMS:
         assert normalize_platform(slug) == slug
+
+
+def test_game_title_needs_the_actual_sequence_including_short_part_numbers():
+    match = ReleaseMatcher.match_game_release
+    assert not match(
+        "1133 - Naruto - Konoha Senki Japan GBA-ROM", "Naruto Senki"
+    ).is_match
+    assert not match(
+        "Grand Theft Auto - Liberty City Stories (v1.0)", "Grand Theft Auto V"
+    ).is_match
+    assert not match("Grand.Theft.Auto.IV.PC", "Grand Theft Auto V").is_match
+    assert not match("Red Dead Redemption 2", "Red Dead Redemption").is_match
+    assert match("Grand.Theft.Auto.5.Enhanced.v1.2", "Grand Theft Auto V").is_match
+    assert match(
+        "Clair.Obscur.Expedition.33.Deluxe", "Clair Obscur: Expedition 33"
+    ).is_match
+    assert match("Pokémon.Dash.NDS", "Pokemon Dash").is_match
+    assert match("星のカービィ (Japan)", "星のカービィ").is_match
+    assert not match("Palworld Early Access Dedicated Server", "Palworld").is_match
+    assert match("Palworld + Dedicated Server", "Palworld").is_match
+
+
+def test_download_sizes_are_not_game_boy_releases():
+    from streamarr.modules.gaming.services.game_releases import release_platform
+
+    for name in ("Game.(From.15.5.GB)", "Game.From.5.GB", "Game (8.5 GB)"):
+        assert platform_from_release_title(name) is None
+        assert release_platform(name, {"game_platform": "gb"}) is None
+    assert release_platform("Game 2 GB-ROM", {"game_platform": "gb"}) == "gb"
+    assert release_platform("Game (USA)", {"game_platform": "gb"}) == "gb"

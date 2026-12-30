@@ -6,11 +6,13 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.acquisition.services.release_matcher import game_title_matches
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.gaming.models.platform import Platform
 from streamarr.modules.gaming.services.game_offerings import offered_platforms
 from streamarr.modules.gaming.services.game_platforms import (
+    GIGABYTE_SIZE,
     SUPPORTED_PLATFORMS,
     normalize_platforms,
     platform_from_release_title,
@@ -29,7 +31,8 @@ def release_platform(title: str | None, metadata: dict | None) -> str | None:
     # Old plugin records defaulted "platform" to PC even for untagged ROMs.
     explicit = (metadata or {}).get("game_platform")
     if isinstance(explicit, str) and explicit in SUPPORTED_PLATFORMS:
-        return explicit
+        if explicit != "gb" or not title or not GIGABYTE_SIZE.search(title):
+            return explicit
     return platform_from_release_title(title)
 
 
@@ -76,20 +79,24 @@ async def game_release_targets(
     """The same platform check for a single launch and the whole browse page."""
     if not link_types:
         return {}
-    query = select(
-        MediaRelease.media_item_guid,
-        MediaRelease.guid,
-        MediaRelease.title,
-        MediaRelease.release_metadata,
-    ).where(usable_release(link_types))
+    query = (
+        select(
+            MediaRelease.media_item_guid,
+            MediaRelease.guid,
+            MediaRelease.title,
+            MediaRelease.release_metadata,
+            MediaRelease.indexer_guid,
+            MediaItem.title,
+        )
+        .join(MediaItem, MediaItem.guid == MediaRelease.media_item_guid)
+        .where(usable_release(link_types))
+    )
     if game is None:
         if game_ids is not None:
             query = query.where(MediaRelease.media_item_guid.in_(game_ids))
         if installed is None:
             installed = MediaItem.files.any(MediaFile.file_path != "")
-        query = query.join(
-            MediaItem, MediaItem.guid == MediaRelease.media_item_guid
-        ).where(
+        query = query.where(
             MediaItem.media_type == MediaType.GAMES,
             ~installed,
         )
@@ -99,7 +106,10 @@ async def game_release_targets(
     offered = await offered_platforms(db)
     tagged: dict[UUID, dict[str, set[UUID]]] = {}
     untagged: dict[UUID, set[UUID]] = defaultdict(set)
-    for owner, guid, title, metadata in await db.execute(query):
+    for owner, guid, title, metadata, indexer, game_title in await db.execute(query):
+        # Recheck title identity for indexer hits cached by earlier searches.
+        if indexer and not game_title_matches(title, game_title):
+            continue
         slug = release_platform(title, metadata)
         if slug is None:
             untagged[owner].add(guid)
