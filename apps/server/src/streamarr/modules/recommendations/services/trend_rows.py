@@ -143,17 +143,25 @@ async def _fill_recent(
         if remaining <= 0:
             continue
         kind = START_TYPES[key][0]
+        kinds = START_TYPES[key] if key == "MUSIC" else (kind,)
         recent = select(
             MediaItem.guid, MediaItem.media_type, MediaItem.created_at
-        ).where(
-            MediaItem.media_type == kind,
-            visible,
-        )
+        ).where(MediaItem.media_type.in_(kinds), visible)
         if kind in (MediaType.MOVIES, MediaType.SHOWS, MediaType.GAMES):
             recent = recent.where(MediaItem.parent_guid.is_(None))
         else:
             # Keep albums and books of excluded artists or authors out of the fallback.
             parent_ids = select(MediaItem.guid).where(allowed).correlate(None)
+            if key == "MUSIC":
+                # A song can have both an album and an artist. An excluded
+                # ancestor cannot reappear through a track in the last slots.
+                parent_ids = parent_ids.where(
+                    or_(
+                        MediaItem.parent_guid.is_(None),
+                        MediaItem.parent_guid.in_(parent_ids),
+                    )
+                )
+                recent = recent.order_by(MediaItem.media_type == MediaType.SONGS)
             recent = recent.where(
                 or_(
                     MediaItem.parent_guid.is_(None),
@@ -169,11 +177,15 @@ async def _fill_recent(
     if queries:
         latest = union_all(*queries).subquery()
         ordered = select(latest.c.guid, latest.c.media_type).order_by(
-            latest.c.created_at.desc().nulls_last(), latest.c.guid
+            latest.c.media_type == MediaType.SONGS,
+            latest.c.created_at.desc().nulls_last(),
+            latest.c.guid,
         )
         for guid, kind in await db.execute(ordered):
             by_id[guid] = kind
-            groups[category_for(kind) or ""].append(guid)
+            category = category_for(kind)
+            if category in groups:
+                groups[category].append(guid)
 
 
 async def trend_cards(

@@ -166,7 +166,7 @@ def _layout_cache_key(
     limit = catalog_limit(current_user, permissions)
     token = {
         "scope": scope,
-        "inventory": 5,
+        "inventory": 6,
         "layout_guid": str(layout.guid),
         "layout_updated_at": layout.updated_at.isoformat()
         if layout.updated_at
@@ -704,6 +704,7 @@ async def _render_layout_payload(
     )
     visible = await visible_catalog(db, current_user, permissions)
     used: set[uuid.UUID] = set()
+    resume_ids: set[uuid.UUID] = set()
     grouped = sources.grouped(db)
     rendered_sections = []
     dropped = 0
@@ -717,8 +718,8 @@ async def _render_layout_payload(
         if section.is_enabled:
             try:
                 if section.section_type == SectionType.CONTINUE_WATCHING:
-                    used.update(continuing or ())
-                    used.update(
+                    resume_ids.update(continuing or ())
+                    resume_ids.update(
                         await continue_ids(
                             db,
                             section,
@@ -729,7 +730,14 @@ async def _render_layout_payload(
                         )
                     )
                 else:
-                    remaining = grouped.excluding(db, used)
+                    # The hero may overlap Continue. Every other row must
+                    # exclude both, even when Continue is further down the page.
+                    excluded = (
+                        used
+                        if section.section_type == SectionType.HERO_CAROUSEL
+                        else used | resume_ids
+                    )
+                    remaining = grouped.excluding(db, excluded)
                     section_payload.update(
                         await _render_section(
                             db,
@@ -767,7 +775,7 @@ async def _render_layout_payload(
     payload["sections"] = sorted(rendered_sections, key=lambda row: row["order_index"])
     payload["cache_status"] = "fresh"
     # A missing recommendation alone says nothing about the whole catalog.
-    if any(s.is_enabled for s in layout.sections) and not cards and not used:
+    if any(s.is_enabled for s in layout.sections) and not cards and not resume_ids:
         catalog = select(MediaItem.guid).where(visible)
         if media_type:
             catalog = catalog.where(

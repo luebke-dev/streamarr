@@ -188,7 +188,7 @@ async def test_rankings_are_per_category_and_shared_across_users(
     await db.commit()
     await TrendingService(db).save_ranking(MediaType.MOVIES, [movie.guid])
     rows = await render(db, test_superuser, None)
-    assert [r["title"] for r in rows] == [
+    assert [r["title"] for r in rows[:6]] == [
         "Provider",
         "Series One",
         "Game",
@@ -197,6 +197,7 @@ async def test_rankings_are_per_category_and_shared_across_users(
         "Series Two",
     ]
     assert rows[3]["media_type"] == "ALBUMS"
+    assert {row["title"] for row in rows[6:]} == {"Track 1", "Track 2"}
 
 
 async def test_trend_respects_viewer_gates_hidden_titles_and_rows_already_shown(
@@ -389,7 +390,8 @@ async def test_twenty_mixed_slots_redistribute_missing_types_and_skip_unavailabl
 async def test_recent_albums_from_hidden_artists_stay_hidden(db_session, test_user):
     db = db_session
     artist = title("Hidden", MediaType.ARTISTS, file=False)
-    db.add(title("Skipped", MediaType.ALBUMS, parent=artist))
+    album = title("Skipped", MediaType.ALBUMS, parent=artist)
+    db.add(title("Skipped track", MediaType.SONGS, parent=album))
     db.add(title("Shown", MediaType.ALBUMS))
     await db.commit()
     await ListService(db).set_recommendation_hidden(test_user.guid, artist, True)
@@ -424,3 +426,74 @@ async def test_smaller_personal_limit_for_recent_titles(db_session, test_superus
     await db.commit()
     rows = await render(db, test_superuser, "GAMES", 3)
     assert len(rows) == 3
+
+
+@pytest.mark.parametrize("kind", [None, "GAMES"])
+async def test_only_hero_can_overlap_continue_including_live_hints(
+    db_session, test_superuser, kind
+):
+    db = db_session
+    played = title("Top game")
+    live = title("Live")
+    next_game = title("Recently added")
+    other = title("Not in hero or Continue")
+    db.add_all([played, live, next_game, other])
+    entry = ViewingHistory(
+        user_guid=test_superuser.guid,
+        media_item=played,
+        playback_id=uuid4(),
+        is_current=True,
+        progress_seconds=60,
+        progress_percentage=25,
+        first_watched_at=datetime.now(UTC) - timedelta(minutes=5),
+        last_watched_at=datetime.now(UTC),
+    )
+    db.add(entry)
+    layout = PageLayout(
+        slug="home",
+        name="Tests",
+        sections=[
+            PageSection(
+                section_type=SectionType.HERO_CAROUSEL,
+                order_index=0,
+                config={"max_items": 2},
+            ),
+            PageSection(section_type=SectionType.LATEST_ITEMS, order_index=1),
+            PageSection(section_type=SectionType.CONTINUE_WATCHING, order_index=2),
+        ],
+    )
+    db.add(layout)
+    await db.commit()
+    await TrendingService(db).save_ranking(MediaType.GAMES, [live.guid])
+    permissions = await PermissionService(db).resolve_user_permissions(
+        test_superuser.guid
+    )
+    result = await _render_layout_payload(
+        db,
+        layout,
+        kind,
+        test_superuser,
+        permissions,
+        continuing=[live.guid, next_game.guid],
+    )
+    rows = {
+        r["section_type"]: [i["title"] for i in r["rendered_items"]]
+        for r in result["sections"]
+    }
+    assert rows["hero_carousel"] == ["Live", "Top game"]
+    assert rows["latest_items"] == ["Not in hero or Continue"]
+
+
+async def test_music_fills_remaining_places_with_available_songs_after_albums(
+    db_session, test_superuser
+):
+    db = db_session
+    album = title("First", MediaType.ALBUMS, file=False)
+    for i in range(12):
+        db.add(title(f"Track {i}", MediaType.SONGS, parent=album))
+    db.add(title("Missing", MediaType.SONGS, file=False, parent=album))
+    await db.commit()
+    rows = await render(db, test_superuser, "MUSIC")
+    assert len({row["guid"] for row in rows}) == 10
+    assert rows[0]["title"] == "First"
+    assert all(r["media_type"] == "SONGS" and r["title"] != "Missing" for r in rows[1:])

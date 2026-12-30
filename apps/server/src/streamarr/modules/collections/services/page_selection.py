@@ -1,4 +1,4 @@
-"""Allocate each catalog ID to the first visible section of a single page."""
+"""Allocate titles in page order, allowing only the hero to overlap Continue."""
 
 from collections.abc import Iterable, Iterator
 from typing import Any
