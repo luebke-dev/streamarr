@@ -212,6 +212,7 @@ async def browse_sources(
     media_type: str | None = None,
     *,
     include_parents: bool = True,
+    downloads: tuple[frozenset[str], set[str]] | None = None,
 ) -> BrowseSources:
     """Resolve the sources once per layout, before ranking, pagination and counts.
 
@@ -220,7 +221,7 @@ async def browse_sources(
     """
     category = category_for(media_type)
     kinds = [t for t in MediaType if not category or category_for(t) == category]
-    link_types, instant = await download_sources(db)
+    link_types, instant = downloads or await download_sources(db)
     downloadable = [
         k for k in kinds if k != MediaType.GAMES and category_for(k) in instant
     ]

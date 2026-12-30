@@ -4,16 +4,41 @@ import json
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, or_, select, text
+from sqlalchemy import ColumnElement, case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.shared.extra_data import load_extra_data
 
 # Use the existing completion hysteresis for clients with no playback identifiers.
 COMPLETION_THRESHOLD = 90.0
 UNCOMPLETE_THRESHOLD = 85.0
+
+
+def play_context_guid(parent):
+    """Use the same series and album identities for Continue and server trends."""
+    episode = MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES))
+    song = MediaItem.media_type == MediaType.SONGS
+    # Typed episodes may belong directly to a show. A legacy SHOWS child
+    # at that depth is a season, not a playable episode.
+    return case(
+        (episode & parent.parent_guid.isnot(None), parent.parent_guid),
+        (MediaItem.media_type == MediaType.EPISODES, parent.guid),
+        # Untagged tracks can sit under a scanner placeholder or the artist
+        # directly. Never merge unrelated albums just because titles match.
+        (
+            song
+            & (parent.media_type == MediaType.ALBUMS)
+            & func.lower(func.trim(parent.title)).in_(("", "unknown album")),
+            parent.parent_guid,
+        ),
+        (
+            song & parent.media_type.in_((MediaType.ALBUMS, MediaType.ARTISTS)),
+            parent.guid,
+        ),
+    )
 
 
 def playback_key(session: str | None) -> uuid.UUID | None:

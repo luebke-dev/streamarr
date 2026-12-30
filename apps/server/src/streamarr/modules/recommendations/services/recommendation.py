@@ -902,14 +902,7 @@ class RecommendationService:
         sources = await browse_sources(self.db, catalog_limit(user, permissions), mt)
         if mt == "GAMES":
             sources = sources.grouped(self.db).excluding(self.db, {item.guid})
-            recommended = list(
-                dict.fromkeys(
-                    family.editions[0].guid
-                    if (family := sources.editions.by_guid.get(guid))
-                    else guid
-                    for guid in recommended
-                )
-            )
+            recommended = sources.editions.ranked(recommended)
         visible = await catalog_condition(self.db, user, permissions, sources=sources)
         genres = media_genre_table.c
         shared = (

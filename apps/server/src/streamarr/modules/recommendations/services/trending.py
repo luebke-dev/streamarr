@@ -41,6 +41,10 @@ class TrendingService:
         MediaType.GAMES: ("trending_games", "Trending Games", ListItemType.GAME),
     }
 
+    @classmethod
+    def chart_sources(cls) -> dict[str, MediaType]:
+        return {source: kind for kind, (source, _, _) in cls._charts.items()}
+
     def __init__(self, db) -> None:
         self.db = db
         self._igdb: IGDB | None = None
@@ -205,6 +209,41 @@ class TrendingService:
             "items_removed": len(old - set(guids)),
         }
 
+    async def search_missing_games(self, ranked: list[UUID]) -> int:
+        """Check the chart after import, never as a side effect of viewing a page."""
+        from streamarr.modules.acquisition.services import search_dispatch
+        from streamarr.modules.indexers.services.indexer import IndexerService
+        from streamarr.modules.libraries.services.catalog_availability import (
+            browse_sources,
+            download_sources,
+        )
+        from streamarr.modules.libraries.services.library import LibraryService
+
+        if (
+            not ranked
+            or "GAMES" in await LibraryService(self.db).get_disabled_media_types()
+        ):
+            return 0
+        downloads = await download_sources(self.db)
+        transports, enabled = downloads
+        if "GAMES" not in enabled or not transports.intersection(
+            {"nzb", "torrent", "magnet"}
+        ):
+            return 0
+        if not await IndexerService(self.db).get_active_indexers():
+            return 0
+
+        sources = await browse_sources(self.db, None, "GAMES", downloads=downloads)
+        games = sources.editions.ranked(ranked)
+        missing = await self.db.scalars(
+            select(MediaItem.guid).where(
+                MediaItem.guid.in_(games),
+                MediaItem.media_type == MediaType.GAMES,
+                ~sources.condition(),
+            )
+        )
+        return await search_dispatch.enqueue_due(self.db, missing.all())
+
     async def update_trending_games_list(self, provider: IGDB | None = None) -> dict:
         """Both scheduled and manual imports use a single ranked IGDB snapshot."""
         from streamarr.modules.metadata.services.metadata_refresh import MetadataService
@@ -273,6 +312,7 @@ class TrendingService:
             }
 
         delta = await self.save_ranking(MediaType.GAMES, items)
+        await self.search_missing_games(items)
         return {
             "status": "success",
             "message": f"Successfully imported {created} trending items",

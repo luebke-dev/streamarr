@@ -1,6 +1,7 @@
 """Visible IGDB editions are one browse result, with independent play targets."""
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -67,6 +68,14 @@ class GameEditions:
             if (group := self.by_guid.get(guid))
             for version in group.editions
         }
+
+    def preferred(self, guid: UUID) -> UUID:
+        family = self.by_guid.get(guid)
+        return family.editions[0].guid if family else guid
+
+    def ranked(self, guids: Iterable[UUID]) -> list[UUID]:
+        """Resolve editions before limiting while keeping the first family rank."""
+        return list(dict.fromkeys(self.preferred(guid) for guid in guids))
 
     def folded(self) -> set[UUID]:
         return {

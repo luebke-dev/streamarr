@@ -47,10 +47,10 @@ class MediaDetailService:
             **hierarchy,
         )
         if load_files and media_item.media_type == MediaType.BOOKS:
-            from streamarr.modules.libraries.types.book_formats import is_audiobook_file
+            from streamarr.modules.libraries.types.book_formats import is_audiobook
 
-            item_dict["is_audiobook"] = any(
-                is_audiobook_file(file.file_path) for file in media_item.files
+            item_dict["is_audiobook"] = is_audiobook(
+                (file.file_path for file in media_item.files), media_item.extra_data
             )
         translated = await TranslationService(self.db).get_translated_fields(
             media_item,

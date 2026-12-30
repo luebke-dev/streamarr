@@ -4,12 +4,69 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from uuid import uuid4
+from collections.abc import Collection
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.modules.media.models.media import MediaItem
 
 logger = logging.getLogger(__name__)
+
+
+SEARCH_INTERVAL = timedelta(days=1)
+
+
+def recent(last: datetime | None) -> bool:
+    return (
+        last is not None
+        and datetime.now(UTC) - (last if last.tzinfo else last.replace(tzinfo=UTC))
+        <= SEARCH_INTERVAL
+    )
+
+
+async def enqueue_due(
+    db: AsyncSession, guids: Collection[UUID], user_guid: UUID | None = None
+) -> int:
+    """Share the search window between a scheduled chart and simultaneous players."""
+    if not guids:
+        return 0
+    now = datetime.now(UTC)
+    due = await db.scalars(
+        select(MediaItem)
+        .options(
+            load_only(MediaItem.guid, MediaItem.media_type, MediaItem.last_searched_at)
+        )
+        .where(
+            MediaItem.guid.in_(guids),
+            or_(
+                MediaItem.last_searched_at.is_(None),
+                MediaItem.last_searched_at < now - SEARCH_INTERVAL,
+            ),
+        )
+        .order_by(MediaItem.guid)
+        .with_for_update()
+    )
+    queued = 0
+    for item in due:
+        try:
+            if await enqueue(item.guid, user_guid, item.media_type.value):
+                item.last_searched_at = now
+                queued += 1
+        except Exception:
+            if user_guid is not None:
+                raise
+            logger.warning(
+                "Cannot enqueue release search for %s", item.guid, exc_info=True
+            )
+    if queued:
+        await db.commit()
+    return queued
 
 
 def _key(guid):

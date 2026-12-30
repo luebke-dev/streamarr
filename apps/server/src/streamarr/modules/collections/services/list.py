@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from collections import defaultdict
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, case, func, or_, select, true
@@ -34,8 +35,10 @@ from streamarr.modules.collections.services.favorite_scope import (
     active_favorites,
     lock_lineage,
 )
+from streamarr.modules.libraries.types.book_formats import is_audiobook
 from streamarr.modules.media.models.media import (
     Genre,
+    MediaFile,
     MediaItem,
     MediaType,
     media_genre_table,
@@ -547,6 +550,74 @@ class ListService:
 
         return items
 
+    async def _book_paths(
+        self, book_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, list[str]]:
+        """Only fetch paths for books on this page, including multi-file audiobooks."""
+        paths: dict[uuid.UUID, list[str]] = defaultdict(list)
+        if book_ids:
+            books = select(MediaFile.media_item_guid, MediaFile.file_path).where(
+                MediaFile.media_item_guid.in_(book_ids)
+            )
+            chapters = (
+                select(MediaItem.parent_guid, MediaFile.file_path)
+                .join(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
+                .where(
+                    MediaItem.parent_guid.in_(book_ids),
+                    MediaItem.media_type == MediaType.AUDIOBOOK_CHAPTERS,
+                )
+            )
+            for guid, path in await self.db.execute(books.union_all(chapters)):
+                paths[guid].append(path)
+        return paths
+
+    async def get_card_data(
+        self, item_guids: list[uuid.UUID], language: str | None
+    ) -> dict[uuid.UUID, dict]:
+        """Batch-load localized list and chart cards after visibility and ranking."""
+        media_map = await self.get_media_items_by_guids(item_guids)
+        # Apply translations to media items
+        translation_map = {}
+        if item_guids and language:
+            from streamarr.modules.metadata.services.translation import (
+                TranslationService,
+            )
+
+            translation_map = await TranslationService(self.db).localized_fields(
+                item_guids, language
+            )
+
+        book_paths = await self._book_paths(
+            [g for g, item in media_map.items() if item.media_type == MediaType.BOOKS]
+        )
+        cards = {}
+        for media_data in media_map.values():
+            t = translation_map.get(media_data.guid, {})
+            cards[media_data.guid] = {
+                "guid": str(media_data.guid),
+                "media_type": media_data.media_type.value,
+                "availability_status": media_data.availability_status,
+                "updated_at": media_data.updated_at.isoformat()
+                if media_data.updated_at
+                else None,
+                "title": t.get("title") or media_data.title,
+                "poster_path": media_data.poster_path,
+                **card_logo_fields(media_data),
+                "content_rating": media_data.content_rating,
+                "min_age": media_data.min_age,
+                "backdrop_path": media_data.backdrop_path,
+                "release_date": media_data.release_date.isoformat()
+                if media_data.release_date
+                else None,
+                "description": t.get("description") or media_data.description,
+                "vote_average": getattr(media_data, "vote_average", None),
+            }
+            if media_data.media_type == MediaType.BOOKS:
+                cards[media_data.guid]["is_audiobook"] = is_audiobook(
+                    book_paths.get(media_data.guid, []), media_data.extra_data
+                )
+        return cards
+
     async def get_items_with_data(
         self,
         list_id: str,
@@ -579,25 +650,8 @@ class ListService:
             catalog_filter=catalog_filter,
         )
 
-        # Batch-fetch media data for all items in one query
         item_guids = [item.item_guid for item in items]
-        media_map = {}
-        if item_guids:
-            result = await self.db.execute(
-                select(MediaItem).where(MediaItem.guid.in_(item_guids))
-            )
-            media_map = {m.guid: m for m in result.scalars().all()}
-
-        # Apply translations to media items
-        translation_map = {}
-        if item_guids and language:
-            from streamarr.modules.metadata.services.translation import (
-                TranslationService,
-            )
-
-            translation_map = await TranslationService(self.db).localized_fields(
-                item_guids, language
-            )
+        cards = await self.get_card_data(item_guids, language)
 
         friend_watchers_map: dict[uuid.UUID, list[dict]] = {}
         if friend_watchers_for_user and item_guids:
@@ -608,32 +662,10 @@ class ListService:
         enriched_items = []
         for item in items:
             item_with_data = ListItemWithData.model_validate(item)
-            media_data = media_map.get(item.item_guid)
-            if media_data:
-                t = translation_map.get(media_data.guid, {})
-                item_with_data.item_data = {
-                    "guid": str(media_data.guid),
-                    "media_type": media_data.media_type.value,
-                    "availability_status": media_data.availability_status,
-                    "updated_at": media_data.updated_at.isoformat()
-                    if media_data.updated_at
-                    else None,
-                    "title": t.get("title") or media_data.title,
-                    "poster_path": media_data.poster_path,
-                    **card_logo_fields(media_data),
-                    "content_rating": media_data.content_rating,
-                    "min_age": media_data.min_age,
-                    "backdrop_path": media_data.backdrop_path,
-                    "release_date": media_data.release_date.isoformat()
-                    if media_data.release_date
-                    else None,
-                    "description": t.get("description") or media_data.description,
-                    "vote_average": getattr(media_data, "vote_average", None),
-                }
-                if friend_watchers_map:
-                    watchers = friend_watchers_map.get(item.item_guid, [])
-                    if watchers:
-                        item_with_data.item_data["friend_watchers"] = watchers
+            if media_data := cards.get(item.item_guid):
+                item_with_data.item_data = media_data
+                if watchers := friend_watchers_map.get(item.item_guid):
+                    item_with_data.item_data["friend_watchers"] = watchers
             enriched_items.append(item_with_data)
 
         return enriched_items, total

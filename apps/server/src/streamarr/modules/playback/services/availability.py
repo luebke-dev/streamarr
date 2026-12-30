@@ -3,7 +3,6 @@
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -510,32 +509,9 @@ async def _maybe_trigger_search(
         )
         return False
 
-    def recent(last):
-        if last is None:
-            return False
-        return datetime.now(UTC) - (
-            last if last.tzinfo else last.replace(tzinfo=UTC)
-        ) <= timedelta(hours=24)
-
-    if recent(media_item.last_searched_at):
+    if search_dispatch.recent(media_item.last_searched_at):
         return False
-
-    # A phone and a TV can open the same game at once. Check again under
-    # the row lock before dispatch so both requests share one indexer search.
-    last = await db.scalar(
-        select(MediaItem.last_searched_at)
-        .where(MediaItem.guid == media_item.guid)
-        .with_for_update()
-    )
-    if recent(last):
-        return False
-    await search_dispatch.enqueue(media_item.guid, user_guid, media_type)
-    media_item.last_searched_at = datetime.now(UTC)
-    await db.commit()
-    logger.info(
-        "Triggered release search for %s (%s)", media_item.title, media_item.guid
-    )
-    return True
+    return bool(await search_dispatch.enqueue_due(db, [media_item.guid], user_guid))
 
 
 async def _is_watched(

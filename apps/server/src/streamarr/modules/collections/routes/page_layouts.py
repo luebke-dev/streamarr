@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import uuid
-from itertools import zip_longest
 from typing import Annotated, Any
 
 from fastapi import (
@@ -84,6 +83,10 @@ from streamarr.modules.media.services.media_visibility import (
 )
 from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.playback.services.trailer_browse import browse_trailers
+from streamarr.modules.recommendations.services.trend_rows import CHARTS
+from streamarr.modules.recommendations.services.trend_rows import (
+    trend_cards as _render_trending_items,
+)
 from streamarr.modules.search.schemas.search import SearchRequest
 from streamarr.modules.search.services.local_queries import search_local_content
 from streamarr.modules.search.services.local_search import LocalSearchService
@@ -163,7 +166,7 @@ def _layout_cache_key(
     limit = catalog_limit(current_user, permissions)
     token = {
         "scope": scope,
-        "inventory": 4,
+        "inventory": 5,
         "layout_guid": str(layout.guid),
         "layout_updated_at": layout.updated_at.isoformat()
         if layout.updated_at
@@ -283,10 +286,13 @@ async def _render_list_section(
     current_user,
     media_type: str | None = None,
     catalog_filter: ColumnElement[bool] | None = None,
+    *,
+    item_limit: int = 20,
+    sources: BrowseSources | None = None,
+    permissions=None,
 ) -> dict[str, Any]:
     service = ListService(db, viewer=current_user)
     config = section.config or {}
-    item_limit = _clamped_limit(config.get("max_items"), 20)
     prefix = config.get("list_update_source_prefix")
 
     if prefix:
@@ -340,7 +346,9 @@ async def _render_list_section(
         lists, _total = await service.get_all(
             skip=0,
             limit=1,
-            owner_guid=str(current_user.guid),
+            owner_guid=None
+            if config["list_update_source"] in CHARTS
+            else str(current_user.guid),
             current_user_guid=str(current_user.guid),
             current_user_is_superuser=bool(
                 getattr(current_user, "is_superuser", False)
@@ -352,12 +360,24 @@ async def _render_list_section(
     if not list_obj or not _list_accessible(list_obj, current_user):
         return {"rendered_items": [], "rendered_list_guid": None}
 
-    return {
-        "rendered_items": await _render_list_items(
+    chart = CHARTS.get(list_obj.update_source or "")
+    if chart and list_obj.owner_guid is None:
+        items = []
+        if not media_type or chart.value == media_type.upper():
+            items = await _render_trending_items(
+                db,
+                chart.value,
+                current_user,
+                catalog_filter,
+                editions=sources.editions if sources else None,
+                limit=item_limit,
+                permissions=permissions,
+            )
+    else:
+        items = await _render_list_items(
             service, list_obj, current_user, item_limit, media_type, catalog_filter
-        ),
-        "rendered_list_guid": list_obj.guid,
-    }
+        )
+    return {"rendered_items": items, "rendered_list_guid": list_obj.guid}
 
 
 def _search_payload(
@@ -469,52 +489,6 @@ async def _render_favorite_items(
     return items
 
 
-async def _render_trending_items(
-    db: DatabaseSession,
-    media_type: str | None,
-    current_user,
-    catalog_filter: ColumnElement[bool] | None = None,
-) -> list[dict[str, Any]]:
-    sources = ["trending_movies", "trending_shows", "trending_games"]
-    if media_type:
-        source_by_type = {
-            "MOVIES": "trending_movies",
-            "SHOWS": "trending_shows",
-            "GAMES": "trending_games",
-        }
-        sources = (
-            [source_by_type[media_type.upper()]]
-            if media_type.upper() in source_by_type
-            else []
-        )
-
-    service = ListService(db, viewer=current_user)
-    groups: list[list[dict[str, Any]]] = []
-    for source in sources:
-        lists, _total = await service.get_all(
-            skip=0,
-            limit=1,
-            owner_guid=None,
-            current_user_guid=str(current_user.guid),
-            current_user_is_superuser=bool(
-                getattr(current_user, "is_superuser", False)
-            ),
-            update_source=source,
-        )
-        if not lists:
-            continue
-        groups.append(
-            await _render_list_items(
-                service, lists[0], current_user, 10, media_type, catalog_filter
-            )
-        )
-    # Keep provider ranking within each library. Concatenation filled all
-    # twenty slots with movies and shows before a game could appear.
-    return [item for row in zip_longest(*groups) for item in row if item is not None][
-        :20
-    ]
-
-
 async def _render_section(
     db: DatabaseSession,
     section: PageSectionRead,
@@ -526,7 +500,8 @@ async def _render_section(
 ) -> dict[str, Any]:
     section_type = _section_type_value(section)
     config = section.config or {}
-    limit = _clamped_limit(config.get("max_items"), 20)
+    hero = section_type == SectionType.HERO_CAROUSEL.value
+    limit = _clamped_limit(config.get("max_items"), 10 if hero and media_type else 20)
 
     # A row inherited from Home can narrow a library to a subtype, never switch libraries.
     configured = config.get("media_type") or (config.get("filters") or {}).get(
@@ -570,7 +545,6 @@ async def _render_section(
         )
         return {"rendered_items": items}
 
-    hero = section_type == SectionType.HERO_CAROUSEL.value
     if hero and (media_type or "").upper() != "MUSIC":
         # The carousel skips slides without art. Do not lose those titles
         # from a later row that can show a placeholder instead.
@@ -587,7 +561,14 @@ async def _render_section(
         )
     ):
         return await _render_list_section(
-            db, section, current_user, media_type, catalog_filter
+            db,
+            section,
+            current_user,
+            media_type,
+            catalog_filter,
+            item_limit=limit,
+            sources=sources,
+            permissions=permissions,
         )
 
     if section_type in {SectionType.DYNAMIC_SEARCH.value, SectionType.GENRE.value} or (
@@ -608,22 +589,16 @@ async def _render_section(
         return {"rendered_items": items}
 
     if hero:
-        if (media_type or "").upper() == "MUSIC" and not source_type:
-            # There is no trending feed for music. An album may be available via its tracks.
-            albums = await _render_search_items(
-                db,
-                {"media_type": "ALBUMS", "sort_by": "created_at"},
-                media_type,
-                current_user,
-                permissions,
-                limit,
-                sources,
-            )
-            return {"rendered_items": albums}
         items = await _render_trending_items(
-            db, media_type, current_user, catalog_filter
+            db,
+            media_type,
+            current_user,
+            catalog_filter,
+            editions=sources.editions,
+            limit=limit,
+            permissions=permissions,
         )
-        return {"rendered_items": items[:limit]}
+        return {"rendered_items": items}
     if section_type == SectionType.FAVORITES.value:
         items = await _render_favorite_items(
             db, section, media_type, current_user, catalog_filter

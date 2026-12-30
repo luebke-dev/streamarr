@@ -39,6 +39,7 @@ from streamarr.modules.playback.services.playthroughs import (
     UNCOMPLETE_THRESHOLD,
     PlaybackEvent,
     lock_history,
+    play_context_guid,
     playback_key,
     writable_history,
 )
@@ -533,24 +534,7 @@ class ViewingHistoryService:
         history = ViewingHistory
         episode = MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES))
         song = MediaItem.media_type == MediaType.SONGS
-        # Typed episodes may belong directly to a show. A legacy SHOWS child
-        # at that depth is a season, not a playable episode.
-        context_guid = case(
-            (episode & parent.parent_guid.isnot(None), parent.parent_guid),
-            (MediaItem.media_type == MediaType.EPISODES, parent.guid),
-            # Untagged tracks can sit under a scanner placeholder or the artist
-            # directly. Never merge unrelated albums just because titles match.
-            (
-                song
-                & (parent.media_type == MediaType.ALBUMS)
-                & func.lower(func.trim(parent.title)).in_(("", "unknown album")),
-                parent.parent_guid,
-            ),
-            (
-                song & parent.media_type.in_((MediaType.ALBUMS, MediaType.ARTISTS)),
-                parent.guid,
-            ),
-        )
+        context_guid = play_context_guid(parent)
         rank = func.row_number().over(
             partition_by=func.coalesce(context_guid, MediaItem.guid),
             order_by=(

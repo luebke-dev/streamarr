@@ -1,7 +1,7 @@
 """One scope mapping for the overlay editor, player badges and artwork jobs."""
 
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope as Scope
-from streamarr.modules.libraries.types.book_formats import is_audiobook_file
+from streamarr.modules.libraries.types.book_formats import is_audiobook
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaType
 
@@ -29,13 +29,7 @@ _LIBRARY_SCOPES = {
 def overlay_scope(media_type, *, paths=(), metadata=None) -> Scope | None:
     scope = _LIBRARY_SCOPES.get(category_for(media_type) or "")
     if scope is Scope.BOOK and (
-        media_type == MediaType.AUDIOBOOK_CHAPTERS
-        or any(is_audiobook_file(path) for path in paths if path)
-        or isinstance(metadata, dict)
-        and (
-            metadata.get("is_audiobook") is True
-            or metadata.get("format") in ("audiobook", "mp3_audiobook")
-        )
+        media_type == MediaType.AUDIOBOOK_CHAPTERS or is_audiobook(paths, metadata)
     ):
         return Scope.AUDIOBOOK
     return scope
