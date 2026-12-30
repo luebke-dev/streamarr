@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.modules.artwork.services.paths import card_logo_fields
 from streamarr.modules.collections.models.list import (
     RELEASE_RADAR,
     List,
@@ -619,6 +620,7 @@ class ListService:
                     else None,
                     "title": t.get("title") or media_data.title,
                     "poster_path": media_data.poster_path,
+                    **card_logo_fields(media_data),
                     "content_rating": media_data.content_rating,
                     "min_age": media_data.min_age,
                     "backdrop_path": media_data.backdrop_path,

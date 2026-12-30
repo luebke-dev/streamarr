@@ -183,6 +183,7 @@ async def test_filtered_before_each_row_limit_without_changing_user_lists(
         "Library match",
         local=True,
         poster_path="poster.jpg",
+        extra_data={"logo_path": "/movie-logo.png", "other": "not for cards"},
         genres=[genre],
         created_at=datetime.now(UTC) - timedelta(days=1),
     )
@@ -242,6 +243,9 @@ async def test_filtered_before_each_row_limit_without_changing_user_lists(
         }
         # Only the first visible section gets the single usable title.
         assert rows == {SectionType.HERO_CAROUSEL.value: [local.title]}
+        assert rendered[0]["rendered_items"][0]["extra_data"] == {
+            "logo_path": "/movie-logo.png"
+        }
         assert all(
             row["rendered_items"][0]["availability_status"] == "available"
             for row in rendered
@@ -277,6 +281,53 @@ async def test_filtered_before_each_row_limit_without_changing_user_lists(
             assert hit["title"] == stale.title
             assert hit["availability_status"] == "unknown"
         assert response.json()["facets"]["types"][0]["doc_count"] == count
+
+
+async def test_dynamic_hero_only_exposes_valid_series_logos(
+    client, db_session, user_headers
+):
+    shows = []
+    for title, logo in (
+        ("Logo", "/show-42.webp"),
+        ("Missing", None),
+        ("Invalid", "https://example.invalid/logo.png"),
+        ("Bad data", {"path": "/invalid.png"}),
+    ):
+        show = card(
+            title,
+            MediaType.SHOWS,
+            backdrop_path="/wide.jpg",
+            extra_data={"logo_path": logo, "other": "not for cards"},
+        )
+        shows.append(card("Episode", MediaType.EPISODES, parent=show, local=True))
+    layout = PageLayout(
+        name="Home",
+        slug="home",
+        sections=[
+            PageSection(
+                section_type=SectionType.HERO_CAROUSEL,
+                order_index=0,
+                config={
+                    "source_type": "dynamic_search",
+                    "filters": {"media_type": "SHOWS"},
+                },
+            )
+        ],
+    )
+    db_session.add_all([layout, *shows])
+    await db_session.commit()
+    for route in ("slug/home", "media-type/shows"):
+        response = await client.get(
+            f"/api/page-layouts/{route}/rendered", headers=user_headers
+        )
+        assert response.status_code == 200
+        slides = response.json()["sections"][0]["rendered_items"]
+        assert {item["title"]: item.get("extra_data") for item in slides} == {
+            "Logo": {"logo_path": "/show-42.webp"},
+            "Missing": None,
+            "Invalid": None,
+            "Bad data": None,
+        }
 
 
 async def test_visible_order_wins_after_continue_and_every_row_is_refilled(

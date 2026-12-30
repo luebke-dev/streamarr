@@ -43,7 +43,10 @@
                 {{ trendingLabel }}
               </div>
               <h1 class="carousel-title" :title="heroSlide.title">
-                {{ heroSlide.title }}
+                <MediaTitle
+                  :title="heroSlide.title"
+                  :logo-path="heroSlide.item.extra_data?.logo_path"
+                />
               </h1>
               <div v-if="heroSlide.subtitle" class="carousel-subtitle">
                 {{ heroSlide.subtitle }}
@@ -167,6 +170,7 @@
 
 <script>
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import MediaTitle from 'src/features/library/artwork/MediaTitle.vue'
 import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import { ref, computed, watch } from 'vue'
 import { useQuasar } from 'quasar'
@@ -179,7 +183,7 @@ import { overlayServeUrl } from 'src/shared/utils/posterUrls'
 
 export default {
   name: 'HeroCarousel',
-  components: { ArtworkImage, PosterFrame },
+  components: { ArtworkImage, MediaTitle, PosterFrame },
   emits: ['primaryAction', 'secondaryAction', 'active-item'],
   props: {
     items: {
@@ -462,12 +466,18 @@ export default {
   overflow-wrap: anywhere;
 }
 .carousel-title {
+  --title-logo-width: 440px;
+  --title-logo-height: clamp(72px, 12vh, 132px);
   margin: 0;
   font-size: clamp(2rem, min(4vw, 6vh), 4.5rem);
   line-height: 1.08;
   text-wrap: balance;
   letter-spacing: -0.025em;
   font-weight: 700;
+  &:has(.title-logo) {
+    display: block;
+    overflow: visible;
+  }
 }
 .carousel-description,
 .carousel-subtitle {
@@ -519,6 +529,8 @@ export default {
     width: 100%;
   }
   .carousel-title {
+    --title-logo-width: min(78vw, 340px);
+    --title-logo-height: clamp(56px, 10vh, 94px);
     font-size: clamp(1.6rem, 5vw, 2.25rem);
   }
   .carousel-actions {

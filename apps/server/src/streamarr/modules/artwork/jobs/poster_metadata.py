@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 
 from redis.asyncio import Redis
 from sqlalchemy import or_, select
@@ -10,6 +9,7 @@ from sqlalchemy import or_, select
 from streamarr.core.config import settings
 from streamarr.core.database import sessionmanager
 from streamarr.integrations.tmdb.provider import TMDB
+from streamarr.modules.artwork.services.paths import tmdb_image_path
 from streamarr.modules.collections.models.list import List, ListItem, ListType
 from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
 from streamarr.modules.media.models.person import MediaCast
@@ -26,10 +26,8 @@ def fill_missing(item, values):
     provenance = dict(extra.get("metadata_provenance") or {})
     changed = []
     for field in ("poster_path", "backdrop_path", "logo_path"):
-        path = values.get(field)
-        if not isinstance(path, str) or not re.fullmatch(
-            r"/[\w-]+\.(?:png|jpg|webp)", path
-        ):
+        path = tmdb_image_path(values.get(field))
+        if not path:
             continue
         if field in locked:
             continue

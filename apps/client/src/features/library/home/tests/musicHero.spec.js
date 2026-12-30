@@ -47,15 +47,52 @@ const config = () => ({
   },
 })
 
-async function hero(rendered_items) {
+async function hero(rendered_items, mediaType = 'MUSIC') {
   const view = mount(HeroCarouselSection, {
-    props: { section: { rendered_items }, mediaType: 'MUSIC' },
+    props: { section: { rendered_items }, mediaType },
     global: config(),
   })
   await flushPromises()
   return view
 }
 afterEach(() => vi.clearAllMocks())
+
+it.each([null, 'MOVIES', 'SHOWS'])(
+  'uses title artwork in the %s hero without fetching details, falling back per slide',
+  async (mediaType) => {
+    api.get.mockResolvedValue({ data: { season_number: 1, episode_number: 3 } })
+    const first = {
+      guid: 'first',
+      title: 'First',
+      media_type: mediaType || 'MOVIES',
+      backdrop_path: '/hero.jpg',
+      extra_data: { logo_path: '/first.png' },
+    }
+    const second = { ...first, guid: 'next', title: 'Next', extra_data: null }
+    const view = await hero([first, second], mediaType)
+    try {
+      const logo = view.get('.carousel-title .title-logo')
+      expect(decodeURIComponent(logo.attributes('src'))).toContain('/w500/first.png')
+      expect(logo.attributes('alt')).toBe('First')
+      expect(view.get('.carousel-title').text()).toBe('')
+      if (mediaType === 'SHOWS') {
+        expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/media/shows/first/resume')
+      } else {
+        expect(api.get).not.toHaveBeenCalled()
+      }
+      await logo.trigger('error')
+      expect(view.get('.carousel-title').text()).toBe('First')
+      expect(view.find('.title-logo').exists()).toBe(false)
+      const carousel = view.getComponent(QCarousel)
+      carousel.vm.$emit('update:modelValue', 2)
+      await flushPromises()
+      expect(view.get('.carousel-title').text()).toBe('Next')
+      expect(view.find('.title-logo').exists()).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  },
+)
 
 it('loads resume information only for the selected show, including rapid swipes back', async () => {
   const rendered_items = Array.from({ length: 10 }, (_, i) => ({

@@ -97,17 +97,7 @@
 
               <!-- Main Title -->
               <h1 class="text-white text-h5 q-mt-none q-mb-sm">
-                <ArtworkImage
-                  v-if="logoPath && failedLogo !== logoPath"
-                  :src="getTmdbImageUrl(logoPath, 'w500')"
-                  :alt="title"
-                  class="title-logo"
-                  fit="contain"
-                  position="left center"
-                  no-spinner
-                  @error="failedLogo = logoPath"
-                />
-                <template v-else>{{ title }}</template>
+                <MediaTitle :title="title" :logo-path="logoPath" />
               </h1>
 
               <!-- Original Title -->
@@ -142,12 +132,12 @@
 import LiveGamePreview from 'src/features/gaming/sessions/LiveGamePreview.vue'
 import PosterFallback from '../artwork/PosterFallback.vue'
 import ArtworkImage from 'src/features/library/artwork/ArtworkImage.vue'
+import MediaTitle from 'src/features/library/artwork/MediaTitle.vue'
 import LiveMediaPreview from '../home/LiveMediaPreview.vue'
 import PosterFrame from 'src/features/library/artwork/PosterFrame.vue'
 import { computed, ref } from 'vue'
 import { getTmdbImageUrl } from 'src/shared/composables/useMediaFormatters'
 
-const failedLogo = ref(null)
 const props = defineProps({
   media: Object,
   logoPath: String,
@@ -247,12 +237,6 @@ const posterStyle = computed(() => ({
 </script>
 
 <style lang="scss" scoped>
-.title-logo {
-  width: min(100%, 340px);
-  height: clamp(60px, 10vw, 106px);
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
-}
-
 .media-hero {
   position: relative;
   max-width: var(--library-width);

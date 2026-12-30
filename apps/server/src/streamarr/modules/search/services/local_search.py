@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.integrations.musicbrainz.provider import valid_mbid
+from streamarr.modules.artwork.services.paths import card_logo_fields
 from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions
 from streamarr.modules.libraries.services.catalog_availability import (
     BrowseSources,
@@ -396,6 +397,7 @@ class LocalSearchService:
             "description": item.description,
             "tagline": item.tagline,
             "poster_path": item.poster_path,
+            **card_logo_fields(item),
             "backdrop_path": item.backdrop_path,
             "release_date": item.release_date.isoformat()
             if item.release_date

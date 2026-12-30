@@ -7,6 +7,19 @@ vi.mock('src/features/library/artwork/ArtworkImage.vue', () => ({
   default: { props: ['src'], template: '<img :src="src">' },
 }))
 
+it('keeps the title when a logo fails and uses a new logo after navigation', async () => {
+  const view = mount(MediaHeroSection, { props: { title: 'Movie', logoPath: '/movie.png' } })
+  expect(view.get('h1 img').attributes('alt')).toBe('Movie')
+  await view.get('h1 img').trigger('error')
+  expect(view.get('h1').text()).toBe('Movie')
+  await view.setProps({ title: 'Series', logoPath: '/series.webp' })
+  expect(decodeURIComponent(view.get('h1 img').attributes('src'))).toContain('/w500/series.webp')
+  expect(view.get('h1 img').attributes('alt')).toBe('Series')
+  await view.setProps({ logoPath: null })
+  expect(view.get('h1').text()).toBe('Series')
+  view.unmount()
+})
+
 it('keeps a game cover separate from the wide hero on small screens', async () => {
   const wrapper = mount(MediaHeroSection, {
     props: { title: 'Game', game: true, posterUrl: '/poster.jpg', backdropUrl: '/wide.jpg' },

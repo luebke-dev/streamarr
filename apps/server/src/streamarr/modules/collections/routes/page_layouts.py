@@ -163,7 +163,7 @@ def _layout_cache_key(
     limit = catalog_limit(current_user, permissions)
     token = {
         "scope": scope,
-        "inventory": 3,
+        "inventory": 4,
         "layout_guid": str(layout.guid),
         "layout_updated_at": layout.updated_at.isoformat()
         if layout.updated_at
