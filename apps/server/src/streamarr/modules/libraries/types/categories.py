@@ -58,6 +58,28 @@ DOWNLOADABLE_CATEGORIES: tuple[str, ...] = (
 )
 
 
+def default_library_path(category: str) -> str:
+    return f"/library/{category.lower()}"
+
+
+def library_defaults(category: str) -> dict[str, Any]:
+    """Fresh values for the settings store, library plugins and admin forms."""
+    kind = category.upper()
+    defaults: dict[str, Any] = {
+        "enabled": True,
+        "library_path": default_library_path(kind),
+    }
+    if kind in DOWNLOADABLE_CATEGORIES:
+        defaults["enable_on_demand_downloads"] = True
+    if kind in {"MOVIES", "SHOWS", "MUSIC"}:
+        defaults.update(
+            enable_prefetch_downloads=False, download_rules=[], on_demand_rules=[]
+        )
+    if kind == "SHOWS":
+        defaults["hide_season_zero"] = False
+    return defaults
+
+
 def media_type_name(media_type: Any) -> str:
     """Normalize a MediaType enum or string to its uppercase value name."""
     return str(getattr(media_type, "value", media_type) or "").upper()

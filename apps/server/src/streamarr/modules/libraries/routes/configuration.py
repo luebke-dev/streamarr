@@ -24,6 +24,7 @@ from streamarr.modules.libraries.schemas.library import (
 from streamarr.modules.libraries.services.library import LibraryConfigService
 from streamarr.modules.libraries.types import get_plugin_instance
 from streamarr.modules.libraries.types.base import LibraryBase
+from streamarr.modules.libraries.types.categories import library_defaults
 from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
 
 logger = logging.getLogger(__name__)
@@ -90,15 +91,17 @@ async def _library_config(
         else:
             await session.commit()
 
+    standard = library_defaults(library_type)
     defaults: dict[str, object] = {
-        "enable_on_demand_downloads": False,
+        "enable_on_demand_downloads": standard.get("enable_on_demand_downloads", False),
         "favorite_cleanup": {},
     }
     if model is not SimpleLibraryConfig:
         defaults["allowed_languages"] = []
         defaults["favorite_optimization"] = {}
     if model is ShowLibraryConfig:
-        defaults.update(enable_prefetch_downloads=False, hide_season_zero=True)
+        for key in ("enable_prefetch_downloads", "hide_season_zero"):
+            defaults[key] = standard[key]
     if library_type == "games":
         defaults["allowed_platforms"] = []
     values = await config.read_type_settings(prefix, defaults)
@@ -110,7 +113,7 @@ async def _library_config(
             await game_offerings.selection(session, values["allowed_platforms"])
         )
     if not values["library_path"]:
-        path = f"/library/{library_type}"
+        path = standard["library_path"]
         if model is SimpleLibraryConfig and hasattr(plugin, "get_default_path"):
             default = plugin.get_default_path()
             path = await default if inspect.isawaitable(default) else default
@@ -307,13 +310,8 @@ async def preview_generic_naming(
 
     plugin_instance = _require_plugin(library_type)
 
-    sample_media_info = {
-        "title": "Sample Title",
-        "year": 2024,
-    }
-
     folder, file_name = await plugin_instance.preview_names(
-        sample_media_info, naming_templates
+        plugin_instance.get_preview_data(), naming_templates
     )
     full_path = f"{folder}/{file_name}" if folder and file_name else None
 

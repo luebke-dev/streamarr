@@ -29,9 +29,6 @@ class MusicLibraryPlugin(LibraryBase):
             {"name": "SONGS", "label": "Song", "parent_type": "ALBUMS"},
         ]
 
-    async def get_default_path(self) -> str:
-        return "/library/music"
-
     async def get_library_stats(self, path: str) -> dict[str, Any]:
         return await asyncio.to_thread(
             library_file_stats,
@@ -105,13 +102,3 @@ class MusicLibraryPlugin(LibraryBase):
         from streamarr.modules.libraries.services.music_import import promote_track
 
         return await promote_track(db, self, media_file)
-
-    def get_settings_schema(self) -> dict[str, Any]:
-        return {
-            "enable_library": {"default": True, "key": "enabled"},
-            "library_path": {"default": "/library/music"},
-            "enable_on_demand_downloads": {"default": True},
-            "enable_prefetch_downloads": {"default": False},
-            "download_rules": {"default": []},
-            "on_demand_rules": {"default": []},
-        }

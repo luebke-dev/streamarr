@@ -39,9 +39,6 @@ class MovieLibraryPlugin(VideoLibrary):
     def get_library_type(self) -> str:
         return "MOVIES"
 
-    async def get_default_path(self) -> str:
-        return "/library/movies"
-
     async def get_library_stats(self, path: str) -> dict[str, Any]:
         return await asyncio.to_thread(
             library_file_stats, path, VIDEO_EXTENSIONS
@@ -233,16 +230,6 @@ class MovieLibraryPlugin(VideoLibrary):
                 "file": "{movie_title} ({movie_year})",
             },
             "options": {"replace_illegal_characters": True, "colon_replacement": " -"},
-        }
-
-    def get_settings_schema(self) -> dict[str, Any]:
-        return {
-            "enable_library": {"default": True, "key": "enabled"},
-            "library_path": {"default": "/library/movies"},
-            "enable_on_demand_downloads": {"default": True},
-            "enable_prefetch_downloads": {"default": False},
-            "download_rules": {"default": []},
-            "on_demand_rules": {"default": []},
         }
 
     def get_preview_data(self) -> dict[str, Any]:

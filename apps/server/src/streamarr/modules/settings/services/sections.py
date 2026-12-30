@@ -170,10 +170,7 @@ class SettingsSections:
         if not plugin:
             raise ValueError(f"Unknown library type: {library_type}")
 
-        preview_data = plugin.get_preview_data()
-        preview_data.update(kwargs)
-
-        folder, filename = await plugin.preview_names(preview_data)
+        folder, filename = await plugin.preview_names(plugin.get_preview_data(), kwargs)
         return {
             "folder": folder,
             "file": filename,

@@ -3,6 +3,7 @@
 from typing import Literal
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -12,6 +13,7 @@ from pydantic import (
 )
 
 from streamarr.core.version import app_version
+from streamarr.modules.libraries.schemas.library import LibraryPath
 from streamarr.modules.transcoding.formats import VIDEO_SIZES, resolution_name
 from streamarr.modules.users.schemas.library_rules import AccountRules
 from streamarr.modules.users.schemas.user import UserPermissionOverride
@@ -339,8 +341,10 @@ class NamingSettingsUpdate(BaseModel):
 class LibrarySettingsUpdate(BaseModel):
     """Update settings for a library type."""
 
-    enabled: bool | None = None
-    library_path: str | None = None
+    enabled: bool | None = Field(
+        default=None, validation_alias=AliasChoices("enabled", "enable_library")
+    )
+    library_path: LibraryPath | None = None
     enable_on_demand_downloads: bool | None = None
     enable_prefetch_downloads: bool | None = None
 

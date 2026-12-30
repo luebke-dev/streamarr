@@ -248,9 +248,6 @@ class GameLibraryPlugin(LibraryBase):
     def get_library_type(self) -> str:
         return "GAMES"
 
-    async def get_default_path(self) -> str:
-        return "/library/games"
-
     async def extract_release_metadata(self, release_title: str) -> dict[str, Any]:
         """Extract game-specific metadata from a release title."""
         metadata: dict[str, Any] = {
@@ -534,10 +531,4 @@ class GameLibraryPlugin(LibraryBase):
             "success": True,
             "files_imported": inventory.count,
             "game_title": media_item.title,
-        }
-
-    def get_settings_schema(self) -> dict[str, Any]:
-        return {
-            "enable_library": {"default": True, "key": "enabled"},
-            "library_path": {"default": "/library/games"},
         }

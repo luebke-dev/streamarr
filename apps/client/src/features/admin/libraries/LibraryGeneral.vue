@@ -41,7 +41,7 @@
       />
     </div>
   </div>
-  <div v-if="video || library === 'music'" class="settings-panel">
+  <div v-if="typeof values.enable_on_demand_downloads === 'boolean'" class="settings-panel">
     <div class="panel-header">
       <h2>
         <q-icon name="mdi-cloud-download-outline" class="admin-glyph" size="22px" />

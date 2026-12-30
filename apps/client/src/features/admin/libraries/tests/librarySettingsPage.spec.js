@@ -337,3 +337,22 @@ it('omits video settings on games', async () => {
   await go('optimization')
   expect(page.findComponent(FavoriteOptimizationSettings).exists()).toBe(false)
 })
+
+it.each(['movies', 'shows', 'music', 'games', 'books'])(
+  'allows %s on-demand changes without sending other settings',
+  async (kind) => {
+    await render('/libraries/' + kind)
+    const toggle = page
+      .getComponent(LibraryGeneral)
+      .findAllComponents(QToggle)
+      .find(
+        (control) => control.attributes('aria-label') === de.adminLibrary.enableOnDemandDownloads,
+      )
+    expect(toggle).toBeDefined()
+    await toggle.trigger('click')
+    await submit()
+    expect(svc.saveLibraryConfig).toHaveBeenCalledExactlyOnceWith(kind, {
+      enable_on_demand_downloads: true,
+    })
+  },
+)

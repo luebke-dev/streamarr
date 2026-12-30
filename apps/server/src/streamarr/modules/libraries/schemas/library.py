@@ -3,13 +3,35 @@
 import json
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # ============================================================================
 # LIBRARY CRUD MODELS
 # ============================================================================
+
+
+def _absolute_directory(value: str) -> str:
+    path = Path(value)
+    if (
+        not path.is_absolute()
+        or path.parent == path
+        or ".." in path.parts
+        or "\x00" in value
+    ):
+        raise ValueError("Expected an absolute library directory")
+    return value
+
+
+LibraryPath = Annotated[str, AfterValidator(_absolute_directory)]
 
 
 class LibraryCreate(BaseModel):
@@ -287,6 +309,10 @@ class FavoriteOptimizationPolicy(BaseModel):
 
 
 class LibraryStorageConfig(BaseModel):
+    library_path: str
+    enable_library: bool
+    enable_on_demand_downloads: bool
+    naming: NamingConfig
     favorite_cleanup: FavoriteCleanupPolicy = Field(
         default_factory=FavoriteCleanupPolicy
     )
@@ -295,11 +321,7 @@ class LibraryStorageConfig(BaseModel):
 class MovieLibraryConfig(LibraryStorageConfig):
     """Complete movie library configuration."""
 
-    library_path: str
-    enable_library: bool
-    enable_on_demand_downloads: bool
-    naming: NamingConfig
-    allowed_languages: list[str] = []
+    allowed_languages: list[str] = Field(default_factory=list)
     favorite_optimization: FavoriteOptimizationPolicy = Field(
         default_factory=FavoriteOptimizationPolicy
     )
@@ -308,13 +330,9 @@ class MovieLibraryConfig(LibraryStorageConfig):
 class ShowLibraryConfig(LibraryStorageConfig):
     """Complete show library configuration."""
 
-    library_path: str
-    enable_library: bool
-    enable_on_demand_downloads: bool
     enable_prefetch_downloads: bool
     hide_season_zero: bool
-    naming: NamingConfig
-    allowed_languages: list[str] = []
+    allowed_languages: list[str] = Field(default_factory=list)
     favorite_optimization: FavoriteOptimizationPolicy = Field(
         default_factory=FavoriteOptimizationPolicy
     )
@@ -323,10 +341,6 @@ class ShowLibraryConfig(LibraryStorageConfig):
 class SimpleLibraryConfig(LibraryStorageConfig):
     """Configuration for simple libraries."""
 
-    library_path: str
-    enable_library: bool
-    enable_on_demand_downloads: bool
-    naming: NamingConfig
     allowed_platforms: list[str] = Field(default_factory=list)
     allowed_launchers: list[str] = Field(default_factory=list)
     game_platforms: list[dict[str, str]] = Field(default_factory=list)
@@ -335,29 +349,15 @@ class SimpleLibraryConfig(LibraryStorageConfig):
 # Update Models
 class LibraryStorageUpdate(BaseModel):
     favorite_cleanup: FavoriteCleanupPolicy | None = None
-    library_path: str | None = None
+    library_path: LibraryPath | None = None
+    enable_on_demand_downloads: bool | None = None
+    naming: dict[str, str | bool] | None = None
     enable_library: bool | None = None
-
-    @field_validator("library_path")
-    @classmethod
-    def validate_root(cls, value: str | None) -> str | None:
-        if value is not None:
-            path = Path(value)
-            if (
-                not path.is_absolute()
-                or path.parent == path
-                or ".." in path.parts
-                or "\x00" in value
-            ):
-                raise ValueError("Expected an absolute library directory")
-        return value
 
 
 class MovieLibraryUpdate(LibraryStorageUpdate):
     """Update movie library configuration."""
 
-    enable_on_demand_downloads: bool | None = None
-    naming: dict[str, str | bool] | None = None
     allowed_languages: list[str] | None = None
     favorite_optimization: FavoriteOptimizationPolicy | None = None
 
@@ -365,10 +365,8 @@ class MovieLibraryUpdate(LibraryStorageUpdate):
 class ShowLibraryUpdate(LibraryStorageUpdate):
     """Update show library configuration."""
 
-    enable_on_demand_downloads: bool | None = None
     enable_prefetch_downloads: bool | None = None
     hide_season_zero: bool | None = None
-    naming: dict[str, str | bool] | None = None
     allowed_languages: list[str] | None = None
     favorite_optimization: FavoriteOptimizationPolicy | None = None
 
@@ -376,8 +374,6 @@ class ShowLibraryUpdate(LibraryStorageUpdate):
 class SimpleLibraryUpdate(LibraryStorageUpdate):
     """Update simple library configuration."""
 
-    enable_on_demand_downloads: bool | None = None
-    naming: dict[str, str | bool] | None = None
     allowed_platforms: list[str] | None = Field(default=None, max_length=128)
     allowed_launchers: list[str] | None = Field(default=None, max_length=64)
 

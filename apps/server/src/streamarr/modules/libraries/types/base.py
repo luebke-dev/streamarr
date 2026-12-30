@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from streamarr.modules.libraries.services.library_paths import validate_library_path
+from streamarr.modules.libraries.types.categories import (
+    default_library_path,
+    library_defaults,
+)
 from streamarr.shared.dates import publication_time
 
 logger = logging.getLogger(__name__)
@@ -372,15 +376,8 @@ class LibraryBase(ABC):
             }
         ]
 
-    @abstractmethod
     async def get_default_path(self) -> str:
-        """
-        Get the default library path for this content type.
-
-        Returns:
-            str: Default path (e.g., '/library/movies')
-        """
-        pass
+        return default_library_path(self.get_library_type())
 
     async def validate_path(self, path: str) -> bool:
         """Check an existing or creatable directory without stalling the event loop."""
@@ -829,24 +826,19 @@ class LibraryBase(ABC):
                 {
                     "name": "title",
                     "description": "Media title",
-                    "example": "Example Title",
                 },
-                {"name": "year", "description": "Release year", "example": "2023"},
+                {"name": "year", "description": "Release year"},
             ],
             "defaults": {"folder": "{title} ({year})", "file": "{title}"},
             "options": {"replace_illegal_characters": True, "colon_replacement": " -"},
         }
 
     def get_settings_schema(self) -> dict[str, Any]:
-        """
-        Get the settings schema for this library type.
-
-        Returns:
-            dict: Settings schema mapping field names to their definitions
-        """
+        defaults = library_defaults(self.get_library_type())
+        enabled = defaults.pop("enabled")
         return {
-            "enable_library": {"default": True, "key": "enabled"},
-            "library_path": {"default": "/library"},
+            "enable_library": {"default": enabled, "key": "enabled"},
+            **{name: {"default": value} for name, value in defaults.items()},
         }
 
     def get_preview_data(self) -> dict[str, Any]:
@@ -856,7 +848,7 @@ class LibraryBase(ABC):
         Returns:
             dict: Sample media info dict for use with suggest_folder_name/suggest_file_name
         """
-        return {"title": "Example Title", "year": 2023}
+        return {"title": "Sample Title", "year": 2024}
 
     def naming_values(self, values: dict[str, Any]) -> dict[str, Any]:
         """Normalize generic and legacy form keys before saving or previewing."""
@@ -903,6 +895,7 @@ class LibraryBase(ABC):
         template: str | None = None,
         tmdb_id: int | None = None,
         imdb_id: str | None = None,
+        db: Any = None,
     ) -> str:
         """
         Generate a folder name using a template or default Trash Guide convention.
@@ -950,6 +943,7 @@ class LibraryBase(ABC):
         edition_tags: str | None = None,
         custom_formats: list[str] | None = None,
         release_group: str | None = None,
+        db: Any = None,
     ) -> str:
         """
         Suggest a file name following Trash Guide Plex/TMDb convention.
@@ -965,6 +959,11 @@ class LibraryBase(ABC):
         Returns:
             str: Suggested file name (without extension) following conventions
         """
+        if template:
+            return await self._apply_template(
+                template, media_info, probe_data=probe_data, release_group=release_group
+            )
+
         title = media_info.get("title", "Unknown")
         year = media_info.get("year", "")
 

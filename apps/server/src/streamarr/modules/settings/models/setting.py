@@ -7,6 +7,11 @@ from typing import Any
 from sqlalchemy import DateTime
 from sqlmodel import JSON, Column, Field, SQLModel
 
+from streamarr.modules.libraries.types.categories import (
+    DOWNLOADABLE_CATEGORIES,
+    library_defaults,
+)
+
 # Local installation state is never imported from another server's settings.
 WIZARD_COMPLETED = "system.install_wizard_completed"
 INSTALLATION_KEYS = frozenset(
@@ -39,44 +44,21 @@ class Setting(SQLModel, table=True):
 # Default settings with their default values and types
 # This serves as documentation and provides defaults when settings don't exist
 DEFAULT_SETTINGS: dict[str, Any] = {
-    # Plugin Settings - Movies Library
-    "plugin.movies.enabled": True,
-    "plugin.movies.library_path": "/library/movies",
-    "plugin.movies.enable_on_demand_downloads": True,
-    "plugin.movies.enable_prefetch_downloads": False,
-    "plugin.movies.download_rules": [],
-    "plugin.movies.on_demand_rules": [],
+    **{
+        f"plugin.{kind.lower()}.{name}": default
+        for kind in DOWNLOADABLE_CATEGORIES
+        for name, default in library_defaults(kind).items()
+    },
     "plugin.movies.naming.folder": "{movie_title} ({movie_year})",
     "plugin.movies.naming.file": "{movie_title} ({movie_year})",
     "plugin.movies.naming.replace_illegal_characters": True,
     "plugin.movies.naming.colon_replacement": " -",
-    # Plugin Settings - Shows Library
-    "plugin.shows.enabled": True,
-    "plugin.shows.library_path": "/library/shows",
-    "plugin.shows.enable_on_demand_downloads": True,
-    "plugin.shows.enable_prefetch_downloads": False,
-    "plugin.shows.hide_season_zero": False,
-    "plugin.shows.download_rules": [],
-    "plugin.shows.on_demand_rules": [],
     "plugin.shows.naming.series_folder": "{series_title} ({series_year})",
     "plugin.shows.naming.season_folder": "Season {season_number_2}",
     "plugin.shows.naming.episode_file": "{series_title} - S{season_number_2}E{episode_number_2} - {episode_title}",
     "plugin.shows.naming.multi_episode_style": "extend",
     "plugin.shows.naming.replace_illegal_characters": True,
     "plugin.shows.naming.colon_replacement": " -",
-    # Plugin Settings - Music Library
-    "plugin.music.enabled": True,
-    "plugin.music.library_path": "/library/music",
-    "plugin.music.enable_on_demand_downloads": True,
-    "plugin.music.enable_prefetch_downloads": False,
-    "plugin.music.download_rules": [],
-    "plugin.music.on_demand_rules": [],
-    # Plugin Settings - Books Library
-    "plugin.books.enabled": True,
-    "plugin.books.library_path": "/library/books",
-    # Plugin Settings - Games Library
-    "plugin.games.enabled": True,
-    "plugin.games.library_path": "/library/games",
     # Cast Target Registry
     "cast.targets": [],
     # Server Plugin Package Registry

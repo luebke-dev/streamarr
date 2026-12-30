@@ -141,9 +141,6 @@ class BookLibraryPlugin(LibraryBase):
                 await self.finalize_import_location(row, db)
         return {"success": True, "files_imported": len(registered)}
 
-    async def get_default_path(self) -> str:
-        return "/library/books"
-
     async def get_library_stats(self, path: str) -> dict[str, Any]:
         stats = await asyncio.to_thread(library_file_stats, path, ALL_EXTENSIONS)
         ebooks = sum(stats["file_types"].get(ext, 0) for ext in EBOOK_EXTENSIONS)
@@ -256,13 +253,6 @@ class BookLibraryPlugin(LibraryBase):
                 "replace_illegal_characters": True,
                 "colon_replacement": " -",
             },
-        }
-
-    def get_settings_schema(self) -> dict[str, Any]:
-        return {
-            "enable_library": {"default": True, "key": "enabled"},
-            "library_path": {"default": "/library/books"},
-            "enable_on_demand_downloads": {"default": True},
         }
 
     def get_preview_data(self) -> dict[str, Any]:
