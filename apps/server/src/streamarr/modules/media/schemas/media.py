@@ -185,6 +185,22 @@ class MediaItemSummary(BaseSchema):
     platforms: list[PlatformRead] = []
 
 
+class UnimportedMovie(BaseSchema):
+    """A provider entry has no local GUID or confirmed playback source."""
+
+    tmdb_id: int
+    title: str
+    poster_path: str | None = None
+    release_date: datetime | None = None
+    media_type: Literal["MOVIES"] = "MOVIES"
+    availability_status: Literal["unknown"] = "unknown"
+
+
+class MovieCollection(BaseSchema):
+    name: str | None = None
+    parts: list[MediaItemSummary | UnimportedMovie] = Field(default_factory=list)
+
+
 class ArtistTrack(MediaItemBase):
     """Locally playable song. No file paths or release links are exposed."""
 

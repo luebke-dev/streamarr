@@ -11,3 +11,7 @@ export async function getSimilarMedia(guid, limit, signal) {
   })
   return response.data
 }
+
+export async function getMovieCollection(guid, signal) {
+  return (await api.get(`/api/media/${guid}/collection`, { signal })).data
+}

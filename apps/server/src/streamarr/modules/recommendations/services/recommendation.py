@@ -46,6 +46,7 @@ from streamarr.modules.media.models.media import (
     media_genre_table,
 )
 from streamarr.modules.media.models.person import MediaCast
+from streamarr.modules.media.services.summaries import media_card_query
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.recommendations.models.recommendation import UserProfileVector
 from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
@@ -924,17 +925,7 @@ class RecommendationService:
         # Apply the same inventory, age and opt-out predicates to both sources
         # before LIMIT. No imports, metadata refresh or release search on read.
         query = (
-            select(
-                MediaItem.guid,
-                MediaItem.media_type,
-                MediaItem.title,
-                MediaItem.original_title,
-                MediaItem.poster_path,
-                MediaItem.backdrop_path,
-                MediaItem.release_date,
-                MediaItem.content_rating,
-                MediaItem.min_age,
-            )
+            media_card_query()
             .outerjoin(shared, shared.c.media_item_guid == MediaItem.guid)
             .where(
                 MediaItem.media_type == mt,

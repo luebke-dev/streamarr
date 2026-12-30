@@ -579,6 +579,74 @@ async def test_similar_filters_tmdb_and_genres_before_limit(
     assert [row["title"] for row in response.json()] == ["Local"]
 
 
+async def test_movie_collection_includes_unavailable_titles_and_uses_account_visibility(
+    client, db_session, user_headers, test_user
+):
+    from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
+
+    def part(title, year=None, key=42, **kw):
+        return card(
+            title,
+            min_age=kw.pop("min_age", 6),
+            extra_data={"belongs_to_collection": {"id": key, "name": "Same name"}},
+            release_date=datetime(year, 1, 1, tzinfo=UTC) if year else None,
+            **kw,
+        )
+
+    test_user.ui_language = "de-DE"
+    test_user.parental_max_age = 12
+    anchor = part("Selected", 2004, local=True)
+    earlier = part("Original", 2000, local=True)
+    earlier.extra_data["belongs_to_collection"]["name"] = "Different locale"
+    later = part("Sequel", 2008)
+    offer(later)
+    blocked = part("Bad link", 2010)
+    offer(blocked, blocked=True)
+    hidden = part("Not a recommendation", 2003, local=True)
+    other = part("Same name, different series", 1999, key=43, local=True)
+    db_session.add_all(
+        [
+            anchor,
+            later,
+            earlier,
+            blocked,
+            hidden,
+            other,
+            part("Unannounced", local=True),
+            part("Age restricted", 2014, local=True, min_age=18),
+            part("Unavailable", 2015, availability_status=AvailabilityStatus.AVAILABLE),
+            part("Malformed", key="not-an-id", local=True),
+            part("Wrong type", kind=MediaType.SHOWS, local=True),
+        ]
+    )
+    await db_session.flush()
+    db_session.add(
+        MediaItemTranslation(
+            media_item_guid=earlier.guid, language="de", title="Auftakt"
+        )
+    )
+    await db_session.commit()
+    await ListService(db_session).set_recommendation_hidden(
+        test_user.guid, hidden, True
+    )
+    response = await client.get(
+        f"/api/media/{anchor.guid}/collection", headers=user_headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Same name"
+    assert [
+        (r["title"], r["availability_status"]) for r in response.json()["parts"]
+    ] == [
+        ("Auftakt", "available"),
+        ("Not a recommendation", "available"),
+        ("Selected", "available"),
+        ("Sequel", "downloadable"),
+        ("Bad link", "unknown"),
+        ("Unavailable", "unknown"),
+        ("Unannounced", "available"),
+    ]
+
+
 async def test_similar_shows_need_a_watchable_or_downloadable_child(
     client, db_session, user_headers, test_user, monkeypatch
 ):

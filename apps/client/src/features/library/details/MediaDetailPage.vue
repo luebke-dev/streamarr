@@ -429,12 +429,14 @@
           <MediaCastRow v-if="castMembers.length" :cast-members="castMembers" class="detail-cast" />
         </div>
 
-        <SimilarMediaRow
+        <RelatedMediaRows
           v-if="
             mediaItem?.guid && (isMovie || isShow || (isGame && !mediaItem.extra_data?.launcher))
           "
           :item-guid="mediaItem.guid"
           :item-title="mediaItem.title"
+          :load-collection="isMovie && mediaItem.extra_data?.belongs_to_collection !== null"
+          @open-part="viewChild"
         />
 
         <q-dialog v-if="authStore.isSuperuser" v-model="historyOpen">
@@ -541,7 +543,7 @@ import MediaMetaChips from 'src/features/library/details/MediaMetaChips.vue'
 import AgeRuleForm from 'src/features/admin/access/AgeRuleForm.vue'
 import MediaProviderRepairPanel from 'src/features/admin/media/MediaProviderRepairPanel.vue'
 import MediaAdminPanel from 'src/features/admin/media/MediaAdminPanel.vue'
-import SimilarMediaRow from 'src/features/library/details/SimilarMediaRow.vue'
+import RelatedMediaRows from 'src/features/library/details/RelatedMediaRows.vue'
 import MediaCastRow from 'src/features/library/details/MediaCastRow.vue'
 import ArtistBiographySource from 'src/features/music/ArtistBiographySource.vue'
 import MediaChildrenSection from 'src/features/library/details/MediaChildrenSection.vue'
@@ -571,7 +573,7 @@ export default {
     AgeRuleForm,
     MediaAdminPanel,
     MediaProviderRepairPanel,
-    SimilarMediaRow,
+    RelatedMediaRows,
     MediaCastRow,
     MediaChildrenSection,
     ArtistBiographySource,
@@ -1044,16 +1046,19 @@ export default {
       }
     }
 
-    // View child item (season for shows, episode for seasons, album for artists, song for albums)
+    // Resolve only the selected entry when a collection or discography includes remote items.
     let resolvingChild = false
     async function viewChild(child) {
       if (!child || !mediaItem.value || resolvingChild) return
       if (child.guid) return router.push('/media/' + child.guid)
-      if (!authStore.isSuperuser || !child.musicbrainz_id) return
+      const moviePart = isMovie.value && child.media_type === 'MOVIES' && child.tmdb_id
+      if (!moviePart && (!authStore.isSuperuser || !child.musicbrainz_id)) return
       const parent = mediaItem.value.guid
       resolvingChild = true
       try {
-        const guid = await mediaService.resolveMediaSelection(child)
+        const guid = moviePart
+          ? await mediaService.resolveMoviePart(parent, child.tmdb_id)
+          : await mediaService.resolveMediaSelection(child)
         if (guid && mediaItem.value?.guid === parent && route.params.guid === parent)
           await router.push('/media/' + guid)
       } catch {

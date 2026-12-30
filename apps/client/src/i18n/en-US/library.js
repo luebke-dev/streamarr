@@ -635,6 +635,7 @@ export default {
     friends_watched_by: 'Watched by {names}',
     friends_and_n_more: '{name} and {count} more',
     similar_to: 'Similar to {title}',
+    movie_collection: 'Movie collection',
     trending_for_you: 'Trending for you',
   },
   // List Page

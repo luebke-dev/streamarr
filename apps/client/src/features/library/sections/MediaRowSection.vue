@@ -32,6 +32,7 @@
               :type="cardType(item)"
               :title="item.title"
               :couch-id="String(item.guid || getResultKey(item))"
+              :aria-current="currentGuid && item.guid === currentGuid ? 'page' : undefined"
               :friend-watchers="item.friend_watchers"
               :data-tv-play="playableId(item) ? '' : undefined"
               @tv-play="play(item)"
@@ -87,6 +88,7 @@ import { isSquarePoster, libraryForType } from 'src/shared/composables/useMediaF
 
 const props = defineProps({
   title: { type: String, required: true },
+  currentGuid: String,
   items: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
   seeAllFilters: { type: Object, default: null },
@@ -153,6 +155,11 @@ const visible = computed(() => props.loading || props.items.length > 0 || !!prop
 </script>
 
 <style scoped>
+.genre-media-card[aria-current='page'] {
+  outline: 2px solid var(--q-primary);
+  outline-offset: 2px;
+}
+
 .with-actions {
   flex-wrap: wrap;
   gap: 8px 16px;

@@ -49,6 +49,7 @@ from streamarr.modules.media.schemas.media import (
     MediaItemSummary,
     MediaItemUpdate,
     MediaSearchResponse,
+    MovieCollection,
     PaginatedMediaSummaryResponse,
     SeasonWithEpisodes,
     ShowWithHierarchy,
@@ -65,7 +66,7 @@ from streamarr.modules.media.schemas.media_edit import (
     MetadataIdentifyResult,
     MetadataLocale,
 )
-from streamarr.modules.media.services import catalog_queries
+from streamarr.modules.media.services import catalog_queries, movie_collection
 from streamarr.modules.media.services.catalog_queries import media_page
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
@@ -867,6 +868,38 @@ async def recommendation_preference(
         current_user.guid, item_guid
     )
     return {"hidden": hidden}
+
+
+@router.get("/{item_guid}/collection", response_model=MovieCollection)
+async def get_movie_collection(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    """Return all visible films in release order, including unimported parts."""
+    item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    return await movie_collection.get_movie_collection(
+        db, item, current_user, permissions
+    )
+
+
+@router.post("/{item_guid}/collection/{tmdb_id}/resolve")
+async def resolve_movie_part(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    tmdb_id: int,
+) -> dict[str, uuid.UUID]:
+    """Resolve one member of a visible film series to its local detail page."""
+    item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    guid = await movie_collection.resolve_movie_part(
+        db, item, current_user, permissions, tmdb_id
+    )
+    if not guid:
+        raise HTTPException(status_code=404, detail="Movie not found in collection")
+    return {"guid": guid}
 
 
 @router.get("/{item_guid}/similar", response_model=list[MediaItemSummary])

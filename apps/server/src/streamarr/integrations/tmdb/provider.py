@@ -10,10 +10,13 @@ from streamarr.modules.metadata.providers.base import (
     NormalizedMetadata,
     translation_fields,
 )
+from streamarr.modules.metadata.providers.response_cache import CatalogCache
 from streamarr.shared.media_languages import metadata_language
 from streamarr.shared.retry import http_with_retries
 
 logger = logging.getLogger(__name__)
+
+_collections = CatalogCache()
 
 # Fallback language when a caller doesn't pass one. Callers that have the
 # configured system locale (SettingsService.get_locale) should pass it; this is
@@ -286,6 +289,39 @@ class TMDB(MetadataBase):
     async def get_movie_external_ids(self, id: str):
         result = await self._request(endpoint=f"movie/{id}/external_ids")
         return result
+
+    async def get_movie_membership(self, movie_id: int) -> dict:
+        """Look up membership when a search result has no detailed metadata yet."""
+        endpoint = f"movie/{movie_id}"
+        key = _collections.key(endpoint, {"language": self.language})
+        data = _collections.get(key)
+        if data is None:
+            data = await self._request(endpoint)
+            if not isinstance(data, dict) or data.get("id") != movie_id:
+                return {}
+            if "belongs_to_collection" in data:
+                _collections.put(
+                    key, {"belongs_to_collection": data["belongs_to_collection"]}
+                )
+        membership = data.get("belongs_to_collection")
+        return membership if isinstance(membership, dict) else {}
+
+    async def get_collection(self, collection_id: int) -> dict:
+        """Cache public, localized TMDB data only. Access and sources vary by viewer."""
+        endpoint = f"collection/{collection_id}"
+        key = _collections.key(endpoint, {"language": self.language})
+        if data := _collections.get(key):
+            return data
+        data = await self._request(endpoint)
+        if (
+            not isinstance(data, dict)
+            or data.get("id") != collection_id
+            or not isinstance(data.get("parts"), list)
+        ):
+            return {}
+        if data["parts"]:
+            _collections.put(key, data)
+        return data
 
     async def get_show_credits(self, id: str):
         result = await self._request(endpoint=f"tv/{id}/aggregate_credits")

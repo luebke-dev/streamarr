@@ -1,7 +1,23 @@
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.schemas.media import MediaItemSummary
+
+
+def media_card_query():
+    """Project poster fields only. BrowseSources supplies the current availability."""
+    return select(
+        MediaItem.guid,
+        MediaItem.media_type,
+        MediaItem.title,
+        MediaItem.original_title,
+        MediaItem.poster_path,
+        MediaItem.backdrop_path,
+        MediaItem.release_date,
+        MediaItem.content_rating,
+        MediaItem.min_age,
+    )
 
 
 async def media_summaries(

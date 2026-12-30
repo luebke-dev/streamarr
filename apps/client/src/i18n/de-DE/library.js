@@ -622,6 +622,7 @@ export default {
     friends_watched_by: '{names} haben geschaut',
     friends_and_n_more: '{name} und {count} weitere',
     similar_to: 'Ähnlich zu {title}',
+    movie_collection: 'Filmreihe',
     trending_for_you: 'Trending für dich',
   },
   // List Page

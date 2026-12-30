@@ -23,6 +23,11 @@ export async function resolveMediaSelection(item) {
   return data.guid
 }
 
+export async function resolveMoviePart(parentGuid, tmdbId) {
+  const { data } = await api.post(`/api/media/${parentGuid}/collection/${tmdbId}/resolve`)
+  return data.guid
+}
+
 export async function getTrailerPlayback(guid, signal) {
   const { data } = await api.get(`/api/media/${guid}/trailers`, { signal })
   return data.playback
