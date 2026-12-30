@@ -684,21 +684,21 @@ class TestSearchLocal:
         db = MagicMock()
         svc = SearchService(db)
         with patch("streamarr.modules.search.services.search.elasticsearch_service") as mock_es:
-            mock_es.search_movies = AsyncMock(return_value={"hits": [], "total": 0})
+            mock_es.search_all = AsyncMock(return_value={"hits": [], "total": 0})
             req = _search_request("test", SearchType.MOVIES)
             result = await svc._search_local(req)
             assert result["source"] == "local"
-            mock_es.search_movies.assert_called_once()
+            mock_es.search_all.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_shows_search(self):
         db = MagicMock()
         svc = SearchService(db)
         with patch("streamarr.modules.search.services.search.elasticsearch_service") as mock_es:
-            mock_es.search_shows = AsyncMock(return_value={"hits": [], "total": 0})
+            mock_es.search_all = AsyncMock(return_value={"hits": [], "total": 0})
             req = _search_request("test", SearchType.SHOWS)
             result = await svc._search_local(req)
-            mock_es.search_shows.assert_called_once()
+            mock_es.search_all.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_all_search(self):
@@ -764,10 +764,16 @@ class TestSearchTopLevel:
         with (
             patch.object(svc, "_search_provider", new_callable=AsyncMock, side_effect=ConnectionError("fail")),
             patch.object(svc, "_search_local", new_callable=AsyncMock, return_value={"hits": [], "total": 0}) as mock_local,
+            patch(
+                "streamarr.modules.search.services.search.LocalSearchService.browse_local",
+                new_callable=AsyncMock,
+                return_value={"hits": [], "total": 0},
+            ) as mock_db,
         ):
             req = _search_request("test")
             result = await svc.search(req)
             mock_local.assert_called_once()
+            mock_db.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_unexpected_provider_error_does_not_fall_back(self):
@@ -789,10 +795,16 @@ class TestSearchTopLevel:
         with (
             patch.object(svc, "_search_provider", new_callable=AsyncMock, return_value={"hits": [], "total": 0}),
             patch.object(svc, "_search_local", new_callable=AsyncMock, return_value={"hits": [], "total": 0}) as mock_local,
+            patch(
+                "streamarr.modules.search.services.search.LocalSearchService.browse_local",
+                new_callable=AsyncMock,
+                return_value={"hits": [], "total": 0},
+            ) as mock_db,
         ):
             req = _search_request("test")
             await svc.search(req)
             mock_local.assert_called_once()
+            mock_db.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_provider_returns_none_falls_back(self):
@@ -801,10 +813,16 @@ class TestSearchTopLevel:
         with (
             patch.object(svc, "_search_provider", new_callable=AsyncMock, return_value=None),
             patch.object(svc, "_search_local", new_callable=AsyncMock, return_value={"hits": [], "total": 0}) as mock_local,
+            patch(
+                "streamarr.modules.search.services.search.LocalSearchService.browse_local",
+                new_callable=AsyncMock,
+                return_value={"hits": [], "total": 0},
+            ) as mock_db,
         ):
             req = _search_request("test")
             await svc.search(req)
             mock_local.assert_called_once()
+            mock_db.assert_awaited_once()
 
 
 # ============================================================================

@@ -16,6 +16,9 @@ _CANCELLABLE = {
     "reindex_all",
     "reindex_movies",
     "reindex_shows",
+    "reindex_games",
+    "reindex_music",
+    "reindex_books",
 }
 
 

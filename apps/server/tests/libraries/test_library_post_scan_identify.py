@@ -97,11 +97,14 @@ async def test_only_one_igdb_batch_per_game_scan(providers, expected):
     identify, refresh, index = AsyncMock(), AsyncMock(), AsyncMock()
     counts = await dispatch_post_scan(
         library,
-        LibraryReconcileResult(added=2, media_item_guids=["a", "b", "a"]),
+        LibraryReconcileResult(
+            added=2, media_item_guids=["a", "b", "a"], search_item_guids={"a", "b"}
+        ),
         PostScanEnqueuers(identify=identify, metadata=refresh, search_index=index),
     )
     assert counts["identify"] == identify.await_count == expected
     refresh.assert_not_awaited()
-    index.assert_not_awaited()
+    assert counts["search"] == 1
+    index.assert_awaited_once_with(["a", "b"])
     if expected:
         identify.assert_awaited_once_with(game_ids=["a", "b"])

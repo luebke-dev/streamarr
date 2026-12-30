@@ -2,7 +2,6 @@
 
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 from zipfile import ZipFile
@@ -14,7 +13,13 @@ from streamarr.infrastructure.search.elasticsearch import ElasticsearchService
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library_scanner import LibraryScanner
 from streamarr.modules.libraries.types.books import BookLibraryPlugin
-from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
+from streamarr.modules.media.models.genre import Genre
+from streamarr.modules.media.models.media import (
+    MediaExternalId,
+    MediaFile,
+    MediaItem,
+    MediaType,
+)
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 
 pytestmark = pytest.mark.usefixtures("media_runner")
@@ -128,37 +133,34 @@ async def test_split_audio_tracks_sorted_numerically(tmp_path):
     assert [file["name"] for file in entry["files"]] == ["1.mp3", "2.mp3", "10.mp3"]
 
 
-async def test_book_search_index_and_partial_failure(monkeypatch):
+async def test_book_search_index_and_partial_failure(monkeypatch, db_session):
     from streamarr.modules.search.services import search
 
-    book = SimpleNamespace(
-        guid=uuid4(),
+    book = MediaItem(
         title="Book",
-        description=None,
-        poster_path=None,
-        release_date=None,
-        genres=[SimpleNamespace(id=1, name="Fantasy")],
-        created_at=None,
-        updated_at=None,
-        external_ids=[SimpleNamespace(provider="openlibrary", external_id="OL1W")],
+        media_type=MediaType.BOOKS,
+        genres=[Genre(name="Fantasy")],
+        external_ids=[MediaExternalId(provider="openlibrary", external_id="OL1W")],
     )
+    db_session.add(book)
+    await db_session.commit()
     service = ElasticsearchService()
     service.client = AsyncMock()
     service.index_prefix = "demo"
-    assert await service.index_book(book)
+    assert await service.index_media_item(book)
     doc = service.client.index.await_args.kwargs["body"]
     service.client.bulk.return_value = {
         "items": [{"index": {"status": 201}}, {"index": {"status": 400}}]
     }
-    assert await service.bulk_index_books([book, book]) == {"success": 1, "failed": 1}
+    assert await service.bulk_index([book, book]) == {"success": 1, "failed": 1}
     assert service.client.bulk.await_args.kwargs["operations"][1] == doc
     service.client.search.return_value = {
         "hits": {"total": {"value": 1}, "hits": [{"_score": 1, "_source": doc.copy()}]}
     }
     monkeypatch.setattr(search, "elasticsearch_service", service)
     request = SearchRequest(query="Book", search_type=SearchType.BOOKS)
-    result = await search.SearchService(AsyncMock())._search_local(request)
-    assert service.client.search.await_args.kwargs["index"] == "demo_books"
+    result = await search.SearchService(db_session)._search_local(request)
+    assert service.client.search.await_args.kwargs["index"] == "demo_catalog_v1"
     (hit,) = result["hits"]
     assert hit["type"] == "books"
     assert hit["openlibrary_id"] == "OL1W"

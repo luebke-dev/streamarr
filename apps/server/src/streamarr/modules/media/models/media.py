@@ -85,8 +85,10 @@ class MediaType(str, Enum):  # noqa: UP042
     HOME_VIDEOS = "HOME_VIDEOS"
 
 
-# Only these catalog records have their own documents in the search index.
-INDEXED_MEDIA_TYPES = (MediaType.MOVIES, MediaType.SHOWS, MediaType.BOOKS)
+# Retired libraries remain readable in the database, outside the active catalog.
+INDEXED_MEDIA_TYPES = tuple(
+    kind for kind in MediaType if kind not in {MediaType.PHOTOS, MediaType.HOME_VIDEOS}
+)
 
 
 class AvailabilityStatus(StrEnum):

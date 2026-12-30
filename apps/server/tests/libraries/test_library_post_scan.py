@@ -45,7 +45,7 @@ async def test_post_scan_reuses_existing_pipelines_and_library_options():
     enqueuers.probe.assert_awaited_once_with("file-1")
     enqueuers.metadata.assert_awaited_once_with("item-1")
     enqueuers.subtitles.assert_awaited_once_with("item-1", ["de", "en"])
-    enqueuers.search_index.assert_awaited_once_with("item-1")
+    enqueuers.search_index.assert_awaited_once_with(["item-1"])
 
 
 @pytest.mark.asyncio
@@ -53,15 +53,28 @@ async def test_multiple_episodes_update_the_show_once_and_keep_episode_metadata_
     library = SimpleNamespace(type="SHOWS", settings={"options": {"metadata_providers": ["tmdb"]}})
     result = LibraryReconcileResult(
         media_item_guids=["episode-1", "episode-2"],
-        search_item_guids={"show-1"},
+        search_item_guids={"show-1", "season-1", "episode-1", "episode-2"},
     )
     index, metadata = AsyncMock(), AsyncMock()
     counts = await dispatch_post_scan(
         library, result, PostScanEnqueuers(search_index=index, metadata=metadata)
     )
     assert counts["search"] == 1
-    index.assert_awaited_once_with("show-1")
+    index.assert_awaited_once_with(["episode-1", "episode-2", "season-1", "show-1"])
     assert [call.args[0] for call in metadata.await_args_list] == ["episode-1", "episode-2"]
+
+
+@pytest.mark.asyncio
+async def test_game_scan_indexes_unique_ids_in_bounded_batches_without_igdb():
+    library = SimpleNamespace(type="GAMES", settings={"options": {"metadata_providers": []}})
+    guids = {f"game-{n}" for n in range(1001)}
+    result = LibraryReconcileResult(added=1001, search_item_guids=guids)
+    index = AsyncMock()
+    counts = await dispatch_post_scan(library, result, PostScanEnqueuers(search_index=index))
+    batches = [call.args[0] for call in index.await_args_list]
+    assert counts["search"] == 3
+    assert [len(batch) for batch in batches] == [500, 500, 1]
+    assert [guid for batch in batches for guid in batch] == sorted(guids)
 
 
 @pytest.mark.asyncio

@@ -48,7 +48,12 @@ async def search_local_content(
     Returns:
         SearchResponse: Search results from the local database.
     """
-    search_service = LocalSearchService(db, sources=sources)
+    # Layouts carry a ready-to-play inventory that must remain part of the SQL query.
+    search_service = (
+        search.SearchService(db)
+        if sources is None and search_request.query
+        else LocalSearchService(db, sources=sources)
+    )
     try:
         return await browse_visible(
             search_service, search_request, current_user, permissions

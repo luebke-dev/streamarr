@@ -68,7 +68,7 @@ def _make_hit(title="Test", score=5.0, has_highlight=False, has_id=True):
 
 
 def _make_movie_mock(**overrides):
-    movie = MagicMock()
+    movie = MagicMock(media_type="MOVIES", parent_guid=None)
     movie.guid = overrides.get("guid", uuid.uuid4())
     movie.title = overrides.get("title", "Test Movie")
     movie.original_title = overrides.get("original_title", "Test Movie")
@@ -86,7 +86,7 @@ def _make_movie_mock(**overrides):
 
 
 def _make_show_mock(**overrides):
-    show = MagicMock()
+    show = MagicMock(media_type="SHOWS", parent_guid=None)
     show.guid = overrides.get("guid", uuid.uuid4())
     show.title = overrides.get("title", "Test Show")
     show.original_title = overrides.get("original_title", "Test Show")
@@ -159,8 +159,10 @@ class TestElasticsearchLifecycle:
     @pytest.mark.asyncio
     async def test_close_with_client(self):
         svc = _make_es_service(with_client=True)
+        client = svc.client
         await svc.close()
-        svc.client.close.assert_awaited_once()
+        client.close.assert_awaited_once()
+        assert svc.client is None
 
     @pytest.mark.asyncio
     async def test_close_without_client(self):
@@ -169,31 +171,37 @@ class TestElasticsearchLifecycle:
 
 
 # ---------------------------------------------------------------------------
-# Elasticsearch: _create_indices
+# Elasticsearch: catalog mapping
 # ---------------------------------------------------------------------------
 
 
 class TestCreateIndices:
     @pytest.mark.asyncio
-    async def test_creates_both_indices(self):
+    async def test_creates_one_typed_catalog(self):
         svc = _make_es_service()
         svc.client.indices.exists = AsyncMock(return_value=False)
-        await svc._create_indices()
-        assert svc.client.indices.create.await_count == 3
+        await svc._ensure_catalog(svc.client)
+        svc.client.indices.create.assert_awaited_once()
+        assert svc.client.indices.create.await_args.kwargs["index"] == svc.catalog_index
 
     @pytest.mark.asyncio
     async def test_skips_existing_indices(self):
         svc = _make_es_service()
         svc.client.indices.exists = AsyncMock(return_value=True)
-        await svc._create_indices()
+        await svc._ensure_catalog(svc.client)
         svc.client.indices.create.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_create_indices_exception(self):
-        svc = _make_es_service()
-        svc.client.indices.exists = AsyncMock(side_effect=Exception("boom"))
-        # Should not raise, just log error
-        await svc._create_indices()
+    async def test_mapping_error_preserves_sql_fallback(self):
+        svc = ElasticsearchService()
+        client = AsyncMock()
+        client.ping.return_value = True
+        client.indices.exists.side_effect = TimeoutError("unavailable")
+        with patch("streamarr.infrastructure.search.elasticsearch.AsyncElasticsearch", return_value=client):
+            await svc.initialize()
+        assert svc.client is None
+        client.close.assert_awaited_once()
+        client.indices.create.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -216,42 +224,42 @@ class TestElasticsearchIndexing:
         ext2.external_id = "tt12345"
         movie = _make_movie_mock(genres=[genre], external_ids=[ext, ext2])
 
-        result = await svc.index_movie(movie)
+        result = await svc.index_media_item(movie)
         assert result is True
         svc.client.index.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_index_movie_no_client(self):
         svc = _make_es_service(with_client=False)
-        result = await svc.index_movie(_make_movie_mock())
+        result = await svc.index_media_item(_make_movie_mock())
         assert result is False
 
     @pytest.mark.asyncio
     async def test_index_movie_no_release_date(self):
         svc = _make_es_service()
         movie = _make_movie_mock(release_date=None, created_at=None, updated_at=None)
-        result = await svc.index_movie(movie)
+        result = await svc.index_media_item(movie)
         assert result is True
 
     @pytest.mark.asyncio
     async def test_index_movie_exception(self):
         svc = _make_es_service()
         svc.client.index = AsyncMock(side_effect=Exception("index failed"))
-        result = await svc.index_movie(_make_movie_mock())
+        result = await svc.index_media_item(_make_movie_mock())
         assert result is False
 
     @pytest.mark.asyncio
     async def test_index_show_success(self):
         svc = _make_es_service()
         show = _make_show_mock()
-        result = await svc.index_show(show)
+        result = await svc.index_media_item(show)
         assert result is True
         svc.client.index.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_index_show_no_client(self):
         svc = _make_es_service(with_client=False)
-        result = await svc.index_show(_make_show_mock())
+        result = await svc.index_media_item(_make_show_mock())
         assert result is False
 
     @pytest.mark.asyncio
@@ -261,14 +269,14 @@ class TestElasticsearchIndexing:
             first_air_date=None, last_air_date=None,
             created_at=None, updated_at=None,
         )
-        result = await svc.index_show(show)
+        result = await svc.index_media_item(show)
         assert result is True
 
     @pytest.mark.asyncio
     async def test_index_show_exception(self):
         svc = _make_es_service()
         svc.client.index = AsyncMock(side_effect=Exception("index failed"))
-        result = await svc.index_show(_make_show_mock())
+        result = await svc.index_media_item(_make_show_mock())
         assert result is False
 
 
@@ -286,7 +294,7 @@ class TestElasticsearchSearch:
             return_value=_make_search_response([hit], total=1)
         )
         req = SearchRequest(query="Inception", search_type=SearchType.MOVIES)
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["total"] == 1
         assert len(result["hits"]) == 1
         assert result["hits"][0]["guid"] is not None
@@ -296,7 +304,7 @@ class TestElasticsearchSearch:
     async def test_search_movies_no_client(self):
         svc = _make_es_service(with_client=False)
         req = SearchRequest(query="Test", search_type=SearchType.MOVIES)
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["total"] == 0
         assert result["hits"] == []
         assert result["took"] == 0
@@ -308,7 +316,7 @@ class TestElasticsearchSearch:
             return_value=_make_search_response([], total=0)
         )
         req = SearchRequest(query="Incpetion", search_type=SearchType.MOVIES, fuzzy=True)
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["total"] == 0
 
     @pytest.mark.asyncio
@@ -321,7 +329,7 @@ class TestElasticsearchSearch:
             query="Test", search_type=SearchType.MOVIES,
             genres=["Action", "Drama"],
         )
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["total"] == 0
         # Verify query was sent to ES
         call_args = svc.client.search.call_args
@@ -338,7 +346,7 @@ class TestElasticsearchSearch:
             query="Test", search_type=SearchType.MOVIES,
             year_from=2000, year_to=2020,
         )
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result is not None
 
     @pytest.mark.asyncio
@@ -352,7 +360,7 @@ class TestElasticsearchSearch:
             query="Test", search_type=SearchType.MOVIES,
             sort_by=SearchSortBy.TITLE, sort_order=SortOrder.ASC,
         )
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result is not None
 
     @pytest.mark.asyncio
@@ -366,7 +374,7 @@ class TestElasticsearchSearch:
             query="Test", search_type=SearchType.MOVIES,
             sort_by=SearchSortBy.RELEASE_DATE,
         )
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result is not None
 
     @pytest.mark.asyncio
@@ -374,7 +382,7 @@ class TestElasticsearchSearch:
         svc = _make_es_service()
         svc.client.search = AsyncMock(side_effect=Exception("search failed"))
         req = SearchRequest(query="Test", search_type=SearchType.MOVIES)
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["total"] == 0
         assert result["hits"] == []
 
@@ -386,14 +394,14 @@ class TestElasticsearchSearch:
             return_value=_make_search_response([hit], total=1)
         )
         req = SearchRequest(query="Breaking", search_type=SearchType.SHOWS)
-        result = await svc.search_shows(req)
+        result = await svc.search_all(req)
         assert result["total"] == 1
 
     @pytest.mark.asyncio
     async def test_search_shows_no_client(self):
         svc = _make_es_service(with_client=False)
         req = SearchRequest(query="Test", search_type=SearchType.SHOWS)
-        result = await svc.search_shows(req)
+        result = await svc.search_all(req)
         assert result["total"] == 0
 
     @pytest.mark.asyncio
@@ -406,7 +414,7 @@ class TestElasticsearchSearch:
             query="Brekking", search_type=SearchType.SHOWS,
             fuzzy=True, genres=["Crime"], year_from=2008,
         )
-        result = await svc.search_shows(req)
+        result = await svc.search_all(req)
         assert result is not None
 
     @pytest.mark.asyncio
@@ -414,7 +422,7 @@ class TestElasticsearchSearch:
         svc = _make_es_service()
         svc.client.search = AsyncMock(side_effect=Exception("search failed"))
         req = SearchRequest(query="Test", search_type=SearchType.SHOWS)
-        result = await svc.search_shows(req)
+        result = await svc.search_all(req)
         assert result["total"] == 0
 
     @pytest.mark.asyncio
@@ -425,27 +433,31 @@ class TestElasticsearchSearch:
         assert result["total"] == 0
 
     @pytest.mark.asyncio
-    async def test_search_all_delegates_to_movies(self):
+    async def test_search_all_limits_to_movies(self):
         svc = _make_es_service()
         svc.client.search = AsyncMock(
             return_value=_make_search_response([], total=0)
         )
         req = SearchRequest(query="Test", search_type=SearchType.MOVIES)
         result = await svc.search_all(req)
-        assert result is not None
+        assert result["total"] == 0
+        terms = svc.client.search.await_args.kwargs["body"]["query"]["bool"]["filter"][0]
+        assert set(terms["terms"]["media_type"]) == {"MOVIES"}
 
     @pytest.mark.asyncio
-    async def test_search_all_delegates_to_shows(self):
+    async def test_search_all_limits_to_shows(self):
         svc = _make_es_service()
         svc.client.search = AsyncMock(
             return_value=_make_search_response([], total=0)
         )
         req = SearchRequest(query="Test", search_type=SearchType.SHOWS)
         result = await svc.search_all(req)
-        assert result is not None
+        assert result["total"] == 0
+        terms = svc.client.search.await_args.kwargs["body"]["query"]["bool"]["filter"][0]
+        assert set(terms["terms"]["media_type"]) == {"SHOWS", "SEASONS", "EPISODES"}
 
     @pytest.mark.asyncio
-    async def test_search_all_multi_index(self):
+    async def test_search_all_categories(self):
         svc = _make_es_service()
         hit1 = _make_hit("Movie", score=8.0, has_highlight=True)
         hit2 = _make_hit("Show", score=7.0)
@@ -518,7 +530,7 @@ class TestElasticsearchSearch:
             query="Test", search_type=SearchType.SHOWS,
             sort_by=SearchSortBy.RELEASE_DATE,
         )
-        result = await svc.search_shows(req)
+        result = await svc.search_all(req)
         assert result is not None
 
     @pytest.mark.asyncio
@@ -529,7 +541,7 @@ class TestElasticsearchSearch:
             return_value=_make_search_response([hit], total=1)
         )
         req = SearchRequest(query="Movie", search_type=SearchType.MOVIES)
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["total"] == 1
         assert "guid" not in result["hits"][0]
 
@@ -543,7 +555,7 @@ class TestElasticsearchSearch:
             query="Test", search_type=SearchType.MOVIES,
             page=3, per_page=10,
         )
-        result = await svc.search_movies(req)
+        result = await svc.search_all(req)
         assert result["page"] == 3
         assert result["per_page"] == 10
         assert result["total_pages"] == 5
@@ -558,14 +570,14 @@ class TestElasticsearchDelete:
     @pytest.mark.asyncio
     async def test_delete_movie_success(self):
         svc = _make_es_service()
-        result = await svc.delete_movie(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "MOVIES")
         assert result is True
         svc.client.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_delete_movie_no_client(self):
         svc = _make_es_service(with_client=False)
-        result = await svc.delete_movie(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "MOVIES")
         assert result is False
 
     @pytest.mark.asyncio
@@ -576,26 +588,26 @@ class TestElasticsearchDelete:
         svc.client.delete = AsyncMock(
             side_effect=NotFoundError(404, "not found", {})
         )
-        result = await svc.delete_movie(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "MOVIES")
         assert result is True  # Not found is considered OK
 
     @pytest.mark.asyncio
     async def test_delete_movie_exception(self):
         svc = _make_es_service()
         svc.client.delete = AsyncMock(side_effect=Exception("error"))
-        result = await svc.delete_movie(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "MOVIES")
         assert result is False
 
     @pytest.mark.asyncio
     async def test_delete_show_success(self):
         svc = _make_es_service()
-        result = await svc.delete_show(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "SHOWS")
         assert result is True
 
     @pytest.mark.asyncio
     async def test_delete_show_no_client(self):
         svc = _make_es_service(with_client=False)
-        result = await svc.delete_show(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "SHOWS")
         assert result is False
 
     @pytest.mark.asyncio
@@ -606,14 +618,14 @@ class TestElasticsearchDelete:
         svc.client.delete = AsyncMock(
             side_effect=NotFoundError(404, "not found", {})
         )
-        result = await svc.delete_show(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "SHOWS")
         assert result is True
 
     @pytest.mark.asyncio
     async def test_delete_show_exception(self):
         svc = _make_es_service()
         svc.client.delete = AsyncMock(side_effect=Exception("error"))
-        result = await svc.delete_show(uuid.uuid4())
+        result = await svc.delete_media_item(uuid.uuid4(), "SHOWS")
         assert result is False
 
 
@@ -636,7 +648,7 @@ class TestElasticsearchBulkIndex:
                 ]
             }
         )
-        result = await svc.bulk_index_movies(movies)
+        result = await svc.bulk_index(movies)
         assert result["success"] == 3
         assert result["failed"] == 0
 
@@ -652,20 +664,20 @@ class TestElasticsearchBulkIndex:
                 ]
             }
         )
-        result = await svc.bulk_index_movies(movies)
+        result = await svc.bulk_index(movies)
         assert result["success"] == 1
         assert result["failed"] == 1
 
     @pytest.mark.asyncio
     async def test_bulk_index_movies_no_client(self):
         svc = _make_es_service(with_client=False)
-        result = await svc.bulk_index_movies([_make_movie_mock()])
+        result = await svc.bulk_index([_make_movie_mock()])
         assert result == {"success": 0, "failed": 0}
 
     @pytest.mark.asyncio
     async def test_bulk_index_movies_empty_list(self):
         svc = _make_es_service()
-        result = await svc.bulk_index_movies([])
+        result = await svc.bulk_index([])
         assert result == {"success": 0, "failed": 0}
 
     @pytest.mark.asyncio
@@ -673,7 +685,7 @@ class TestElasticsearchBulkIndex:
         svc = _make_es_service()
         svc.client.bulk = AsyncMock(side_effect=Exception("bulk failed"))
         movies = [_make_movie_mock()]
-        result = await svc.bulk_index_movies(movies)
+        result = await svc.bulk_index(movies)
         assert result["success"] == 0
         assert result["failed"] == 1
 
@@ -689,20 +701,20 @@ class TestElasticsearchBulkIndex:
                 ]
             }
         )
-        result = await svc.bulk_index_shows(shows)
+        result = await svc.bulk_index(shows)
         assert result["success"] == 2
         assert result["failed"] == 0
 
     @pytest.mark.asyncio
     async def test_bulk_index_shows_no_client(self):
         svc = _make_es_service(with_client=False)
-        result = await svc.bulk_index_shows([_make_show_mock()])
+        result = await svc.bulk_index([_make_show_mock()])
         assert result == {"success": 0, "failed": 0}
 
     @pytest.mark.asyncio
     async def test_bulk_index_shows_empty_list(self):
         svc = _make_es_service()
-        result = await svc.bulk_index_shows([])
+        result = await svc.bulk_index([])
         assert result == {"success": 0, "failed": 0}
 
     @pytest.mark.asyncio
@@ -710,7 +722,7 @@ class TestElasticsearchBulkIndex:
         svc = _make_es_service()
         svc.client.bulk = AsyncMock(side_effect=Exception("bulk failed"))
         shows = [_make_show_mock()]
-        result = await svc.bulk_index_shows(shows)
+        result = await svc.bulk_index(shows)
         assert result["success"] == 0
         assert result["failed"] == 1
 
@@ -723,7 +735,7 @@ class TestElasticsearchBulkIndex:
         svc.client.bulk = AsyncMock(
             return_value={"items": [{"index": {"status": 201}}]}
         )
-        result = await svc.bulk_index_movies([movie])
+        result = await svc.bulk_index([movie])
         assert result["success"] == 1
 
 
@@ -1178,10 +1190,13 @@ class TestSearchServiceMainSearch:
             "total_pages": 0, "query": "Movie", "search_type": SearchType.MOVIES,
         }
         svc._search_local = AsyncMock(return_value=local_result)
+        browse = AsyncMock(return_value=local_result)
 
         req = SearchRequest(query="Movie", search_type=SearchType.MOVIES)
-        result = await svc.search(req)
+        with patch("streamarr.modules.search.services.search.LocalSearchService.browse_local", browse):
+            assert await svc.search(req) == local_result
         svc._search_local.assert_awaited_once()
+        browse.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_search_provider_exception_falls_back(self):
@@ -1192,10 +1207,13 @@ class TestSearchServiceMainSearch:
             "total_pages": 0, "query": "Movie", "search_type": SearchType.MOVIES,
         }
         svc._search_local = AsyncMock(return_value=local_result)
+        browse = AsyncMock(return_value=local_result)
 
         req = SearchRequest(query="Movie", search_type=SearchType.MOVIES)
-        result = await svc.search(req)
+        with patch("streamarr.modules.search.services.search.LocalSearchService.browse_local", browse):
+            assert await svc.search(req) == local_result
         svc._search_local.assert_awaited_once()
+        browse.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_search_provider_empty_hits(self):
@@ -1206,10 +1224,13 @@ class TestSearchServiceMainSearch:
             "total_pages": 0, "query": "Test", "search_type": SearchType.ALL,
         }
         svc._search_local = AsyncMock(return_value=local_result)
+        browse = AsyncMock(return_value=local_result)
 
         req = SearchRequest(query="Test", search_type=SearchType.ALL)
-        result = await svc.search(req)
+        with patch("streamarr.modules.search.services.search.LocalSearchService.browse_local", browse):
+            assert await svc.search(req) == local_result
         svc._search_local.assert_awaited_once()
+        browse.assert_awaited_once()
 
 
 class TestSearchServiceSearchLocal:
@@ -1217,7 +1238,7 @@ class TestSearchServiceSearchLocal:
     async def test_search_local_movies(self):
         svc = _make_search_service()
         mock_es = AsyncMock()
-        mock_es.search_movies = AsyncMock(
+        mock_es.search_all = AsyncMock(
             return_value={"hits": [], "total": 0}
         )
         with patch("streamarr.modules.search.services.search.elasticsearch_service", mock_es):
@@ -1230,7 +1251,7 @@ class TestSearchServiceSearchLocal:
     async def test_search_local_shows(self):
         svc = _make_search_service()
         mock_es = AsyncMock()
-        mock_es.search_shows = AsyncMock(
+        mock_es.search_all = AsyncMock(
             return_value={"hits": [], "total": 0}
         )
         with patch("streamarr.modules.search.services.search.elasticsearch_service", mock_es):

@@ -133,10 +133,11 @@ class TestIngestPersistsPlatforms:
         second = await scanner.reconcile(library, discovered)
 
         assert first.added == 4
-        assert not first.search_item_guids
+        assert first.search_item_guids == set(first.media_item_guids)
         assert second.added == 0
         assert second.updated == 0
         assert not second.media_item_guids
+        assert not second.search_item_guids
         # No duplicate association rows on a re-scan.
         assert await _platforms_of(db_session, "Super Mario 64") == {"Nintendo 64"}
 

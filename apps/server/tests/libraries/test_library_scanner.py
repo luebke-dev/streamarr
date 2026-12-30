@@ -50,8 +50,9 @@ async def test_rescan_only_probes_changed_video_files(db_session, tmp_path, plug
     first = await scan()
     row = (await db_session.scalars(select(MediaFile))).one()
     assert first.probe_file_guids == [str(row.guid)]
-    index_target = await db_session.scalar(select(MediaItem.guid).where(MediaItem.media_type == kind))
-    assert first.search_item_guids == {str(index_target)}
+    targets = await db_session.scalars(select(MediaItem.guid))
+    assert first.search_item_guids == {str(guid) for guid in targets}
+    assert len(first.search_item_guids) == (3 if kind == "SHOWS" else 1)
     row.probe_data = '{"streams": []}'
     await db_session.commit()
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from itertools import batched
 
 from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.infrastructure.search.catalog import INDEX_BATCH_SIZE
 from streamarr.modules.libraries.services.library_paths import (
     library_processing_options,
 )
@@ -61,8 +63,8 @@ async def dispatch_post_scan(
             counts["identify"] = 1
 
     if enqueuers.search_index:
-        for item_guid in sorted(result.search_item_guids):
-            await enqueuers.search_index(item_guid)
+        for batch in batched(sorted(result.search_item_guids), INDEX_BATCH_SIZE, strict=False):
+            await enqueuers.search_index(list(batch))
             counts["search"] += 1
 
     for item_guid in changed:

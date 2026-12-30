@@ -127,7 +127,7 @@ AVAILABLE_TASKS: list[TaskInfo] = [
     TaskInfo(
         id="reindex_all",
         name="Reindex All Media (Elasticsearch)",
-        description="Reindex all movies and shows in Elasticsearch to update the search index.",
+        description="Reindex movies, series, music, games, books and audiobooks, including individual episodes, tracks and chapters.",
         category="search",
     ),
     TaskInfo(
@@ -139,7 +139,25 @@ AVAILABLE_TASKS: list[TaskInfo] = [
     TaskInfo(
         id="reindex_shows",
         name="Reindex Shows (Elasticsearch)",
-        description="Reindex all TV shows in Elasticsearch.",
+        description="Reindex all series, seasons and episodes in Elasticsearch.",
+        category="search",
+    ),
+    TaskInfo(
+        id="reindex_games",
+        name="Reindex Games (Elasticsearch)",
+        description="Reindex games and alternate titles in Elasticsearch.",
+        category="search",
+    ),
+    TaskInfo(
+        id="reindex_music",
+        name="Reindex Music (Elasticsearch)",
+        description="Reindex artists, albums and tracks in Elasticsearch.",
+        category="search",
+    ),
+    TaskInfo(
+        id="reindex_books",
+        name="Reindex Books and Audiobooks (Elasticsearch)",
+        description="Reindex authors, books and audiobook chapters in Elasticsearch.",
         category="search",
     ),
     TaskInfo(

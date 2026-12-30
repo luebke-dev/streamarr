@@ -22,6 +22,7 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.services.media_access import (
     catalog_limit,
     require_library_access,
@@ -33,7 +34,6 @@ from streamarr.modules.search.schemas.search import (
 )
 from streamarr.modules.search.services import local_queries, search
 from streamarr.modules.search.services.local_queries import SEARCH_TYPE_TO_LIBRARY
-from streamarr.modules.search.services.local_search import music_subtype
 
 router = APIRouter()
 
@@ -87,12 +87,10 @@ async def search_all_content(
 ) -> dict[str, Any] | StreamingResponse:
     """Search active catalogs or browse the local library. Interactive clients can opt into a preview."""
     query = (search_request.query or "").strip()
-    category = (search_request.media_type or "").upper()
-    if search_request.search_type == SearchType.ALL and (
-        category == "MUSIC" or music_subtype(category)
-    ):
+    category = (category_for(search_request.media_type) or "").lower()
+    if category in SearchType and search_request.search_type == SearchType.ALL:
         search_request = search_request.model_copy(
-            update={"search_type": SearchType.MUSIC}
+            update={"search_type": SearchType(category)}
         )
 
     # Provider data has no trustworthy age rating. Finish every permission check

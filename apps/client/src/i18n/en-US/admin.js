@@ -385,11 +385,18 @@ export default {
     cleanup_storage_desc:
       'Run a full storage cleanup: temp files, old download records, orphaned media files, and duplicates.',
     reindex_all_name: 'Reindex All Media (Elasticsearch)',
-    reindex_all_desc: 'Reindex all movies and shows in Elasticsearch to update the search index.',
+    reindex_all_desc:
+      'Reindex movies, series, music, games, books and audiobooks, including individual episodes, tracks and chapters.',
     reindex_movies_name: 'Reindex Movies (Elasticsearch)',
     reindex_movies_desc: 'Reindex all movies in Elasticsearch.',
     reindex_shows_name: 'Reindex Shows (Elasticsearch)',
-    reindex_shows_desc: 'Reindex all TV shows in Elasticsearch.',
+    reindex_shows_desc: 'Reindex all series, seasons and episodes in Elasticsearch.',
+    reindex_games_name: 'Reindex Games (Elasticsearch)',
+    reindex_games_desc: 'Reindex games and alternate titles in Elasticsearch.',
+    reindex_music_name: 'Reindex Music (Elasticsearch)',
+    reindex_music_desc: 'Reindex artists, albums and tracks in Elasticsearch.',
+    reindex_books_name: 'Reindex Books and Audiobooks (Elasticsearch)',
+    reindex_books_desc: 'Reindex authors, books and audiobook chapters in Elasticsearch.',
   },
   adminBanners: {
     empty: 'No banners yet',

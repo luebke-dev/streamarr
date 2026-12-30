@@ -455,7 +455,7 @@ class LibraryScanner:
             result.media_item_guids.append(str(item.guid))
         current: MediaItem | None = item
         while current:
-            # Keep metadata work on the episode, but index the show once per scan.
+            # Keep metadata work on the item and collect each ancestor once per scan.
             if changed or current.availability_status != AvailabilityStatus.AVAILABLE:
                 result.request_index(current)
             current.availability_status = AvailabilityStatus.AVAILABLE

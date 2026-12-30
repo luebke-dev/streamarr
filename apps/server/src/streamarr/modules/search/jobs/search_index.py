@@ -2,7 +2,7 @@
 
 Keeps the search index aligned with Postgres without a manual full reindex:
 
-* ``reindex_media_item`` — re-index one item after a create/update. Enqueued
+* ``reindex_media_item`` — re-index one item or a batch from a scan. Enqueued
   best-effort from ``MediaService`` so a missing broker never fails a DB write.
 * ``remove_media_item_from_index`` — drop one item from the index after a
   delete (the media type is carried along because the row is already gone).
@@ -19,13 +19,10 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
-from streamarr.modules.media.models.media import INDEXED_MEDIA_TYPES, MediaItem
+from streamarr.modules.search.services.reindex import catalog_pages
 
 logger = logging.getLogger(__name__)
 
@@ -44,25 +41,16 @@ async def _ensure_client() -> bool:
     return elasticsearch_service.client is not None
 
 
-async def reindex_media_item_impl(media_item_guid: str) -> None:
-    """Re-index a single media item after a create/update."""
+async def reindex_media_item_impl(media_item_guid: str | list[str]) -> None:
     if not await _ensure_client():
         return
+    ids = [media_item_guid] if isinstance(media_item_guid, str) else media_item_guid
     async with sessionmanager.session() as db:
-        result = await db.execute(
-            select(MediaItem)
-            .where(MediaItem.guid == uuid.UUID(media_item_guid))
-            .options(
-                selectinload(MediaItem.genres),
-                selectinload(MediaItem.external_ids),
-            )
-        )
-        item = result.scalars().first()
-        if item is None:
-            # Deleted between enqueue and execution; the delete task owns removal.
-            logger.debug("Skip reindex for missing media item %s", media_item_guid)
-            return
-        await elasticsearch_service.index_media_item(item)
+        async for rows in catalog_pages(db, guids=[uuid.UUID(value) for value in ids]):
+            if len(rows) == 1:
+                await elasticsearch_service.index_media_item(rows[0])
+            else:
+                await elasticsearch_service.bulk_index(rows)
 
 
 async def remove_media_item_from_index_impl(
@@ -79,35 +67,25 @@ async def remove_media_item_from_index_impl(
 async def reindex_recent_media_impl(
     window_minutes: int = _DELTA_WINDOW_MINUTES,
 ) -> dict:
-    """Re-index every indexable top-level item updated within the window."""
+    """Reindex recently changed documents, including children, in bounded batches."""
     if not await _ensure_client():
         return {"skipped": "es_unavailable"}
     cutoff = datetime.now(UTC) - timedelta(minutes=window_minutes)
     reindexed = 0
+    failed = 0
     async with sessionmanager.session() as db:
-        result = await db.execute(
-            select(MediaItem)
-            .where(
-                MediaItem.media_type.in_(INDEXED_MEDIA_TYPES),
-                MediaItem.parent_guid.is_(None),
-                MediaItem.updated_at >= cutoff,
-            )
-            .options(
-                selectinload(MediaItem.genres),
-                selectinload(MediaItem.external_ids),
-            )
-        )
-        for item in result.scalars().all():
-            if await elasticsearch_service.index_media_item(item):
-                reindexed += 1
-    if reindexed:
-        logger.info("Delta reindex: %d item(s) synced to Elasticsearch", reindexed)
-    return {"reindexed": reindexed}
+        async for rows in catalog_pages(db, updated_since=cutoff):
+            counts = await elasticsearch_service.bulk_index(rows)
+            reindexed += counts["success"]
+            failed += counts["failed"]
+    if reindexed or failed:
+        logger.info("Delta reindex: %d indexed, %d failed", reindexed, failed)
+    return {"reindexed": reindexed, "failed": failed}
 
 
 @broker.task(task_name="streamarr.workers.search_index_worker:reindex_media_item")
-async def reindex_media_item(media_item_guid: str) -> None:
-    """Re-index one media item (enqueued after a create/update)."""
+async def reindex_media_item(media_item_guid: str | list[str]) -> None:
+    """Re-index one changed item or a batch of scan results."""
     await reindex_media_item_impl(media_item_guid)
 
 

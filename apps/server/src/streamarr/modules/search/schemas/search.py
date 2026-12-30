@@ -214,6 +214,7 @@ class SearchHit(BaseSchema):
     release_mbid: uuid.UUID | None = None
     openlibrary_id: str | None = None
     type: SearchType = Field(..., description="Item type")
+    media_type: str | None = Field(default=None, description="Exact local catalog type")
     music_type: str | None = Field(default=None, description="artist, album or track")
     score: float = Field(..., description="Relevance score")
 

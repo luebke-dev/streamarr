@@ -60,8 +60,11 @@ async def service() -> ElasticsearchService:
 class TestLifecycle:
     @pytest.mark.asyncio
     async def test_close(self, service: ElasticsearchService):
+        client = service.client
         await service.close()
-        service.client.close.assert_awaited_once()
+        await service.close()
+        client.close.assert_awaited_once()
+        assert service.client is None
 
     @pytest.mark.asyncio
     async def test_close_no_client(self):
@@ -77,7 +80,7 @@ class TestLifecycle:
 class TestIndexing:
     @pytest.mark.asyncio
     async def test_index_movie(self, service: ElasticsearchService):
-        movie = MagicMock()
+        movie = MagicMock(media_type="MOVIES", parent_guid=None)
         movie.guid = uuid.uuid4()
         movie.title = "Inception"
         movie.original_title = "Inception"
@@ -92,7 +95,7 @@ class TestIndexing:
         movie.created_at = datetime.now(UTC)
         movie.updated_at = datetime.now(UTC)
 
-        result = await service.index_movie(movie)
+        result = await service.index_media_item(movie)
         assert result is True
         service.client.index.assert_awaited_once()
 
@@ -100,13 +103,13 @@ class TestIndexing:
     async def test_index_movie_no_client(self):
         svc = ElasticsearchService()
         svc.client = None
-        movie = MagicMock()
-        result = await svc.index_movie(movie)
+        movie = MagicMock(media_type="MOVIES", parent_guid=None)
+        result = await svc.index_media_item(movie)
         assert result is False
 
     @pytest.mark.asyncio
     async def test_index_show(self, service: ElasticsearchService):
-        show = MagicMock()
+        show = MagicMock(media_type="SHOWS", parent_guid=None)
         show.guid = uuid.uuid4()
         show.title = "Breaking Bad"
         show.original_title = "Breaking Bad"
@@ -122,7 +125,7 @@ class TestIndexing:
         show.created_at = datetime.now(UTC)
         show.updated_at = datetime.now(UTC)
 
-        result = await service.index_show(show)
+        result = await service.index_media_item(show)
         assert result is True
         service.client.index.assert_awaited_once()
 
@@ -137,7 +140,7 @@ class TestSearch:
         from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 
         request = SearchRequest(query="Test", search_type=SearchType.MOVIES)
-        results = await service.search_movies(request)
+        results = await service.search_all(request)
         assert results is not None
         service.client.search.assert_awaited_once()
 
@@ -146,7 +149,7 @@ class TestSearch:
         from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 
         request = SearchRequest(query="Breaking", search_type=SearchType.SHOWS)
-        results = await service.search_shows(request)
+        results = await service.search_all(request)
         assert results is not None
         service.client.search.assert_awaited_once()
 
@@ -157,7 +160,7 @@ class TestSearch:
         from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 
         request = SearchRequest(query="Test", search_type=SearchType.MOVIES)
-        results = await svc.search_movies(request)
+        results = await svc.search_all(request)
         assert isinstance(results, dict)
         assert results["hits"] == []
         assert results["total"] == 0

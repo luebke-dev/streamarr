@@ -5,8 +5,10 @@ import math
 import uuid
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.search.catalog import catalog_kinds
 from streamarr.integrations.musicbrainz.provider import valid_mbid
 from streamarr.modules.artwork.services.paths import card_logo_fields
 from streamarr.modules.gaming.services.game_editions import GameEditions, game_editions
@@ -21,7 +23,12 @@ from streamarr.modules.libraries.services.library import (
 )
 from streamarr.modules.libraries.services.library_filters import MediaFilters
 from streamarr.modules.libraries.types.categories import category_for
-from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
+from streamarr.modules.media.models.media import (
+    INDEXED_MEDIA_TYPES,
+    AvailabilityStatus,
+    MediaItem,
+    MediaType,
+)
 from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
 from streamarr.modules.music.services.catalog import KINDS, PROVIDERS
@@ -51,6 +58,52 @@ class LocalSearchService:
         self.db = db
         self.sources = sources
         self._library_service = LibraryService(db)
+
+    async def index_cards(
+        self,
+        request: SearchRequest,
+        candidates: list[dict],
+        allowed_libraries: list[str] | None,
+    ) -> list[dict]:
+        """Only return cards still present in the requested, permitted libraries."""
+        kinds = catalog_kinds(request, allowed_libraries)
+        ranked: dict[uuid.UUID, dict] = {}
+        for candidate in candidates:
+            try:
+                guid = uuid.UUID(str(candidate["guid"]))
+            except (KeyError, ValueError):
+                continue
+            ranked.setdefault(guid, candidate)
+        if not ranked or not kinds:
+            return []
+        groups = GameEditions()
+        if MediaType.GAMES in kinds and any(
+            hit.get("type") == "games" for hit in ranked.values()
+        ):
+            groups = await game_editions(self.db, None)
+            resolved: dict[uuid.UUID, dict] = {}
+            for guid, hit in ranked.items():
+                family = groups.by_guid.get(guid)
+                resolved.setdefault(family.editions[0].guid if family else guid, hit)
+            ranked = resolved
+        rows = await self.db.scalars(
+            select(MediaItem)
+            .where(MediaItem.guid.in_(list(ranked)), MediaItem.media_type.in_(kinds))
+            .options(*MEDIA_ITEM_SEARCH_LOAD_OPTIONS)
+        )
+        by_id = {item.guid: item for item in rows}
+        hits = []
+        for guid, candidate in ranked.items():
+            item = by_id.get(guid)
+            if item is None:
+                continue
+            card = self._to_search_hit(item)
+            if card["type"] != candidate.get("type"):
+                continue
+            groups.label(guid, card)
+            card["score"] = candidate["score"]
+            hits.append(card)
+        return hits
 
     async def _group_games(
         self, filters: MediaFilters, sources: BrowseSources | None, with_facets: bool
@@ -127,6 +180,9 @@ class LocalSearchService:
         offset = (request.page - 1) * request.per_page
         media_type_enum = await self._resolve_media_type(request)
         allowed_media_types = self._allowed_media_types(allowed_libraries)
+        if request.media_type and not catalog_kinds(request):
+            # A conflicting or unknown subtype must never broaden a DB fallback.
+            allowed_media_types = []
         order_by, order_desc = self._order_by(request)
 
         filter_kwargs = self.catalog_filters(
@@ -247,17 +303,11 @@ class LocalSearchService:
     def _media_type_from_string(media_type: str | None) -> MediaType | None:
         if not media_type:
             return None
-        type_map = {
-            "MOVIES": MediaType.MOVIES,
-            "SHOWS": MediaType.SHOWS,
-            "GAMES": MediaType.GAMES,
-            # Browsing is top-level only, and an album hangs below its artist —
-            # mapping MUSIC to ALBUMS therefore always matched zero rows.
-            "MUSIC": MediaType.ARTISTS,
-            **{kind.value: kind for kind in MUSIC_KINDS},
-            "BOOKS": MediaType.BOOKS,
-        }
-        return type_map.get(media_type.upper())
+        name = media_type.strip().upper()
+        if name == "MUSIC":
+            return MediaType.ARTISTS
+        kind = MediaType.__members__.get(name)
+        return kind if kind in INDEXED_MEDIA_TYPES else None
 
     @staticmethod
     def _allowed_media_types(
@@ -301,7 +351,11 @@ class LocalSearchService:
         max_age: CatalogLimit,
         allowed_media_types: list[MediaType] | None,
     ) -> MediaFilters:
-        explicit_music = music_subtype(request.media_type) is not None
+        explicit_subtype = bool(
+            request.media_type
+            and media_type_enum
+            and category_for(media_type_enum) != request.media_type.strip().upper()
+        )
         # A collection may explicitly contain an episode, album or track.
         # Expand the selected tab without including unlisted siblings.
         missing = request.availability == "missing_favorites"
@@ -309,10 +363,12 @@ class LocalSearchService:
             request.list_guid or request.for_you or request.is_favorite or missing
         )
         include_music = not request.has_trailer and bool(
-            (request.query or "").strip() or collection or explicit_music
+            (request.query or "").strip()
+            or collection
+            or music_subtype(request.media_type)
         )
         kinds: MediaType | tuple[MediaType, ...] | None = media_type_enum
-        if collection and media_type_enum and not explicit_music:
+        if collection and media_type_enum and not explicit_subtype:
             kinds = tuple(
                 media_types_for_library(
                     category_for(media_type_enum) or media_type_enum.value
@@ -321,7 +377,7 @@ class LocalSearchService:
         elif (
             include_music
             and media_type_enum == MediaType.ARTISTS
-            and not explicit_music
+            and not explicit_subtype
         ):
             kinds = tuple(MUSIC_KINDS)
         return {
@@ -335,7 +391,9 @@ class LocalSearchService:
             "platform_id": request.platform_id,
             "platform_ids": request.platform_ids,
             "exclude_platform_ids": request.exclude_platform_ids,
-            "top_level_only": not collection,
+            "top_level_only": not (
+                collection or explicit_subtype or media_type_enum == MediaType.BOOKS
+            ),
             "allowed_media_types": allowed_media_types,
             "availability": request.availability,
             "has_poster": request.has_poster,
@@ -385,11 +443,20 @@ class LocalSearchService:
             "id": str(item.guid),
             "tmdb_id": tmdb_id,
             "igdb_id": igdb_id,
+            "openlibrary_id": next(
+                (
+                    ext.external_id
+                    for ext in item.external_ids
+                    if ext.provider == "openlibrary"
+                ),
+                None,
+            ),
             "igdb_group": str(load_extra_data(item).get("igdb_edition_of") or igdb_id)
             if igdb_id
             else None,
             "musicbrainz_id": valid_mbid(mbid) if mbid else None,
             "type": hit_type,
+            "media_type": item.media_type.value,
             "music_type": MUSIC_KINDS.get(item.media_type),
             "score": 0.0,
             "title": item.title or "",

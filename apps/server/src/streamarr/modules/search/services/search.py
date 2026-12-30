@@ -36,6 +36,7 @@ from sqlalchemy.orm import selectinload
 from starlette.background import BackgroundTasks
 
 from streamarr.infrastructure.messaging.broker import worker_task
+from streamarr.infrastructure.search.catalog import catalog_kinds
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.integrations.igdb.provider import IGDB
 from streamarr.integrations.musicbrainz.provider import MusicBrainz
@@ -48,6 +49,7 @@ from streamarr.modules.gaming.services.game_editions import (
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.library import MEDIA_ITEM_SEARCH_LOAD_OPTIONS
 from streamarr.modules.libraries.services.library_filters import media_text_match
+from streamarr.modules.libraries.types.categories import MEDIA_TYPE_TO_LIBRARY
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -292,9 +294,22 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         max_age: CatalogLimit = None,
         allowed_libraries: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Browse local DB through the side-effect-free local search service."""
-        from streamarr.modules.search.services.local_search import LocalSearchService
+        """Use the text index only when it can answer the complete request."""
+        if (
+            (request.query or "").strip()
+            and max_age is None
+            and not request.has_library_filters
+            and not request.with_facets
+        ):
+            if elasticsearch_service.client is not None:
+                await self._get_active_library_types()
+            allowed_libraries = self._active_permissions(allowed_libraries)
+            if allowed_libraries != []:
+                page = await self._search_local(request, allowed_libraries)
+                if page.get("hits") or page.get("total"):
+                    return page
 
+        # PostgreSQL also handles an offline or still empty search catalog.
         return await LocalSearchService(self.db).browse_local(
             request,
             user_guid=user_guid,
@@ -452,6 +467,8 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         Returns:
             dict: Search results with hits, total count, and metadata
         """
+        if request.media_type and not catalog_kinds(request, allowed_libraries):
+            return self._no_active_provider_result(request)
         provider_results = None
         try:
             # Try metadata provider first
@@ -473,15 +490,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 "Metadata provider search failed, falling back to local: %s", e
             )
 
-        if request.search_type == SearchType.MUSIC:
-            # The video and book search index cannot answer music queries.
-            local = await self.browse_local(
-                request, allowed_libraries=allowed_libraries
-            )
-        else:
-            local = self._filter_results_by_allowed_libraries(
-                await self._search_local(request), allowed_libraries
-            )
+        allowed_libraries = self._active_permissions(allowed_libraries)
+        if allowed_libraries == []:
+            return self._no_active_provider_result(request)
+        local = await self.browse_local(request, allowed_libraries=allowed_libraries)
         if provider_results and provider_results.get("partial"):
             local.update(partial=True, errors=provider_results["errors"])
         return local
@@ -572,6 +584,14 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         """Search enabled metadata providers for active, accessible libraries."""
         if not request.query or not request.query.strip():
             return None
+        # Public providers return whole series and books, never these individual rows.
+        if (request.media_type or "").upper() in {
+            "EPISODES",
+            "SEASONS",
+            "AUDIOBOOK_CHAPTERS",
+            "AUTHORS",
+        }:
+            return None
 
         search_flags = await self._provider_search_flags(
             request.search_type,
@@ -635,6 +655,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             if (
                 not hits
                 and not tmdb
+                and not igdb
                 and not search_flags["music"]
                 and not search_flags["books"]
             ):
@@ -951,90 +972,47 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             hit for hit in hits if type_to_library.get(str(hit.get("type"))) in allowed
         ]
 
-    @staticmethod
-    def _filter_results_by_allowed_libraries(
-        results: dict[str, Any],
-        allowed_libraries: list[str] | None,
+    def _active_permissions(self, allowed: list[str] | None) -> list[str] | None:
+        if self._active_library_types is None:
+            return allowed
+        active = {
+            MEDIA_TYPE_TO_LIBRARY[kind]
+            for kind in self._active_library_types
+            if kind in MEDIA_TYPE_TO_LIBRARY
+        }
+        if allowed is not None:
+            active.intersection_update(allowed)
+        return sorted(active)
+
+    async def _search_local(
+        self, request: SearchRequest, allowed_libraries: list[str] | None = None
     ) -> dict[str, Any]:
-        """Remove hits for libraries the current user cannot access."""
-        if allowed_libraries is None or not isinstance(results, dict):
-            return results
-
-        original = results.get("hits", [])
-        hits = SearchService._filter_hits_by_allowed_libraries(
-            original, allowed_libraries
-        )
-        removed = len(original) - len(hits)
-
-        filtered = dict(results)
-        filtered["hits"] = hits
-        filtered["total"] = max(0, (results.get("total") or len(original)) - removed)
-        per_page = filtered.get("per_page") or len(hits) or 1
-        filtered["total_pages"] = (filtered["total"] + per_page - 1) // per_page
-        return filtered
-
-    async def _search_local(self, request: SearchRequest) -> dict[str, Any]:
-        """Fall back to local Elasticsearch search."""
+        """Resolve ranked IDs through the live catalog before returning cards."""
         try:
-            if request.search_type == SearchType.MOVIES:
-                result = await elasticsearch_service.search_movies(request)
-            elif request.search_type == SearchType.SHOWS:
-                result = await elasticsearch_service.search_shows(request)
-            else:
-                result = await elasticsearch_service.search_all(request)
-
-            # Mark results as from local source
-            if isinstance(result, dict):
-                # Older indices also store the GUID and genres in Elasticsearch
-                # form. Restore the API type before applying library permissions.
-                for hit in result.get("hits", []):
-                    suffix = hit.get("_index", "").rsplit("_", 1)[-1]
-                    kind = {
-                        "movies": SearchType.MOVIES,
-                        "shows": SearchType.SHOWS,
-                        "books": SearchType.BOOKS,
-                    }.get(suffix, request.search_type)
-                    if kind not in (
-                        SearchType.MOVIES,
-                        SearchType.SHOWS,
-                        SearchType.BOOKS,
-                    ):
-                        continue
-                    hit.setdefault("type", kind)
-                    if hit.get("guid"):
-                        hit.setdefault("id", hit["guid"])
-                    if kind == SearchType.BOOKS:
-                        hit.setdefault(
-                            "openlibrary_id",
-                            (hit.get("external_ids") or {}).get("openlibrary_id"),
-                        )
-                    if hit.get("genres") and isinstance(hit["genres"][0], dict):
-                        hit["genres"] = [
-                            genre["name"]
-                            for genre in hit["genres"]
-                            if genre.get("name")
-                        ]
-                result["source"] = "local"
-                result["provider"] = "elasticsearch"
-
-            return result
-
-        except TRANSIENT_SEARCH_ERRORS as e:
-            logger.error("Local search error: %s", e)
-            # Return empty results on failure
+            result = await elasticsearch_service.search_all(
+                request, allowed_libraries=allowed_libraries
+            )
+        except TRANSIENT_SEARCH_ERRORS as exc:
+            logger.warning("Local search unavailable: %s", exc)
             return {
                 "hits": [],
                 "total": 0,
-                "page": request.page,
-                "per_page": request.per_page,
-                "total_pages": 0,
-                "query": request.query,
-                "search_type": request.search_type,
-                "took": 0,
                 "source": "local",
-                "provider": "elasticsearch",
-                "error": str(e),
+                "error": "catalog_unavailable",
             }
+
+        candidates = result.get("hits") or []
+        if candidates:
+            hits = await LocalSearchService(self.db).index_cards(
+                request, candidates, allowed_libraries
+            )
+            result["hits"] = hits
+            result["total"] = max(0, result["total"] - len(candidates) + len(hits))
+            result["total_pages"] = (
+                result["total"] + request.per_page - 1
+            ) // request.per_page
+        result.update(source="local", provider="elasticsearch")
+        return result
 
     async def _queue_imports(
         self,
@@ -1111,6 +1089,11 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         keys: list[tuple[str, str, Any]] = []
         hit_keys: list[tuple[str, str, Any] | None] = []
         for hit in hits:
+            if hit.get("source") == "local" and hit.get("id"):
+                # Local IDs are authoritative. An episode ID lives in a different
+                # TMDB namespace from the series to which its card belongs.
+                hit_keys.append(None)
+                continue
             resolved = self._resolve_hit_provider(hit)
 
             if not resolved:
