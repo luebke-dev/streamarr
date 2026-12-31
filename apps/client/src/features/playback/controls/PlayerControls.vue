@@ -644,6 +644,8 @@ footer {
   display: none;
 }
 .player-controls :deep(.panel select) {
+  /* WebKitGTK paints the native field over our background using the system palette. */
+  color-scheme: dark;
   display: block;
   width: 100%;
   min-width: 0;
