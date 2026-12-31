@@ -217,14 +217,8 @@ impl Database {
     }
 
     pub fn get_job(&self, id: &Uuid) -> rusqlite::Result<Option<Job>> {
-        use rusqlite::OptionalExtension;
         let conn = database::lock(&self.conn)?;
-        conn.query_row(
-            &format!("SELECT {} FROM jobs WHERE id=?1", Self::SUMMARY),
-            [id.to_string()],
-            row_to_job,
-        )
-        .optional()
+        database::get_job(&conn, Self::SUMMARY, *id, row_to_job)
     }
 
     pub fn nzb_content(&self, id: Uuid) -> rusqlite::Result<String> {
@@ -241,17 +235,6 @@ impl Database {
         database::restore(&conn,
             "UPDATE jobs SET status = 'queued', started_at = NULL, speed_bps = 0 WHERE status = 'downloading'",
             Self::SUMMARY, row_to_job)
-    }
-
-    pub async fn network(
-        &self,
-        auth: &streamarr_downloader_common::auth::ServiceAuth,
-    ) -> std::io::Result<crate::api::DownloadNetwork> {
-        streamarr_downloader_common::vpn::Network::open(self.conn.clone(), auth).await
-    }
-
-    pub fn outbox(&self) -> streamarr_downloader_common::Outbox {
-        streamarr_downloader_common::Outbox::new(self.conn.clone())
     }
 }
 

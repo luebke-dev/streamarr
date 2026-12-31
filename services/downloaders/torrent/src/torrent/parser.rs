@@ -2,11 +2,6 @@ use crate::error::AppError;
 use librqbit::{torrent_from_bytes, Magnet};
 use url::Url;
 
-pub struct ParsedMagnet {
-    pub info_hash: String,
-    pub display_name: Option<String>,
-}
-
 pub struct ParsedTorrent {
     pub info_hash: String,
     pub name: String,
@@ -42,15 +37,14 @@ pub(super) fn magnet(uri: &str) -> Result<Magnet, AppError> {
     Magnet::parse(url.as_str()).map_err(|_| invalid())
 }
 
-pub fn parse_magnet(uri: &str) -> Result<ParsedMagnet, AppError> {
+pub fn parse_magnet(uri: &str) -> Result<ParsedTorrent, AppError> {
     let magnet = magnet(uri)?;
     let hash = magnet
         .as_id20()
         .ok_or_else(|| AppError::InvalidTorrent("Missing v1 info hash".into()))?;
-    Ok(ParsedMagnet {
-        info_hash: hash.as_string(),
-        display_name: magnet.name,
-    })
+    let info_hash = hash.as_string();
+    let name = magnet.name.unwrap_or_else(|| info_hash.clone());
+    Ok(ParsedTorrent { info_hash, name })
 }
 
 pub fn parse_torrent_file(bytes: &[u8]) -> Result<ParsedTorrent, AppError> {

@@ -1,6 +1,11 @@
-use crate::{auth::ServiceAuth, Outbox};
+use crate::{
+    auth::ServiceAuth,
+    config::{env_or, env_parse},
+    outbox::Outbox,
+};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use std::sync::{Arc, Mutex};
 
 use std::time::Duration;
 use tracing::{error, info, warn};
@@ -58,7 +63,17 @@ pub struct WebhookClient {
 }
 
 impl WebhookClient {
-    pub async fn redelivery_loop(self: std::sync::Arc<Self>) {
+    pub fn start(
+        config: WebhookConfig,
+        conn: Arc<Mutex<rusqlite::Connection>>,
+        auth: &ServiceAuth,
+    ) -> Result<Arc<Self>, reqwest::Error> {
+        let client = Arc::new(Self::new(config, Outbox::new(conn), auth.clone())?);
+        tokio::spawn(client.clone().redelivery_loop());
+        Ok(client)
+    }
+
+    async fn redelivery_loop(self: Arc<Self>) {
         loop {
             self.redeliver_pending().await;
             tokio::time::sleep(Duration::from_secs(60)).await;
@@ -92,11 +107,7 @@ impl WebhookClient {
         .await
     }
 
-    pub fn new(
-        config: WebhookConfig,
-        db: Outbox,
-        auth: ServiceAuth,
-    ) -> Result<Self, reqwest::Error> {
+    fn new(config: WebhookConfig, db: Outbox, auth: ServiceAuth) -> Result<Self, reqwest::Error> {
         let http_client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -232,6 +243,23 @@ pub struct WebhookConfig {
     pub url: String,
     pub timeout_secs: u64,
     pub max_retries: u32,
+}
+
+impl WebhookConfig {
+    pub fn new(url: String) -> Self {
+        Self {
+            url,
+            timeout_secs: 10,
+            max_retries: 3,
+        }
+    }
+
+    pub fn from_env() -> Result<Self, String> {
+        let mut config = Self::new(env_or("WEBHOOK_URL", ""));
+        config.timeout_secs = env_parse("WEBHOOK_TIMEOUT_SECS", config.timeout_secs)?;
+        config.max_retries = env_parse("WEBHOOK_MAX_RETRIES", config.max_retries)?;
+        Ok(config)
+    }
 }
 
 #[cfg(test)]

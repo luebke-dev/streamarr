@@ -12,16 +12,14 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use streamarr_downloader_common::{
-    auth::ServiceAuth,
     database::{self, JobFilter},
-    queue::Promotion,
-    status,
+    queue::{JobAction, Promotion, PLAY_NOW},
+    service::health,
 };
 use uuid::Uuid;
 
-pub fn router(svc: Service, auth: &ServiceAuth) -> Router {
-    let controls = status::routes(svc.control.clone(), svc.queue.clone(), svc.network.clone());
-    let net = svc.network.private_routes();
+pub fn router(svc: Service) -> Router {
+    let downloader = svc.downloader.clone();
     let api = Router::new()
         .route("/api/search", post(search))
         .route("/api/inspect", post(inspect))
@@ -31,10 +29,7 @@ pub fn router(svc: Service, auth: &ServiceAuth) -> Router {
         .route("/api/jobs/{id}/resume", post(resume))
         .route("/api/jobs/{id}/promote", post(promote))
         .with_state(svc);
-    auth.protect(api.merge(net).merge(controls)).route(
-        "/api/health",
-        get(|| async { Json(json!({"status":"ok"})) }),
-    )
+    downloader.router(api, get(health))
 }
 
 type Reply = Result<Json<Job>, Code>;
@@ -61,7 +56,7 @@ async fn search(State(s): State<Service>, Json(body): Json<Search>) -> Result<Js
         return Err(Code::BAD_REQUEST);
     }
     let _slot = metadata_slot(&s).await?;
-    let lease = s.network.acquire().await;
+    let lease = s.downloader.network.acquire().await;
     let hits = provider::search(&body.query, &lease)
         .await
         .map_err(|error| network_error(&s, error))?;
@@ -69,14 +64,14 @@ async fn search(State(s): State<Service>, Json(body): Json<Search>) -> Result<Js
 }
 
 async fn metadata_slot(s: &Service) -> Result<tokio::sync::SemaphorePermit<'_>, Code> {
-    if s.control.is_paused() || stored(crate::worker::cooling(s))? {
+    if s.downloader.control.is_paused() || stored(crate::worker::cooling(s))? {
         return Err(Code::TOO_MANY_REQUESTS);
     }
     let permit = tokio::time::timeout(std::time::Duration::from_secs(3), s.capacity.acquire())
         .await
         .map_err(|_| Code::TOO_MANY_REQUESTS)?
         .map_err(|_| BUSY)?;
-    if s.control.is_paused() || stored(crate::worker::cooling(s))? {
+    if s.downloader.control.is_paused() || stored(crate::worker::cooling(s))? {
         return Err(Code::TOO_MANY_REQUESTS);
     }
     Ok(permit)
@@ -101,7 +96,7 @@ async fn inspect(
         return Err(Code::BAD_REQUEST);
     }
     let _slot = metadata_slot(&s).await?;
-    let lease = s.network.acquire().await;
+    let lease = s.downloader.network.acquire().await;
     let candidate = provider::inspect(&source, &lease)
         .await
         .map_err(|err| network_error(&s, err))?;
@@ -119,7 +114,7 @@ struct NewJob {
 }
 
 async fn create(State(s): State<Service>, Json(req): Json<NewJob>) -> Reply {
-    if !(1..=10).contains(&req.priority) || !req.selection.valid() || req.job_id.is_nil() {
+    if !(1..=PLAY_NOW).contains(&req.priority) || !req.selection.valid() || req.job_id.is_nil() {
         return Err(Code::UNPROCESSABLE_ENTITY);
     }
     let db = stored(database::lock(&s.db))?;
@@ -129,7 +124,7 @@ async fn create(State(s): State<Service>, Json(req): Json<NewJob>) -> Reply {
         return Err(Code::CONFLICT);
     }
     if created {
-        s.queue.push(existing.entry());
+        s.downloader.queue.push(existing.entry());
     }
     Ok(Json(existing))
 }
@@ -154,39 +149,28 @@ async fn promote(
 ) -> Reply {
     let db = stored(database::lock(&s.db))?;
     let priority = database::promote(&db, id, p.priority as u8).map_err(|_| Code::CONFLICT)?;
-    s.queue.promote(id, priority);
+    s.downloader.queue.promote(id, priority);
     Ok(Json(job(&db, id)?))
 }
 
 async fn cancel(State(s): State<Service>, Path(id): Path<Uuid>) -> Reply {
-    change(s, id, "cancelled")
+    change(s, id, JobAction::Cancel)
 }
 async fn pause(State(s): State<Service>, Path(id): Path<Uuid>) -> Reply {
-    change(s, id, "paused")
+    change(s, id, JobAction::Pause)
 }
 async fn resume(State(s): State<Service>, Path(id): Path<Uuid>) -> Reply {
-    change(s, id, "queued")
+    change(s, id, JobAction::Resume)
 }
 
-fn change(s: Service, id: Uuid, next: &str) -> Reply {
+fn change(s: Service, id: Uuid, action: JobAction) -> Reply {
     let db = stored(database::lock(&s.db))?;
     let current = job(&db, id)?;
+    let next = action.target(&current.status).ok_or(Code::CONFLICT)?;
     if current.status == next {
         return Ok(Json(current));
     }
-    if !matches!(
-        (current.status.as_str(), next),
-        ("paused", "queued")
-            | ("queued" | "downloading", "paused")
-            | ("queued" | "paused" | "downloading", "cancelled")
-    ) {
-        return Err(Code::CONFLICT);
-    }
     stored(jobs::state(&db, id, next, None))?;
-    s.queue.remove(&id);
-    s.queue.set_paused(id, next != "queued");
-    if next == "queued" {
-        s.queue.push(current.entry());
-    }
+    s.downloader.queue.reschedule(current.entry(), action);
     Ok(Json(job(&db, id)?))
 }

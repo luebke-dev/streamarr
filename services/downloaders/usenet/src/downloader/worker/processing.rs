@@ -58,7 +58,7 @@ impl DownloadWorker {
                     lane.finishing.lock().await
                 }
             };
-            self.control.wait_if_paused().await;
+            self.service.control.wait_if_paused().await;
             if !self
                 .jobs
                 .read()
@@ -86,7 +86,7 @@ impl DownloadWorker {
                 // Files without an archive only need the final move.
                 ready = &mut prepare => ready,
             };
-            self.control.wait_if_paused().await;
+            self.service.control.wait_if_paused().await;
             let jobs = self.jobs.read().await;
             let job = jobs.get(&id)?;
             if job.status != JobStatus::Downloading {

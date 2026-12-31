@@ -1,10 +1,11 @@
-//! Private administrative routes shared by both downloader processes.
+//! Private administrative routes shared by all downloader processes.
 //! The HTTP layer is always mounted behind ServiceAuth, never on /api/health.
 use crate::{
     control::DownloadControl,
     database,
     queue::PriorityQueue,
-    vpn::{Network, Resources, Status},
+    service::Downloader,
+    vpn::{Resources, Status},
 };
 use axum::{
     extract::State,
@@ -86,17 +87,7 @@ impl DownloadControl {
     }
 }
 
-struct Service<R> {
-    network: Network<R>,
-    queue: Arc<PriorityQueue>,
-    control: Arc<DownloadControl>,
-}
-
-pub fn routes<R: Resources>(
-    control: Arc<DownloadControl>,
-    queue: Arc<PriorityQueue>,
-    network: Network<R>,
-) -> Router {
+pub(crate) fn routes<R: Resources>(service: Arc<Downloader<R>>) -> Router {
     let router = Router::new()
         .route("/api/control", get(current))
         .route("/api/control/pause", post(|State(ctl)| change(ctl, true)))
@@ -104,16 +95,12 @@ pub fn routes<R: Resources>(
         .route("/api/control/speedlimit", post(rate));
     let status = Router::new()
         .route("/api/status", get(overview::<R>))
-        .with_state(Arc::new(Service {
-            network,
-            queue,
-            control: control.clone(),
-        }));
-    router.with_state(control).merge(status)
+        .with_state(service.clone());
+    router.with_state(service.control.clone()).merge(status)
 }
 
 async fn overview<R: Resources>(
-    State(service): State<Arc<Service<R>>>,
+    State(service): State<Arc<Downloader<R>>>,
 ) -> Result<Json<Overview>, StatusCode> {
     let s = service.clone();
     let (control, counts) = tokio::task::spawn_blocking(move || {

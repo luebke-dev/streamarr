@@ -75,10 +75,10 @@ impl Reader {
             let (len, bytes) = batch_size(&self.file.segments[self.cursor..], self.depth, budget);
             let (cache, ahead) = if self.pending.is_empty() {
                 if DownloadWorker::wait_for_job(
-                    &worker.control,
+                    &worker.service.control,
                     &worker.jobs,
                     job,
-                    Some(&worker.queue),
+                    Some(&worker.service.queue),
                 )
                 .await
                 {
@@ -87,7 +87,7 @@ impl Reader {
                 (worker.article_cache.reserve(bytes).await, None)
             } else {
                 // Don't read far ahead of a throttled writer.
-                let rate = worker.control.speed_limit_kbps();
+                let rate = worker.service.control.speed_limit_kbps();
                 if rate != 0
                     && (self.pending.len() as u64 + 1).saturating_mul(bytes as u64)
                         > rate.saturating_mul(1024)
@@ -104,8 +104,8 @@ impl Reader {
             };
 
             // Pause or preemption may have happened during the reservation.
-            if worker.control.is_paused()
-                || worker.queue.is_preempted(job)
+            if worker.service.control.is_paused()
+                || worker.service.queue.is_preempted(job)
                 || !worker
                     .jobs
                     .read()

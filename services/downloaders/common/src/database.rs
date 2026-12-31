@@ -1,5 +1,5 @@
 //! Shared SQLite setup for downloader job stores and their durable webhook outbox.
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, OptionalExtension, Result};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -21,6 +21,43 @@ pub fn index_jobs(conn: &Connection) -> Result<()> {
         [],
     )?;
     Ok(())
+}
+
+pub fn get_job<T>(
+    conn: &Connection,
+    columns: &'static str,
+    id: uuid::Uuid,
+    map: fn(&rusqlite::Row) -> Result<T>,
+) -> Result<Option<T>> {
+    let sql = format!("SELECT {columns} FROM jobs WHERE id=?1");
+    conn.prepare_cached(&sql)?
+        .query_row([id.to_string()], map)
+        .optional()
+}
+
+/// Claim a queued job and read its worker state in one statement. The caller
+/// holds the same SQLite lock as pause/resume. A superseded worker can never
+/// take the replacement job, even if it is already back in the queue.
+pub fn claim_job<T>(
+    conn: &Connection,
+    slot: &crate::queue::Slot,
+    columns: &'static str,
+    map: fn(&rusqlite::Row) -> Result<T>,
+) -> Result<Option<T>> {
+    if slot.state() == crate::queue::SlotState::Revoked {
+        return Ok(None);
+    }
+    let sql = format!(
+        "UPDATE jobs SET status='downloading',error=NULL
+         WHERE id=?1 AND status='queued' RETURNING {columns}"
+    );
+    let tx = conn.unchecked_transaction()?;
+    let result = tx
+        .prepare_cached(&sql)?
+        .query_row([slot.job_id.to_string()], map)
+        .optional()?;
+    tx.commit()?;
+    Ok(result)
 }
 
 pub fn list_jobs<T>(
@@ -95,7 +132,7 @@ pub fn lock(conn: &Mutex<Connection>) -> Result<MutexGuard<'_, Connection>> {
     conn.lock().map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
-/// Both downloaders persist the scheduling decision before waking the queue.
+/// Persist the scheduling decision before waking the queue.
 pub fn promote(conn: &Connection, id: uuid::Uuid, priority: u8) -> Result<u8> {
     conn.query_row(
         "UPDATE jobs SET priority=MAX(priority, ?1)

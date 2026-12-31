@@ -21,7 +21,7 @@ async fn setup(root: &Path) -> (Service, Router) {
         database::open(&root.join("fixture.sqlite")).unwrap(),
     ));
     let svc = Service::open(db, root, &auth).await.unwrap();
-    let router = api::router(svc.clone(), &auth);
+    let router = api::router(svc.clone());
     (svc, router)
 }
 
@@ -124,7 +124,7 @@ async fn same_receipt_survives_queue_and_restart() {
         let mut conflict = payload(id);
         conflict["selection"]["fingerprint"] = json!("e".repeat(64));
         call(&router, "POST", "/api/jobs", conflict, StatusCode::CONFLICT).await;
-        assert_eq!(s.queue.len(), 1);
+        assert_eq!(s.downloader.queue.len(), 1);
         for (command, state) in [("pause", "paused"), ("resume", "queued")] {
             let job = call(
                 &router,
@@ -162,17 +162,24 @@ async fn same_receipt_survives_queue_and_restart() {
             StatusCode::OK,
         )
         .await;
-        jobs::start(&s.db.lock().unwrap(), id).unwrap();
+        let slot = s.downloader.queue.next(1, true).unwrap();
+        assert_eq!(
+            jobs::claim(&s.db.lock().unwrap(), &slot)
+                .unwrap()
+                .unwrap()
+                .id,
+            id
+        );
     }
     let (s, router) = setup(root.path()).await;
-    assert_eq!(s.queue.len(), 1);
+    assert_eq!(s.downloader.queue.len(), 1);
     let status = call(&router, "GET", "/api/status", Value::Null, StatusCode::OK).await;
     assert_eq!(status["paused"], true);
     assert_eq!(status["speed_limit_kbps"], 80);
     assert_eq!(status["counts"]["queued"], 1);
     let job = call(&router, "DELETE", &path, Value::Null, StatusCode::OK).await;
     assert_eq!(job["status"], "cancelled");
-    assert_eq!(s.queue.len(), 0);
+    assert_eq!(s.downloader.queue.len(), 0);
     call(
         &router,
         "POST",
@@ -195,7 +202,7 @@ async fn lost_policy_blocks_inspection_and_transfer() {
             .unwrap();
     }
     let (s, router) = setup(root.path()).await;
-    assert!(!s.network.acquire().await.ready());
+    assert!(!s.downloader.network.acquire().await.ready());
     let v = payload(id);
     call(
         &router,
@@ -225,7 +232,8 @@ async fn restart_only_recovers_a_complete_sealed_file() {
         for (i, id) in ids.into_iter().enumerate() {
             call(&router, "POST", "/api/jobs", payload(id), StatusCode::OK).await;
             let db = s.db.lock().unwrap();
-            assert!(jobs::start(&db, id).unwrap());
+            let slot = s.downloader.queue.next(1, true).unwrap();
+            assert_eq!(jobs::claim(&db, &slot).unwrap().unwrap().id, id);
             assert!(!jobs::seal(&db, id, &[0; 32]).unwrap());
             jobs::progress(&db, id, 7, 7, 0).unwrap();
             let directory = root.path().join(id.to_string());
@@ -241,7 +249,7 @@ async fn restart_only_recovers_a_complete_sealed_file() {
         }
     }
     let (s, _) = setup(root.path()).await;
-    assert_eq!(s.queue.len(), 2);
+    assert_eq!(s.downloader.queue.len(), 2);
     let db = s.db.lock().unwrap();
     assert_eq!(jobs::next_receipt(&db).unwrap().unwrap().id, ids[0]);
     assert_eq!(jobs::ack(&db, ids[0]).unwrap(), 1);

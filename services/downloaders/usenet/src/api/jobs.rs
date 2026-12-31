@@ -1,6 +1,6 @@
 use crate::api::AppState;
 use crate::error::AppError;
-use crate::models::job::{CreateJobRequest, Job, JobStatus, QueueEntry};
+use crate::models::job::{CreateJobRequest, Job, JobStatus};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -8,13 +8,22 @@ use base64::Engine;
 use chrono::Utc;
 use streamarr_downloader_common::database::JobFilter;
 use streamarr_downloader_common::queue::Promotion;
-use streamarr_downloader_common::vpn::DescriptorError;
 use uuid::Uuid;
 
 pub async fn create_job(
     State(state): State<AppState>,
     Json(request): Json<CreateJobRequest>,
 ) -> Result<(StatusCode, Json<Job>), AppError> {
+    let _submission = request
+        .job_id
+        .map(|id| {
+            state
+                .service
+                .queue
+                .begin_submission(id)
+                .ok_or(AppError::JobConflict)
+        })
+        .transpose()?;
     // A previous response may have been lost. The source URL may already have expired.
     if let Some(id) = request.job_id {
         if let Some(job) = state
@@ -35,10 +44,7 @@ pub async fn create_job(
         String::from_utf8(decoded)
             .map_err(|e| AppError::InvalidNzb(format!("Invalid UTF-8 in NZB: {}", e)))?
     } else if let Some(ref url) = request.nzb_url {
-        let data = state.network.fetch(url).await.map_err(|err| match err {
-            DescriptorError::Invalid(reason) => AppError::InvalidNzb(reason.into()),
-            DescriptorError::Unavailable => AppError::Unavailable,
-        })?;
+        let data = state.service.network.fetch(url).await?;
         String::from_utf8(data).map_err(|_| AppError::InvalidNzb("Invalid UTF-8 in NZB".into()))?
     } else {
         return Err(AppError::InvalidNzb(
@@ -48,11 +54,7 @@ pub async fn create_job(
 
     let job = Job::new(request);
     let response = job.clone();
-    let entry = QueueEntry {
-        job_id: job.id,
-        priority: job.priority,
-        created_at: job.created_at,
-    };
+    let entry = job.entry();
 
     // Persist to DB
     if state
@@ -71,14 +73,14 @@ pub async fn create_job(
         let mut jobs = state.jobs.write().await;
         jobs.insert(job.id, job);
     }
-    state.queue.push(entry);
+    state.service.queue.push(entry);
 
     Ok((StatusCode::CREATED, Json(response)))
 }
 
 fn response(state: &AppState, job: &Job) -> Job {
     let mut row = job.clone();
-    if job.status == JobStatus::Downloading && state.queue.is_preempted(job.id) {
+    if job.status == JobStatus::Downloading && state.service.queue.is_preempted(job.id) {
         row.status = JobStatus::Queued;
         row.speed_bps = 0;
     }
@@ -151,7 +153,7 @@ pub async fn promote_job(
             .db
             .promote(id, priority)
             .map_err(|e| AppError::Download(e.to_string()))?;
-        state.queue.promote(id, job.priority);
+        state.service.queue.promote(id, job.priority);
     }
     Ok(Json(response(&state, job)))
 }
@@ -177,7 +179,7 @@ pub async fn pause_job(
             .update_job_status(&id, &JobStatus::Paused, None, started, None)
             .map_err(|e| AppError::Download(e.to_string()))?;
         if job.status == JobStatus::Queued {
-            state.queue.remove(&id);
+            state.service.queue.remove(&id);
         }
         job.status = JobStatus::Paused;
         if let Some(processing) = &job.processing {
@@ -193,7 +195,7 @@ pub async fn pause_job(
         }
         job.started_at = started;
         job.speed_bps = 0;
-        state.queue.set_paused(id, true);
+        state.service.queue.set_paused(id, true);
     }
     Ok(Json(response(&state, job)))
 }
@@ -249,13 +251,9 @@ pub async fn resume_job(
         job.error = None;
         job.started_at = started;
         job.speed_bps = 0;
-        state.queue.set_paused(id, false);
+        state.service.queue.set_paused(id, false);
         if !parked {
-            state.queue.push(QueueEntry {
-                job_id: id,
-                priority: job.priority,
-                created_at: job.created_at,
-            });
+            state.service.queue.push(job.entry());
         }
     }
     Ok(Json(response(&state, job)))
@@ -287,7 +285,7 @@ pub async fn cancel_job(
                 processing.interrupt();
             }
             job.speed_bps = 0;
-            state.queue.remove(&id);
+            state.service.queue.remove(&id);
             Ok(Json(response(&state, job)))
         }
         _ => Ok(Json(response(&state, job))),

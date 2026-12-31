@@ -1,9 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 /// Reserved for downloads needed by a user who pressed Play.
@@ -11,6 +11,11 @@ pub const PLAY_NOW: u8 = 10;
 /// The next episode yields to explicit Play requests but takes precedence
 /// over all ordinary downloads (priorities 1 through 8).
 pub const PREFETCH: u8 = 9;
+
+/// Omitted priorities are ordinary downloads. Priority zero is reserved for seeding.
+pub fn job_priority(priority: Option<u8>) -> u8 {
+    priority.unwrap_or(5).clamp(1, PLAY_NOW)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +33,30 @@ pub enum PlaybackPriority {
     Prefetch = PREFETCH,
 }
 
+/// Commands for services which release their worker and requeue on resume.
+/// Usenet can also keep an in-memory transfer parked and resume it in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl JobAction {
+    /// A retry should acknowledge the current state without creating another entry.
+    pub fn target(self, current: &str) -> Option<&'static str> {
+        match (self, current) {
+            (Self::Pause, "queued" | "downloading" | "paused") => Some("paused"),
+            (Self::Resume, "paused" | "queued") => Some("queued"),
+            (Self::Resume, "downloading") => Some("downloading"),
+            (Self::Cancel, "queued" | "paused" | "downloading" | "seeding" | "cancelled") => {
+                Some("cancelled")
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PriorityQueue {
     state: Mutex<State>,
@@ -36,14 +65,37 @@ pub struct PriorityQueue {
 
 #[derive(Default)]
 struct State {
+    submitting: HashSet<Uuid>,
     pending: BinaryHeap<QueueEntry>,
     running: HashMap<Uuid, Transfer>,
+}
+
+/// A descriptor is fetched before the job exists in SQLite. An overlapping
+/// retry must not fetch it again. Cancellation releases the claim, too.
+pub struct Submission {
+    queue: Arc<PriorityQueue>,
+    id: Uuid,
+}
+
+impl Drop for Submission {
+    fn drop(&mut self) {
+        self.queue.state().submitting.remove(&self.id);
+    }
 }
 
 struct Transfer {
     entry: QueueEntry,
     manual_pause: bool,
-    preempted: bool,
+    signal: watch::Sender<SlotState>,
+}
+
+/// A preempted transfer may run again. A revoked slot must release its
+/// resources, even when the user has already requested another start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SlotState {
+    Running,
+    Preempted,
+    Revoked,
 }
 
 /// A task owns its slot until all its resources have been released, including
@@ -51,6 +103,23 @@ struct Transfer {
 pub struct Slot {
     pub job_id: Uuid,
     queue: Arc<PriorityQueue>,
+    signal: watch::Receiver<SlotState>,
+}
+
+impl Slot {
+    pub fn state(&self) -> SlotState {
+        *self.signal.borrow()
+    }
+
+    /// Check the current value as well as future changes. A pause can arrive
+    /// between taking a slot and starting the task on a different runtime.
+    pub async fn wait_until(&self, predicate: impl Fn(SlotState) -> bool) {
+        let _ = self
+            .signal
+            .clone()
+            .wait_for(|state| predicate(*state))
+            .await;
+    }
 }
 
 impl Drop for Slot {
@@ -70,6 +139,16 @@ impl PriorityQueue {
             tracing::error!("Recovering poisoned downloader queue lock");
             self.state.clear_poison();
             poisoned.into_inner()
+        })
+    }
+
+    pub fn begin_submission(self: &Arc<Self>, id: Uuid) -> Option<Submission> {
+        if !self.state().submitting.insert(id) {
+            return None;
+        }
+        Some(Submission {
+            queue: self.clone(),
+            id,
         })
     }
 
@@ -100,6 +179,23 @@ impl PriorityQueue {
         self.changed.notify_one();
     }
 
+    /// Call after persisting a transition while still holding the job-store lock.
+    /// Even a rapid pause/resume must wait for the previous Slot to be dropped.
+    pub fn reschedule(&self, entry: QueueEntry, action: JobAction) {
+        let mut state = self.state();
+        let id = entry.job_id;
+        state.pending.retain(|pending| pending.job_id != id);
+        if let Some(transfer) = state.running.get_mut(&id) {
+            transfer.manual_pause = true;
+            transfer.signal.send_replace(SlotState::Revoked);
+        }
+        if action == JobAction::Resume {
+            state.pending.push(entry);
+        }
+        drop(state);
+        self.changed.notify_one();
+    }
+
     pub fn set_paused(&self, job_id: Uuid, paused: bool) {
         if let Some(transfer) = self.state().running.get_mut(&job_id) {
             transfer.manual_pause = paused;
@@ -117,7 +213,10 @@ impl PriorityQueue {
     }
 
     pub fn is_preempted(&self, id: Uuid) -> bool {
-        self.state().running.get(&id).is_some_and(|t| t.preempted)
+        self.state()
+            .running
+            .get(&id)
+            .is_some_and(|t| *t.signal.borrow() == SlotState::Preempted)
     }
 
     /// Reconcile running transfers before taking another job. Parked jobs
@@ -159,8 +258,20 @@ impl PriorityQueue {
         });
         let mut transferring = 0;
         for t in active {
-            t.preempted = t.entry.priority < minimum || transferring >= limit;
-            if !t.preempted && !t.manual_pause {
+            let preempted = t.entry.priority < minimum || transferring >= limit;
+            let next = if preempted {
+                SlotState::Preempted
+            } else {
+                SlotState::Running
+            };
+            t.signal.send_if_modified(|previous| {
+                if *previous == SlotState::Revoked || *previous == next {
+                    return false;
+                }
+                *previous = next;
+                true
+            });
+            if !preempted && !t.manual_pause {
                 transferring += 1;
             }
         }
@@ -169,17 +280,19 @@ impl PriorityQueue {
         }
         let entry = state.pending.pop()?;
         let job_id = entry.job_id;
+        let (sender, signal) = watch::channel(SlotState::Running);
         state.running.insert(
             job_id,
             Transfer {
                 entry,
                 manual_pause: false,
-                preempted: false,
+                signal: sender,
             },
         );
         Some(Slot {
             job_id,
             queue: self.clone(),
+            signal,
         })
     }
 
@@ -246,6 +359,28 @@ mod tests {
             created_at: DateTime::from_timestamp(timestamp, 0).unwrap(),
         });
         job_id
+    }
+
+    #[tokio::test]
+    async fn concurrent_submissions_share_a_claim_until_completion_or_cancellation() {
+        let q = Arc::new(PriorityQueue::new());
+        let id = Uuid::new_v4();
+        let worker = q.clone();
+        let (ready, claimed) = tokio::sync::oneshot::channel();
+        let running = tokio::spawn(async move {
+            let _guard = worker.begin_submission(id).unwrap();
+            ready.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        claimed.await.unwrap();
+        assert!(q.begin_submission(id).is_none());
+        assert!(q.begin_submission(Uuid::new_v4()).is_some());
+        assert!(q.is_empty());
+        running.abort();
+        assert!(running.await.unwrap_err().is_cancelled());
+        let retry = q.begin_submission(id).unwrap();
+        drop(retry);
+        assert!(q.begin_submission(id).is_some());
     }
 
     #[test]

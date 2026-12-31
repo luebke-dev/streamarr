@@ -8,7 +8,7 @@ use chrono::Utc;
 use std::{sync::Arc, time::Duration};
 use streamarr_downloader_common::{
     database,
-    queue::Slot,
+    queue::{Slot, SlotState},
     webhooks::{WebhookClient, WebhookEvent},
 };
 use tokio::time::{sleep, timeout};
@@ -28,51 +28,45 @@ pub fn cooldown(s: &Service, delay: Duration) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn cooldown_remaining(s: &Service) -> rusqlite::Result<Duration> {
+    let end: i64 = database::lock(&s.db)?.query_row(
+        "SELECT COALESCE(MAX(until), 0) FROM cooldown",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(Duration::from_secs(
+        end.saturating_sub(Utc::now().timestamp()).max(0) as u64,
+    ))
+}
+
 pub fn cooling(s: &Service) -> rusqlite::Result<bool> {
-    let now = Utc::now().timestamp();
-    database::lock(&s.db)?.query_row(
-        "SELECT EXISTS(SELECT 1 FROM cooldown WHERE until>?1)",
-        [now],
-        |r| r.get(0),
-    )
+    Ok(!cooldown_remaining(s)?.is_zero())
 }
 
 pub async fn dispatch(s: Service) {
+    let queue = &s.downloader.queue;
     loop {
-        s.control.wait_if_paused().await;
-        if !cooling(&s).unwrap_or(true) {
-            if let Some(slot) = s.queue.next(1, true) {
-                tokio::spawn(run(s.clone(), slot));
+        s.downloader.control.wait_if_paused().await;
+        if !queue.is_empty() {
+            // A retry can only extend the persisted cooldown. Recheck it
+            // when it expires, and never query SQLite while the queue is idle.
+            let delay = cooldown_remaining(&s).unwrap_or(Duration::from_secs(1));
+            if !delay.is_zero() {
+                sleep(delay).await;
                 continue;
             }
         }
-        tokio::select! {
-            _=sleep(Duration::from_millis(350))=>{},
-            _=s.queue.changed()=>{},
+        if let Some(slot) = queue.next(1, true) {
+            tokio::spawn(run(s.clone(), slot));
+            continue;
         }
+        queue.changed().await;
     }
 }
 
 fn claim(s: &Service, slot: &Slot) -> rusqlite::Result<Option<Job>> {
     let db = database::lock(&s.db)?;
-    if !jobs::start(&db, slot.job_id)? {
-        return Ok(None);
-    }
-    jobs::get(&db, slot.job_id)
-}
-
-async fn stopped(s: &Service, job: &Job) {
-    loop {
-        if s.control.is_paused()
-            || s.queue.is_preempted(job.id)
-            || !matches!(
-                  database::lock(&s.db).and_then(|db|jobs::get(&db,job.id)), Ok(Some(saved)) if saved.status=="downloading"
-            )
-        {
-            break;
-        }
-        sleep(Duration::from_millis(200)).await;
-    }
+    jobs::claim(&db, slot)
 }
 
 fn finish(s: &Service, job: &Job, finished: Result<Staging, Failure>) -> rusqlite::Result<()> {
@@ -95,11 +89,11 @@ fn finish(s: &Service, job: &Job, finished: Result<Staging, Failure>) -> rusqlit
     match failure {
         Failure::Cancelled => {
             jobs::state(&db, job.id, "queued", None)?;
-            s.queue.push(current.entry());
+            s.downloader.queue.push(current.entry());
         }
         Failure::Retry(delay) if current.failures < 3 && delay <= Duration::from_secs(3600) => {
             jobs::retry(&db, job.id, until(delay))?;
-            s.queue.push(current.entry());
+            s.downloader.queue.push(current.entry());
         }
         _ => {
             jobs::state(&db, job.id, "failed", Some(failure.message()))?;
@@ -114,8 +108,7 @@ async fn run(s: Service, slot: Slot) {
     };
     let finished = tokio::select! {
         biased;
-        _=s.control.wait_for_pause()=>Err(Failure::Cancelled),
-        _=stopped(&s,&job)=>Err(Failure::Cancelled),
+        _ = s.downloader.wait_while(&slot, SlotState::Running) => Err(Failure::Cancelled),
         result=timeout(Duration::from_secs(3900),transfer::acquire(&s,&job))=>
             result.unwrap_or(Err(Failure::Storage)),
     };

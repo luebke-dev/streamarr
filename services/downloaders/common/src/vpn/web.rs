@@ -1,6 +1,7 @@
 //! Descriptor URLs originate at indexers. Check each hop before sending it.
 //! The connector (or the tunnel's SOCKS server) uses the checked DNS answers
 //! directly. A second lookup would make the address check meaningless.
+use axum::{response::IntoResponse, Json};
 use reqwest::{
     dns::{Addrs, Name, Resolve, Resolving},
     header::LOCATION,
@@ -18,8 +19,68 @@ fn denied() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "invalid download destination")
 }
 
-fn unavailable() -> io::Error {
-    io::Error::other("download request failed")
+/// Keep provider URLs, response bodies and credentials out of the service API.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DescriptorError {
+    Offline,
+    InvalidUrl,
+    TooLarge,
+    Timeout,
+    Connection,
+    Read,
+    Upstream(StatusCode),
+}
+
+impl DescriptorError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Offline => "vpn_offline",
+            Self::InvalidUrl => "invalid_url",
+            Self::TooLarge => "too_large",
+            Self::Timeout => "timeout",
+            Self::Connection => "connection",
+            Self::Read => "read",
+            Self::Upstream(_) => "upstream",
+        }
+    }
+
+    fn from_request(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self::Timeout
+        } else if error.is_body() || error.is_decode() {
+            Self::Read
+        } else {
+            Self::Connection
+        }
+    }
+}
+
+impl std::fmt::Display for DescriptorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Upstream(status) => write!(f, "Indexer HTTP {}", status.as_u16()),
+            _ => write!(f, "Descriptor request failed ({})", self.code()),
+        }
+    }
+}
+
+impl std::error::Error for DescriptorError {}
+
+impl IntoResponse for DescriptorError {
+    fn into_response(self) -> axum::response::Response {
+        let status = match self {
+            Self::InvalidUrl
+            | Self::TooLarge
+            | Self::Upstream(StatusCode::NOT_FOUND | StatusCode::GONE) => StatusCode::BAD_REQUEST,
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        let mut body =
+            serde_json::json!({"error": self.to_string(), "descriptor_error": self.code()});
+        if let Self::Upstream(code) = self {
+            body["source_status"] = code.as_u16().into();
+        }
+        (status, Json(body)).into_response()
+    }
 }
 
 fn public(ip: IpAddr) -> bool {
@@ -99,17 +160,25 @@ pub(super) fn destination(url: Url) -> io::Result<Url> {
     Ok(url)
 }
 
-pub(super) async fn fetch(client: &Client, url: &str, limit: usize) -> io::Result<Vec<u8>> {
-    let initial = Url::parse(url).map_err(|_| denied())?;
+pub(super) async fn fetch(
+    client: &Client,
+    url: &str,
+    limit: usize,
+) -> Result<Vec<u8>, DescriptorError> {
+    let initial = Url::parse(url).map_err(|_| DescriptorError::InvalidUrl)?;
     tokio::time::timeout(Duration::from_secs(60), follow(client, initial, limit))
         .await
-        .map_err(|_| io::ErrorKind::TimedOut)?
+        .map_err(|_| DescriptorError::Timeout)?
 }
 
-async fn follow(client: &Client, mut url: Url, limit: usize) -> io::Result<Vec<u8>> {
+async fn follow(client: &Client, mut url: Url, limit: usize) -> Result<Vec<u8>, DescriptorError> {
     for _ in 0..=MAX_REDIRECTS {
-        let target = destination(url)?;
-        let mut response = client.get(target).send().await.map_err(|_| unavailable())?;
+        let target = destination(url).map_err(|_| DescriptorError::InvalidUrl)?;
+        let mut response = client
+            .get(target)
+            .send()
+            .await
+            .map_err(DescriptorError::from_request)?;
         if matches!(
             response.status(),
             StatusCode::MOVED_PERMANENTLY
@@ -122,40 +191,93 @@ async fn follow(client: &Client, mut url: Url, limit: usize) -> io::Result<Vec<u
                 .headers()
                 .get(LOCATION)
                 .and_then(|value| value.to_str().ok())
-                .ok_or_else(denied)?;
-            url = response.url().join(location).map_err(|_| denied())?;
+                .ok_or(DescriptorError::InvalidUrl)?;
+            url = response
+                .url()
+                .join(location)
+                .map_err(|_| DescriptorError::InvalidUrl)?;
             continue;
         }
-        if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE) {
-            return Err(io::ErrorKind::NotFound.into());
-        }
         if !response.status().is_success() {
-            return Err(unavailable());
+            return Err(DescriptorError::Upstream(response.status()));
         }
         if response
             .content_length()
             .is_some_and(|size| size > limit as u64)
         {
-            return Err(io::ErrorKind::InvalidData.into());
+            return Err(DescriptorError::TooLarge);
         }
         let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(DescriptorError::from_request)?
+        {
             if chunk.len() > limit - data.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "response too large",
-                ));
+                return Err(DescriptorError::TooLarge);
             }
             data.extend_from_slice(&chunk);
         }
         return Ok(data);
     }
-    Err(denied())
+    Err(DescriptorError::InvalidUrl)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn descriptor_failures_identify_the_failing_hop_without_leaking_a_link() {
+        use DescriptorError::*;
+        use StatusCode as Http;
+
+        for (error, expected, code, source) in [
+            (Offline, Http::SERVICE_UNAVAILABLE, "vpn_offline", None),
+            (Timeout, Http::SERVICE_UNAVAILABLE, "timeout", None),
+            (Connection, Http::SERVICE_UNAVAILABLE, "connection", None),
+            (Read, Http::SERVICE_UNAVAILABLE, "read", None),
+            (
+                Upstream(Http::FORBIDDEN),
+                Http::SERVICE_UNAVAILABLE,
+                "upstream",
+                Some(403),
+            ),
+            (
+                Upstream(Http::TOO_MANY_REQUESTS),
+                Http::SERVICE_UNAVAILABLE,
+                "upstream",
+                Some(429),
+            ),
+            (
+                Upstream(Http::NOT_FOUND),
+                Http::BAD_REQUEST,
+                "upstream",
+                Some(404),
+            ),
+            (
+                Upstream(Http::GONE),
+                Http::BAD_REQUEST,
+                "upstream",
+                Some(410),
+            ),
+            (TooLarge, Http::BAD_REQUEST, "too_large", None),
+            (InvalidUrl, Http::BAD_REQUEST, "invalid_url", None),
+        ] {
+            let response = error.into_response();
+            assert_eq!(response.status(), expected);
+            let bytes = axum::body::to_bytes(response.into_body(), 512)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["descriptor_error"], code);
+            assert_eq!(body["source_status"].as_u64(), source);
+        }
+        let url = "https://127.0.0.1/nzb?apikey=private-test-value";
+        let error = fetch(&Client::new(), url, 512).await.unwrap_err();
+        assert_eq!(error, InvalidUrl);
+        assert!(!error.to_string().contains("private-test-value"));
+    }
 
     #[test]
     fn each_resolved_redirect_requires_an_eligible_https_destination() {

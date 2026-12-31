@@ -1,21 +1,22 @@
-use streamarr_downloader_common::control::{DownloadControl, RatePolicy};
 mod api;
 mod config;
 mod db;
 mod error;
 mod models;
-mod queue;
 mod torrent;
-mod webhooks;
 
 use crate::api::AppState;
 use crate::config::Config;
 use crate::db::Database;
-use crate::queue::priority_queue::PriorityQueue;
 use crate::torrent::worker::DownloadWorker;
-use crate::webhooks::client::WebhookClient;
 use std::sync::Arc;
-use streamarr_downloader_common::auth::ServiceAuth;
+use streamarr_downloader_common::{
+    auth::ServiceAuth,
+    config::server_address,
+    control::RatePolicy,
+    service::Downloader,
+    webhooks::{WebhookClient, WebhookConfig},
+};
 use tracing::info;
 
 #[tokio::main]
@@ -27,14 +28,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
-    let config = Config::from_env().map_err(|e| {
-        eprintln!("Configuration error: {}", e);
-        e
-    })?;
-    let auth = ServiceAuth::new(
-        "torrent",
-        &std::env::var("WEBHOOK_SECRET").unwrap_or_default(),
-    )?;
+    let config = Config::from_env()?;
+    let addr = server_address()?;
+    let webhook = WebhookConfig::from_env()?;
+    let auth = ServiceAuth::from_env("torrent")?;
     info!("Configuration loaded from environment");
 
     // Ensure directories exist
@@ -46,45 +43,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("Failed to open database: {}", e))?,
     );
     info!("Database opened at {}", config.download.db_path.display());
-    let network = db.network(&auth).await?;
-
-    let control = Arc::new(DownloadControl::open(db.conn.clone(), RatePolicy::Torrent)?);
-    let queue = Arc::new(PriorityQueue::new());
+    let service = Downloader::open(&db.conn, &auth, RatePolicy::Torrent).await?;
     for entry in db.load_pending_jobs()? {
-        queue.push(entry);
+        service.queue.push(entry);
     }
-    let webhook_client = Arc::new(WebhookClient::new(
-        config.webhooks.clone(),
-        db.outbox(),
-        auth.clone(),
-    )?);
 
-    tokio::spawn(webhook_client.clone().redelivery_loop());
+    let webhook_client = WebhookClient::start(webhook, db.conn.clone(), &auth)?;
 
-    // Start download worker
     let worker = Arc::new(DownloadWorker::new(
-        config.clone(),
-        queue.clone(),
+        config,
+        service.clone(),
         db.clone(),
-        network.clone(),
-        control.clone(),
         webhook_client,
     ));
-    let worker_handle = worker.clone();
-    tokio::spawn(async move {
-        worker_handle.run().await;
-    });
+    tokio::spawn(worker.run());
 
-    let state = AppState {
-        control,
-        db,
-        queue,
-        network,
-    };
+    let state = AppState { service, db };
+    let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
 
-    let app = api::router(state, &auth).layer(tower_http::trace::TraceLayer::new_for_http());
-
-    let addr = format!("{}:{}", config.server.host, config.server.port);
     info!("Starting server on {}", addr);
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;

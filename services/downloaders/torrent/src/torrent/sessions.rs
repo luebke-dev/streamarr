@@ -27,6 +27,10 @@ impl Drop for Sessions {
 }
 
 impl Resources for Sessions {
+    // Each transfer holds a network lease until its handle is detached.
+    // Between transfers the discovery runtime can be retired with the old tunnel.
+    const RECONNECT_STALE_TUNNEL: bool = true;
+
     fn connections(&self) -> usize {
         self.engine.get().map_or(0, |engine| engine.live_peers())
     }

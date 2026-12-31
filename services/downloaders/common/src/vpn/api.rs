@@ -42,7 +42,7 @@ fn invalid(reason: &'static str) -> Error {
 
 impl<R: Resources> Network<R> {
     /// Mount inside the existing authenticated service router only.
-    pub fn private_routes(&self) -> Router {
+    pub(crate) fn private_routes(&self) -> Router {
         Router::new()
             .route("/api/wireguard", get(status::<R>).put(update::<R>))
             .with_state(self.clone())

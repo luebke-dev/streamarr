@@ -83,8 +83,12 @@ Example fields from a `201 Created` response
 
 - `GET /api/jobs` lists jobs.
 - `GET /api/jobs/{id}` returns the current status.
+- `POST /api/jobs/{id}/pause` pauses a queued or downloading torrent and frees its slot. The pause survives a service restart and a queue-wide resume.
+- `POST /api/jobs/{id}/resume` returns the torrent to the queue at its existing priority. The service checks saved pieces before continuing. A queue-wide pause stays in effect.
 - `POST /api/jobs/{id}/promote` raises a queued or running job to immediate playback. Add `?priority=prefetch` for the next episode. Promotion never lowers priority or resumes a paused job.
 - `DELETE /api/jobs/{id}` cancels the job.
+
+Each new job downloads into its own directory named after its UUID under the selected destination. Keep the directory intact while the job is paused. The client only reuses files inside the job's own directory.
 
 ### Health check
 
@@ -98,6 +102,7 @@ curl http://127.0.0.1:3002/api/health
 |---|---|
 | `queued` | Waiting to start |
 | `downloading` | Actively downloading |
+| `paused` | Individually paused, waiting for a resume request |
 | `seeding` | Download complete, seeding to target ratio |
 | `completed` | Finished |
 | `failed` | Download failed |

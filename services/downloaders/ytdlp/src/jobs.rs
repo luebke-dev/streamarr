@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use streamarr_downloader_common::{
     database::{self, JobFilter},
-    queue::{PriorityQueue, QueueEntry},
+    queue::QueueEntry,
 };
 use uuid::Uuid;
 
@@ -100,7 +100,7 @@ fn row(r: &rusqlite::Row<'_>) -> Result<Job> {
     })
 }
 
-pub fn init(db: &Connection, queue: &PriorityQueue, root: &std::path::Path) -> Result<()> {
+pub fn init(db: &Connection, root: &std::path::Path) -> Result<Vec<QueueEntry>> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, selection TEXT NOT NULL, priority INTEGER NOT NULL,
@@ -128,13 +128,10 @@ pub fn init(db: &Connection, queue: &PriorityQueue, root: &std::path::Path) -> R
             state(db, job.id, "completed", None)?;
         }
     }
-    for item in database::restore_queue(
+    database::restore_queue(
         db,
         "UPDATE jobs SET status='queued',seal=NULL, speed_bps=0 WHERE status='downloading'",
-    )? {
-        queue.push(item);
-    }
-    Ok(())
+    )
 }
 
 pub fn create(db: &Connection, id: Uuid, selection: &Selection, priority: u8) -> Result<bool> {
@@ -147,12 +144,7 @@ pub fn create(db: &Connection, id: Uuid, selection: &Selection, priority: u8) ->
 }
 
 pub fn get(db: &Connection, id: Uuid) -> Result<Option<Job>> {
-    db.query_row(
-        &format!("SELECT {FIELDS} FROM jobs WHERE id=?1"),
-        [id.to_string()],
-        row,
-    )
-    .optional()
+    database::get_job(db, FIELDS, id, row)
 }
 
 pub fn list(db: &Connection, filter: JobFilter) -> Result<Vec<Job>> {
@@ -186,12 +178,11 @@ pub fn state(db: &Connection, id: Uuid, status: &str, error: Option<&str>) -> Re
     )
 }
 
-pub fn start(db: &Connection, id: Uuid) -> Result<bool> {
-    Ok(db.execute(
-        "UPDATE jobs SET status='downloading',error=NULL
-        WHERE id=?1 AND status='queued'",
-        [id.to_string()],
-    )? == 1)
+pub fn claim(
+    db: &Connection,
+    slot: &streamarr_downloader_common::queue::Slot,
+) -> Result<Option<Job>> {
+    database::claim_job(db, slot, FIELDS, row)
 }
 
 pub fn retry(db: &Connection, id: Uuid, when: i64) -> Result<usize> {

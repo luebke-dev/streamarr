@@ -13,8 +13,6 @@ use crate::downloader::nzb_parser::parse_nzb;
 use crate::downloader::par2file::{recovery_blocks_in_volume, Par2Outcome, Report};
 use crate::models::job::{Job, JobStatus};
 use crate::models::processing::{Phase, Processing};
-use crate::queue::priority_queue::PriorityQueue;
-use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
 use articles::{Articles, Reader};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -24,7 +22,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamarr_downloader_common::control::DownloadControl;
 use streamarr_downloader_common::destination;
-use streamarr_downloader_common::queue::Slot;
+use streamarr_downloader_common::queue::{PriorityQueue, Slot};
+use streamarr_downloader_common::service::Downloader;
+use streamarr_downloader_common::webhooks::{WebhookClient, WebhookEvent, WebhookPayload};
 use streamarr_downloader_common::vpn::{Access, Dialer, Resources};
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
@@ -92,14 +92,13 @@ pub type JobStore = Arc<RwLock<HashMap<Uuid, Job>>>;
 #[derive(Clone)]
 pub struct DownloadWorker {
     config: Config,
-    queue: Arc<PriorityQueue>,
+    service: Arc<Downloader<ProviderPool>>,
     jobs: JobStore,
     db: Arc<Database>,
     nntp_pool: Arc<NntpPool>,
     network_generation: Option<u64>,
     webhook_client: Arc<WebhookClient>,
     article_cache: ArticleCache,
-    control: Arc<DownloadControl>,
     space: storage::Space,
     postprocessing: processing::Postprocessing,
 }
@@ -139,17 +138,16 @@ async fn loop_restore(
 impl DownloadWorker {
     pub fn new(
         config: Config,
-        queue: Arc<PriorityQueue>,
+        service: Arc<Downloader<ProviderPool>>,
         jobs: JobStore,
         db: Arc<Database>,
         webhook_client: Arc<WebhookClient>,
-        control: Arc<DownloadControl>,
     ) -> Self {
-        let nntp_pool = Self::pool(&config, &control, Dialer::Blocked);
+        let nntp_pool = Self::pool(&config, &service.control, Dialer::Blocked);
         let article_cache = ArticleCache::new(config.download.article_cache_mb * 1024 * 1024);
         Self {
             config,
-            queue,
+            service,
             jobs,
             db,
             nntp_pool,
@@ -158,7 +156,6 @@ impl DownloadWorker {
             article_cache,
             space: storage::Space::default(),
             postprocessing: processing::Postprocessing::default(),
-            control,
         }
     }
 
@@ -175,7 +172,7 @@ impl DownloadWorker {
         )
     }
 
-    pub async fn run(mut self, network: crate::api::DownloadNetwork) {
+    pub async fn run(mut self) {
         let mut active = tokio::task::JoinSet::new();
         let defaults = self.config.clone();
         // Open sockets on demand. A startup fan-out would race the previous
@@ -183,8 +180,8 @@ impl DownloadWorker {
         let mut keepalive = tokio::time::interval(Duration::from_secs(60));
         keepalive.tick().await;
         loop {
-            self.control.wait_if_paused().await;
-            let lease = network.acquire().await;
+            self.service.control.wait_if_paused().await;
+            let lease = self.service.network.acquire().await;
             let ready = lease.ready()
                 && defaults
                     .usenet
@@ -193,9 +190,9 @@ impl DownloadWorker {
                         self.apply_settings(&defaults, provider, settings, &lease);
                         self.nntp_pool.available()
                     });
-            if let Some(slot) = self.queue.next(
+            if let Some(slot) = self.service.queue.next(
                 self.config.download.max_concurrent_jobs,
-                ready && !self.control.is_paused(),
+                ready && !self.service.control.is_paused(),
             ) {
                 let worker = self.clone();
                 active.spawn(async move {
@@ -213,9 +210,9 @@ impl DownloadWorker {
                         error!("Download task failed: {e}");
                     }
                 }
-                _ = self.queue.changed() => {}
+                _ = self.service.queue.changed() => {}
                 _ = keepalive.tick() => {
-                    let lease = network.acquire().await;
+                    let lease = self.service.network.acquire().await;
                     if ready && lease.ready() && Some(lease.generation()) == self.network_generation {
                         let pool = self.nntp_pool.clone();
                         tokio::spawn(async move {
@@ -224,7 +221,7 @@ impl DownloadWorker {
                         });
                     }
                 }
-                _ = tokio::time::sleep(Duration::from_secs(2)), if !self.queue.is_empty() => {}
+                _ = tokio::time::sleep(Duration::from_secs(2)), if !self.service.queue.is_empty() => {}
             }
         }
     }
@@ -244,7 +241,7 @@ impl DownloadWorker {
         {
             self.config.usenet = provider;
             // Each in-flight job holds its previous pool until it finishes.
-            self.nntp_pool = Self::pool(&self.config, &self.control, access.dialer());
+            self.nntp_pool = Self::pool(&self.config, &self.service.control, access.dialer());
             self.network_generation = Some(access.generation());
             *access.resources.0.lock().unwrap_or_else(|e| e.into_inner()) =
                 Arc::downgrade(&self.nntp_pool);
@@ -264,7 +261,7 @@ impl DownloadWorker {
         };
         if let Err(e) = self.db.update_job_status(&id, &status, reason, None, None) {
             error!("Cannot preserve deferred job {id}: {e}");
-            self.control.set_paused(true);
+            self.service.control.set_paused(true);
         }
         job.status = status;
         job.started_at = None;
@@ -275,11 +272,7 @@ impl DownloadWorker {
             if reason.is_some() {
                 warn!("Keeping job {id} queued until NNTP recovers");
             }
-            self.queue.push(crate::models::job::QueueEntry {
-                job_id: id,
-                priority: job.priority,
-                created_at: job.created_at,
-            });
+            self.service.queue.push(job.entry());
         }
     }
 
@@ -317,12 +310,8 @@ impl DownloadWorker {
                 None,
             ) {
                 error!("Cannot start job {job_id}: {e}");
-                self.control.set_paused(true);
-                self.queue.push(crate::models::job::QueueEntry {
-                    job_id,
-                    priority: job.priority,
-                    created_at: job.created_at,
-                });
+                self.service.control.set_paused(true);
+                self.service.queue.push(job.entry());
                 return;
             }
             job.status = JobStatus::Downloading;
@@ -376,7 +365,7 @@ impl DownloadWorker {
         }
 
         // --- Pre-check: STAT a sample of segments to detect dead/DMCA'd releases ---
-        if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
+        if Self::wait_for_job(&self.service.control, &self.jobs, job_id, Some(&self.service.queue)).await {
             return;
         }
         if checkpoints.is_empty() && parts.is_empty() {
@@ -516,8 +505,8 @@ impl DownloadWorker {
         let progress_db = self.db.clone();
         let network_bytes = Arc::new(AtomicU64::new(0));
         let progress_network = network_bytes.clone();
-        let progress_control = self.control.clone();
-        let progress_queue = self.queue.clone();
+        let progress_control = self.service.control.clone();
+        let progress_queue = self.service.queue.clone();
         let progress_counter = downloaded_bytes.clone();
         let progress_total = total_bytes;
         let checks = Arc::new(Checks::default());
@@ -675,7 +664,7 @@ impl DownloadWorker {
             let rar_tx = archive::first_rar(&file.filename).then(|| rar_done_tx.clone());
             let pipeline_depth = self.config.nntp.pipeline_requests;
             let file_permit = file_semaphore.clone();
-            let control = self.control.clone();
+            let control = self.service.control.clone();
 
             file_handles.spawn(async move {
                 let _permit = file_permit.acquire().await
@@ -851,7 +840,7 @@ impl DownloadWorker {
                 0,
             ) {
                 error!("Failed to persist transfer checkpoint: {e}");
-                self.control.set_paused(true);
+                self.service.control.set_paused(true);
             }
         }
         if total_failed_segments > 0 && has_par2_files {
@@ -957,7 +946,7 @@ impl DownloadWorker {
                     Some(completed_at),
                 ) {
                     error!("Could not commit terminal state for {job_id}: {e}");
-                    self.control.set_paused(true);
+                    self.service.control.set_paused(true);
                     return;
                 }
                 job.speed_bps = 0;
@@ -1238,7 +1227,7 @@ impl DownloadWorker {
                     Err(SegmentFailure::Unavailable) => return Err(PROVIDER_UNAVAILABLE.into()),
                     Err(_) => return Ok(false),
                 };
-                Self::write_segment(&mut prefix, &path, &data.bytes, &self.control, &self.jobs, articles.job).await?;
+                Self::write_segment(&mut prefix, &path, &data.bytes, &self.service.control, &self.jobs, articles.job).await?;
             }
         }
         if prefix.bytes == 0 { return Ok(false); }
@@ -1356,7 +1345,7 @@ impl DownloadWorker {
 
     /// Keep the verified file prefixes and re-queue from them on explicit resume.
     async fn pause_storage(&self, job_id: Uuid, error_msg: &str) {
-        if let Err(err) = self.control.persist_pause(true) {
+        if let Err(err) = self.service.control.persist_pause(true) {
             warn!("Could not persist global disk pause: {}", err);
         }
         let msg = error_msg.trim_start_matches("DISKFULL:").trim();
@@ -1413,7 +1402,7 @@ impl DownloadWorker {
                     Some(completed_at),
                 ) {
                     error!("Could not commit terminal state for {job_id}: {e}");
-                    self.control.set_paused(true);
+                    self.service.control.set_paused(true);
                     return;
                 }
                 job.speed_bps = 0;

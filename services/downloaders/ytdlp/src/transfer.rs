@@ -124,7 +124,7 @@ pub async fn acquire(s: &Service, job: &Job) -> Result<Staging, Failure> {
     // Metadata and workers must acquire these in the same order. A waiting
     // VPN writer could otherwise prevent either side from making progress.
     let slot = s.capacity.acquire().await.map_err(|_| Failure::Storage)?;
-    let lease = s.network.acquire().await;
+    let lease = s.downloader.network.acquire().await;
     let candidate = provider::inspect(&job.selection.source, &lease).await?;
     drop(slot);
     if candidate.metadata.fingerprint() != job.selection.fingerprint {
@@ -148,7 +148,7 @@ pub async fn acquire(s: &Service, job: &Job) -> Result<Staging, Failure> {
             return Err(Failure::Unsupported);
         }
         header.extend_from_slice(&chunk[..(12 - header.len()).min(chunk.len())]);
-        s.control.throttle(chunk.len() as u64).await;
+        s.downloader.control.throttle(chunk.len() as u64).await;
         file.write_all(&chunk).await.map_err(|_| Failure::Storage)?;
         digest.update(&chunk);
         done += chunk.len() as u64;

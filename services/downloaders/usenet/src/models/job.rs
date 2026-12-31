@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use streamarr_downloader_common::queue::{job_priority, QueueEntry};
 
 use uuid::Uuid;
 
@@ -37,12 +38,20 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn entry(&self) -> QueueEntry {
+        QueueEntry {
+            job_id: self.id,
+            priority: self.priority,
+            created_at: self.created_at,
+        }
+    }
+
     pub fn new(request: CreateJobRequest) -> Self {
         Self {
             id: request.job_id.unwrap_or_else(Uuid::new_v4),
             name: request.name,
             status: JobStatus::Queued,
-            priority: request.priority.unwrap_or(5).clamp(1, 10),
+            priority: job_priority(request.priority),
             category: request.category,
             destination: request.destination,
             progress: 0.0,
@@ -57,8 +66,6 @@ impl Job {
         }
     }
 }
-
-pub use streamarr_downloader_common::queue::QueueEntry;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

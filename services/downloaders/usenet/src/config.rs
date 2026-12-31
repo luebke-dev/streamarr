@@ -1,21 +1,14 @@
 use std::env;
 use std::path::PathBuf;
+use streamarr_downloader_common::config::{env_or, env_parse};
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub server: ServerConfig,
     pub usenet: UsenetConfig,
     pub backup_servers: Vec<UsenetConfig>,
     pub nntp: NntpConfig,
-    pub webhooks: WebhookConfig,
     pub download: DownloadConfig,
     pub database_path: PathBuf,
-}
-
-#[derive(Debug, Clone)]
-pub struct ServerConfig {
-    pub host: String,
-    pub port: u16,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,8 +29,6 @@ pub struct UsenetConfig {
     /// auto-resume. Primary defaults to required, backups to optional.
     pub optional: bool,
 }
-
-pub use streamarr_downloader_common::webhooks::WebhookConfig;
 
 #[derive(Debug, Clone)]
 pub struct DownloadConfig {
@@ -75,45 +66,16 @@ impl Config {
         for i in 1..=5 {
             let prefix = format!("BACKUP_SERVER_{}", i);
             if let Ok(host) = env::var(format!("{}_HOST", prefix)) {
-                backup_servers.push(UsenetConfig {
-                    host,
-                    port: env_parse(&format!("{}_PORT", prefix), 563)?,
-                    tls: env_parse(&format!("{}_TLS", prefix), true)?,
-                    username: env_or(&format!("{}_USERNAME", prefix), ""),
-                    password: env_or(&format!("{}_PASSWORD", prefix), ""),
-                    connections: env_parse(&format!("{}_CONNECTIONS", prefix), 4)?,
-                    retention_days: env_parse(&format!("{}_RETENTION_DAYS", prefix), 0)?,
-                    priority: env_parse(&format!("{}_PRIORITY", prefix), i as u8)?,
-                    optional: env_parse(&format!("{}_OPTIONAL", prefix), true)?,
-                });
+                backup_servers.push(UsenetConfig::from_env(&prefix, host, i)?);
             }
         }
 
         Ok(Self {
-            server: ServerConfig {
-                host: env_or("SERVER_HOST", "0.0.0.0"),
-                port: env_parse("SERVER_PORT", 3000)?,
-            },
-            usenet: UsenetConfig {
-                host: env_or("USENET_HOST", ""),
-                port: env_parse("USENET_PORT", 563)?,
-                tls: env_parse("USENET_TLS", true)?,
-                username: env_or("USENET_USERNAME", ""),
-                password: env_or("USENET_PASSWORD", ""),
-                connections: env_parse("USENET_CONNECTIONS", 20)?,
-                retention_days: env_parse("USENET_RETENTION_DAYS", 0)?,
-                priority: env_parse("USENET_PRIORITY", 0)?,
-                optional: env_parse("USENET_OPTIONAL", false)?,
-            },
+            usenet: UsenetConfig::from_env("USENET", env_or("USENET_HOST", ""), 0)?,
             backup_servers,
             nntp: NntpConfig {
                 timeout_secs: env_parse("NNTP_TIMEOUT_SECS", 60)?,
                 pipeline_requests: env_parse("NNTP_PIPELINE_REQUESTS", 2)?,
-            },
-            webhooks: WebhookConfig {
-                url: env_or("WEBHOOK_URL", ""),
-                timeout_secs: env_parse("WEBHOOK_TIMEOUT_SECS", 10)?,
-                max_retries: env_parse("WEBHOOK_MAX_RETRIES", 3)?,
             },
             download: DownloadConfig {
                 directory: PathBuf::from(env_or("DOWNLOAD_DIR", "/downloads")),
@@ -127,10 +89,6 @@ impl Config {
             database_path: PathBuf::from(env_or("DATABASE_PATH", "/data/usenet.db")),
         })
     }
-}
-
-fn env_or(key: &str, default: &str) -> String {
-    env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -167,6 +125,24 @@ struct Provider {
 }
 
 impl UsenetConfig {
+    fn from_env(prefix: &str, host: String, index: u8) -> Result<Self, String> {
+        let primary = index == 0;
+        Ok(Self {
+            host,
+            port: env_parse(&format!("{prefix}_PORT"), 563)?,
+            tls: env_parse(&format!("{prefix}_TLS"), true)?,
+            username: env_or(&format!("{prefix}_USERNAME"), ""),
+            password: env_or(&format!("{prefix}_PASSWORD"), ""),
+            connections: env_parse(
+                &format!("{prefix}_CONNECTIONS"),
+                if primary { 20 } else { 4 },
+            )?,
+            retention_days: env_parse(&format!("{prefix}_RETENTION_DAYS"), 0)?,
+            priority: env_parse(&format!("{prefix}_PRIORITY"), index)?,
+            optional: env_parse(&format!("{prefix}_OPTIONAL"), !primary)?,
+        })
+    }
+
     // The setup file is atomically replaced by the admin API. Legacy
     // environment settings remain in force until the first explicit save.
     pub fn provider(&self) -> Option<(Self, JobSettings)> {
@@ -210,18 +186,6 @@ impl UsenetConfig {
             return None;
         }
         Some((config, settings))
-    }
-}
-
-fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> Result<T, String>
-where
-    T::Err: std::fmt::Display,
-{
-    match env::var(key) {
-        Ok(val) => val
-            .parse()
-            .map_err(|e| format!("Invalid value for {}: {}", key, e)),
-        Err(_) => Ok(default),
     }
 }
 

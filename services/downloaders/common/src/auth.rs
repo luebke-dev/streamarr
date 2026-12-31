@@ -23,6 +23,13 @@ pub struct ServiceAuth {
 }
 
 impl ServiceAuth {
+    pub fn from_env(service: &'static str) -> Result<Self, &'static str> {
+        Self::new(
+            service,
+            &std::env::var("WEBHOOK_SECRET").unwrap_or_default(),
+        )
+    }
+
     pub fn new(service: &'static str, secret: &str) -> Result<Self, &'static str> {
         if secret.trim().is_empty() {
             return Err("WEBHOOK_SECRET is required for downloader authentication");
@@ -50,7 +57,7 @@ impl ServiceAuth {
         LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key.as_ref()).expect("32-byte HMAC"))
     }
 
-    pub fn protect(&self, router: Router) -> Router {
+    pub(crate) fn protect(&self, router: Router) -> Router {
         router.layer(from_fn_with_state(self.clone(), authenticate))
     }
 

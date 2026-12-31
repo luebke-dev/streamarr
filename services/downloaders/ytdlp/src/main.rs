@@ -14,21 +14,17 @@ use std::{
 };
 use streamarr_downloader_common::{
     auth::ServiceAuth,
-    control::{DownloadControl, RatePolicy},
+    control::RatePolicy,
     database,
-    queue::PriorityQueue,
-    vpn::Network,
+    service::Downloader,
     webhooks::{WebhookClient, WebhookConfig},
-    Outbox,
 };
 use tokio::sync::Semaphore;
 
 #[derive(Clone)]
 struct Service {
     db: jobs::Db,
-    control: Arc<DownloadControl>,
-    queue: Arc<PriorityQueue>,
-    network: Network,
+    downloader: Arc<Downloader>,
     capacity: Arc<Semaphore>,
     root: std::path::PathBuf,
 }
@@ -39,15 +35,14 @@ impl Service {
         root: &Path,
         auth: &ServiceAuth,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let queue = Arc::new(PriorityQueue::new());
-        jobs::init(&*database::lock(&db)?, &queue, root)?;
-        let control = Arc::new(DownloadControl::open(db.clone(), RatePolicy::Http)?);
-        let network = Network::open(db.clone(), auth).await?;
+        let pending = jobs::init(&*database::lock(&db)?, root)?;
+        let downloader = Downloader::open(&db, auth, RatePolicy::Http).await?;
+        for entry in pending {
+            downloader.queue.push(entry);
+        }
         Ok(Self {
             db,
-            control,
-            queue,
-            network,
+            downloader,
             capacity: Arc::new(Semaphore::new(1)),
             root: root.canonicalize()?,
         })
@@ -59,25 +54,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
         .init();
-    let auth = ServiceAuth::new("ytdlp", &env::var("WEBHOOK_SECRET").unwrap_or_default())?;
+    let auth = ServiceAuth::from_env("ytdlp")?;
     let db = Arc::new(Mutex::new(database::open(Path::new("/data/ytdlp.db"))?));
-    let hooks = Arc::new(WebhookClient::new(
-        WebhookConfig {
-            url: env::var("WEBHOOK_URL")?,
-            timeout_secs: 10,
-            max_retries: 3,
-        },
-        Outbox::new(db.clone()),
-        auth.clone(),
-    )?);
+    let webhook = WebhookConfig::new(env::var("WEBHOOK_URL")?);
     let svc = Service::open(db, Path::new("/downloads"), &auth).await?;
-    tokio::spawn(hooks.clone().redelivery_loop());
+    let hooks = WebhookClient::start(webhook, svc.db.clone(), &auth)?;
     tokio::spawn(worker::receipts(svc.clone(), hooks));
     tokio::spawn(worker::dispatch(svc.clone()));
     let address = SocketAddr::from(([0, 0, 0, 0], 3000));
     axum::serve(
         tokio::net::TcpListener::bind(address).await?,
-        api::router(svc, &auth),
+        api::router(svc),
     )
     .with_graceful_shutdown(shutdown())
     .await?;

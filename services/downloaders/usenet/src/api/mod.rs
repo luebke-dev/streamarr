@@ -1,46 +1,43 @@
-pub mod health;
-pub mod jobs;
+mod jobs;
 
-use crate::db::Database;
-use crate::downloader::worker::JobStore;
-use crate::queue::priority_queue::PriorityQueue;
-use axum::routing::{delete, get, post};
-use axum::Router;
+use crate::{
+    config::UsenetConfig,
+    db::Database,
+    downloader::worker::{JobStore, ProviderPool},
+};
+use axum::{
+    extract::State,
+    routing::{get, post},
+    Json, Router,
+};
+use serde_json::{json, Value};
 use std::sync::Arc;
-use streamarr_downloader_common::auth::ServiceAuth;
-use streamarr_downloader_common::control::DownloadControl;
-
-pub type DownloadNetwork =
-    streamarr_downloader_common::vpn::Network<crate::downloader::worker::ProviderPool>;
+use streamarr_downloader_common::service::Downloader;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub provider: crate::config::UsenetConfig,
+    pub provider: UsenetConfig,
     pub jobs: JobStore,
-    pub queue: Arc<PriorityQueue>,
     pub db: Arc<Database>,
-    pub control: Arc<DownloadControl>,
-    pub network: DownloadNetwork,
+    pub service: Arc<Downloader<ProviderPool>>,
 }
 
-pub fn router(state: AppState, auth: &ServiceAuth) -> Router {
-    let vpn = state.network.private_routes();
-    let status = streamarr_downloader_common::status::routes(
-        state.control.clone(),
-        state.queue.clone(),
-        state.network.clone(),
-    );
-    let private = Router::new()
-        .route("/api/jobs", post(jobs::create_job))
-        .route("/api/jobs", get(jobs::list_jobs))
-        .route("/api/jobs/{id}", get(jobs::get_job))
-        .route("/api/jobs/{id}", delete(jobs::cancel_job))
+async fn health(State(provider): State<UsenetConfig>) -> Json<Value> {
+    Json(json!({ "status": "ok", "configured": provider.provider().is_some() }))
+}
+
+pub fn router(state: AppState) -> Router {
+    let service = state.service.clone();
+    let probe = get(health).with_state(state.provider.clone());
+    let jobs = Router::new()
+        .route("/api/jobs", get(jobs::list_jobs).post(jobs::create_job))
+        .route(
+            "/api/jobs/{id}",
+            get(jobs::get_job).delete(jobs::cancel_job),
+        )
         .route("/api/jobs/{id}/pause", post(jobs::pause_job))
         .route("/api/jobs/{id}/resume", post(jobs::resume_job))
         .route("/api/jobs/{id}/promote", post(jobs::promote_job))
-        .with_state(state.clone());
-    let health = Router::new()
-        .route("/api/health", get(health::health))
         .with_state(state);
-    auth.protect(private.merge(vpn).merge(status)).merge(health)
+    service.router(jobs, probe)
 }

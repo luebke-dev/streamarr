@@ -1,144 +1,139 @@
 use crate::api::AppState;
 use crate::error::AppError;
-use crate::models::job::{CreateJobRequest, Job, JobResponse, JobStatus, QueueEntry};
+use crate::models::job::{CreateJobRequest, Job, JobStatus, TorrentSource};
 use crate::torrent::parser;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
 use streamarr_downloader_common::database::JobFilter;
-use streamarr_downloader_common::queue::Promotion;
-use streamarr_downloader_common::vpn::DescriptorError;
+use streamarr_downloader_common::queue::{JobAction, Promotion};
 use uuid::Uuid;
+
+async fn resolve_source(
+    state: &AppState,
+    request: &mut CreateJobRequest,
+) -> Result<(parser::ParsedTorrent, TorrentSource), AppError> {
+    if let Some(uri) = request.magnet_uri.take() {
+        return Ok((parser::parse_magnet(&uri)?, TorrentSource::Magnet(uri)));
+    }
+
+    let (bytes, encoded) = if let Some(url) = &request.torrent_url {
+        let bytes = state.service.network.fetch(url).await?;
+        (bytes, None)
+    } else if let Some(encoded) = request.torrent_content.take() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&encoded)
+            .map_err(|e| AppError::InvalidTorrent(format!("Invalid base64: {e}")))?;
+        (bytes, Some(encoded))
+    } else {
+        return Err(AppError::InvalidTorrent(
+            "Either magnet_uri, torrent_url, or torrent_content must be provided".to_string(),
+        ));
+    };
+    let parsed = parser::parse_torrent_file(&bytes)?;
+    let encoded =
+        encoded.unwrap_or_else(|| base64::engine::general_purpose::STANDARD.encode(bytes));
+    Ok((parsed, TorrentSource::Metadata(encoded)))
+}
 
 pub async fn create_job(
     State(state): State<AppState>,
-    Json(request): Json<CreateJobRequest>,
-) -> Result<(StatusCode, Json<JobResponse>), AppError> {
+    Json(mut request): Json<CreateJobRequest>,
+) -> Result<(StatusCode, Json<Job>), AppError> {
+    let _submission = request
+        .job_id
+        .map(|id| {
+            state
+                .service
+                .queue
+                .begin_submission(id)
+                .ok_or(AppError::JobConflict)
+        })
+        .transpose()?;
     // A previous response may have been lost. The source URL may already have expired.
     if let Some(id) = request.job_id {
         if let Some(job) = state.db.get_job(id)? {
-            return Ok((StatusCode::OK, Json(response(&state, &job))));
+            return Ok((StatusCode::OK, Json(response(&state, job))));
         }
     }
-    // Resolve torrent source: magnet_uri, torrent_url, or torrent_content
-    let (name, info_hash, magnet_uri, torrent_content) =
-        if let Some(ref magnet) = request.magnet_uri {
-            let parsed = parser::parse_magnet(magnet)?;
-            let name = request
-                .name
-                .clone()
-                .or(parsed.display_name.clone())
-                .unwrap_or_else(|| parsed.info_hash.clone());
-            (name, Some(parsed.info_hash), Some(magnet.clone()), None)
-        } else if let Some(ref url) = request.torrent_url {
-            let bytes = state.network.fetch(url).await.map_err(|err| match err {
-                DescriptorError::Invalid(reason) => AppError::InvalidTorrent(reason.into()),
-                DescriptorError::Unavailable => AppError::Unavailable,
-            })?;
-            let parsed = parser::parse_torrent_file(&bytes)?;
-            let name = request.name.clone().unwrap_or(parsed.name);
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            (name, Some(parsed.info_hash), None, Some(encoded))
-        } else if let Some(ref content) = request.torrent_content {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(content)
-                .map_err(|e| AppError::InvalidTorrent(format!("Invalid base64: {}", e)))?;
-            let parsed = parser::parse_torrent_file(&bytes)?;
-            let name = request.name.clone().unwrap_or(parsed.name);
-            (name, Some(parsed.info_hash), None, Some(content.clone()))
-        } else {
-            return Err(AppError::InvalidTorrent(
-                "Either magnet_uri, torrent_url, or torrent_content must be provided".to_string(),
-            ));
-        };
-
-    let mut job = Job::new(&request, name, info_hash);
-    job.magnet_uri = magnet_uri;
-    job.torrent_content = torrent_content;
-
-    let response = JobResponse::from(&job);
-    let entry = QueueEntry {
-        job_id: job.id,
-        priority: job.priority,
-        created_at: job.created_at,
-    };
-
-    if state.db.insert_job(&job)? == 0 {
+    let (parsed, source) = resolve_source(&state, &mut request).await?;
+    let job = Job::new(request, parsed.name, Some(parsed.info_hash));
+    if state.db.insert_job(&job, &source, &state.service.queue)? == 0 {
         return get_job(State(state), Path(job.id))
             .await
             .map(|job| (StatusCode::OK, job));
     }
-    state.queue.push(entry);
-
-    Ok((StatusCode::CREATED, Json(response)))
+    Ok((StatusCode::CREATED, Json(job)))
 }
 
-fn response(state: &AppState, job: &Job) -> JobResponse {
-    let mut row = JobResponse::from(job);
-    if job.status == JobStatus::Downloading && state.queue.is_preempted(job.id) {
-        row.status = JobStatus::Queued;
-        row.download_speed = 0;
-        row.upload_speed = 0;
+fn response(state: &AppState, mut job: Job) -> Job {
+    if job.status == JobStatus::Downloading && state.service.queue.is_preempted(job.id) {
+        job.status = JobStatus::Queued;
+        job.download_speed = 0;
+        job.upload_speed = 0;
     }
-    row
+    job
+}
+
+fn find_job(state: &AppState, id: Uuid) -> Result<Job, AppError> {
+    state
+        .db
+        .get_job(id)?
+        .ok_or_else(|| AppError::JobNotFound(id.to_string()))
 }
 
 pub async fn list_jobs(
     State(state): State<AppState>,
     Query(filter): Query<JobFilter>,
-) -> Result<Json<Vec<JobResponse>>, AppError> {
+) -> Result<Json<Vec<Job>>, AppError> {
     let jobs = state.db.list_jobs(filter)?;
-    Ok(Json(jobs.iter().map(|job| response(&state, job)).collect()))
+    Ok(Json(
+        jobs.into_iter().map(|job| response(&state, job)).collect(),
+    ))
 }
 
 pub async fn get_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<JobResponse>, AppError> {
-    let job = state
-        .db
-        .get_job(id)?
-        .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-    Ok(Json(response(&state, &job)))
+) -> Result<Json<Job>, AppError> {
+    let job = find_job(&state, id)?;
+    Ok(Json(response(&state, job)))
 }
 
 pub async fn promote_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Query(request): Query<Promotion>,
-) -> Result<Json<JobResponse>, AppError> {
-    let priority = request.priority as u8;
-    let mut job = state
+) -> Result<Json<Job>, AppError> {
+    let job = state
         .db
-        .get_job(id)?
-        .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-    if job.priority < priority && matches!(job.status, JobStatus::Queued | JobStatus::Downloading) {
-        job.priority = state.db.promote(id, priority)?;
-        state.queue.promote(id, job.priority);
-    }
-    Ok(Json(response(&state, &job)))
+        .promote(id, request.priority as u8, &state.service.queue)?;
+    Ok(Json(response(&state, job)))
+}
+
+fn change(state: AppState, id: Uuid, action: JobAction) -> Result<Json<Job>, AppError> {
+    let job = state.db.change(id, action, &state.service.queue)?;
+    Ok(Json(response(&state, job)))
+}
+
+pub async fn pause_job(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Job>, AppError> {
+    change(state, id, JobAction::Pause)
+}
+
+pub async fn resume_job(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Job>, AppError> {
+    change(state, id, JobAction::Resume)
 }
 
 pub async fn cancel_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<JobResponse>, AppError> {
-    // Remove from queue if still queued
-    state.queue.remove(&id);
-
-    let mut job = state
-        .db
-        .get_job(id)?
-        .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-
-    match job.status {
-        JobStatus::Queued | JobStatus::Downloading | JobStatus::Seeding => {
-            job.status = JobStatus::Cancelled;
-            state.db.update_job(&job)?;
-        }
-        _ => {}
-    }
-
-    Ok(Json(JobResponse::from(&job)))
+) -> Result<Json<Job>, AppError> {
+    change(state, id, JobAction::Cancel)
 }

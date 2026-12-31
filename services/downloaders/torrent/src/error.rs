@@ -3,11 +3,17 @@ use axum::response::{IntoResponse, Response};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    #[error(transparent)]
+    Descriptor(#[from] streamarr_downloader_common::vpn::DescriptorError),
+
     #[error("Downloader network unavailable")]
     Unavailable,
 
     #[error("Job not found: {0}")]
     JobNotFound(String),
+
+    #[error("Job is not in a controllable state")]
+    JobConflict,
 
     #[error("Invalid torrent: {0}")]
     InvalidTorrent(String),
@@ -24,8 +30,12 @@ pub enum AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        if let AppError::Descriptor(err) = self {
+            return err.into_response();
+        }
         let (status, message) = match &self {
             AppError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, self.to_string()),
+            AppError::JobConflict => (StatusCode::CONFLICT, self.to_string()),
             AppError::JobNotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
             AppError::InvalidTorrent(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),

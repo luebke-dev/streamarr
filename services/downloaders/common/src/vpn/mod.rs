@@ -33,22 +33,7 @@ use tunnel::offline;
 pub use tunnel::Tunnel;
 use web::fetch;
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum DescriptorError {
-    Invalid(&'static str),
-    Unavailable,
-}
-
-impl From<io::Error> for DescriptorError {
-    fn from(error: io::Error) -> Self {
-        match error.kind() {
-            io::ErrorKind::InvalidInput => Self::Invalid("Expected a public HTTPS download URL"),
-            io::ErrorKind::InvalidData => Self::Invalid("Descriptor exceeds the size limit"),
-            io::ErrorKind::NotFound => Self::Invalid("Descriptor no longer available"),
-            _ => Self::Unavailable,
-        }
-    }
-}
+pub use web::DescriptorError;
 
 pub trait Resources: Default + Send + Sync + 'static {
     /// Opt in when idle connections can be discarded between transfers.
@@ -282,9 +267,8 @@ impl<R: Resources> Network<R> {
     /// Fetch NZB and torrent descriptors under the very same policy as the payload.
     pub async fn fetch(&self, url: &str) -> Result<Vec<u8>, DescriptorError> {
         let access = self.acquire().await;
-        fetch(access.http()?, url, 16 * 1024 * 1024)
-            .await
-            .map_err(Into::into)
+        let client = access.http().map_err(|_| DescriptorError::Offline)?;
+        fetch(client, url, 16 * 1024 * 1024).await
     }
 }
 
