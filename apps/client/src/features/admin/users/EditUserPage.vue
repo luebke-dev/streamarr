@@ -49,6 +49,7 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
+import { AVAILABLE_LOCALES } from 'src/i18n'
 import { getUser, createUser } from 'src/features/admin/access/accessAdminService'
 import { updateUser, updateUserPassword } from 'src/shared/session/userApi'
 import UserHeaderCard from 'src/features/admin/users/UserHeaderCard.vue'
@@ -89,6 +90,7 @@ const {
       ...saved,
       saved,
       password: '',
+      ui_language: AVAILABLE_LOCALES.includes(saved.ui_language) ? saved.ui_language : null,
       audio_languages: saved.audio_languages ?? [saved.audio_language || 'en'],
     }
   },
@@ -122,7 +124,8 @@ async function saveAccount() {
     if (!id) {
       await createUser(password?.trim() ? { ...account, password } : account)
     } else {
-      await updateUser(id, { ...account, ui_language, audio_languages, subtitle_language })
+      if (ui_language) account.ui_language = ui_language
+      await updateUser(id, { ...account, audio_languages, subtitle_language })
       saved = true
       current.saved = { ...current.saved, ...account }
       if (password?.trim()) await updateUserPassword(id, { new_password: password })

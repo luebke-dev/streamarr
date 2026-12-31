@@ -30,8 +30,10 @@ const auth = reactive({
   isSuperuser: false,
   user: { ...user },
   logout: vi.fn(),
+  updateLanguageSettings: vi.fn(),
 })
 const settings = reactive({
+  setLanguage: vi.fn(),
   fetchSubscriptionSettings: vi.fn(),
   fetchInviteSettings: vi.fn(),
   isFriendsEnabled: false,
@@ -65,7 +67,6 @@ vi.mock('vue-router', async (real) => ({
   useRoute: () => route,
   useRouter: () => ({ replace }),
 }))
-vi.mock('src/i18n', () => ({ loadLocale: vi.fn() }))
 vi.mock('src/features/account/devices/DevicesSection.vue', () => ({
   default: { template: '<span />', setup: () => ({ scheduleReload }) },
 }))
@@ -143,6 +144,30 @@ describe('Account toolbar', () => {
   })
 })
 describe('Account overview', () => {
+  it('only offers translated interfaces and keeps media preferences independent', async () => {
+    route.query = { section: 'language' }
+    getCurrentUser.mockResolvedValueOnce({
+      ...user,
+      ui_language: 'fr-FR',
+      audio_languages: ['fr'],
+      subtitle_language: 'ja',
+    })
+    const page = await render(Settings)
+    const [ui, audio, subtitles] = page.findAllComponents({ name: 'QSelect' })
+    expect(ui.props('options').map((item) => item.value)).toEqual(['en-US', 'de-DE'])
+    expect(ui.props('modelValue')).toBe('de-DE')
+    expect(audio.props('modelValue')).toEqual(['fr'])
+    expect(subtitles.props('modelValue')).toBe('ja')
+    expect(auth.updateLanguageSettings).not.toHaveBeenCalled()
+    audio.vm.$emit('update:modelValue', ['es', 'fr'])
+    await flushPromises()
+    expect(auth.updateLanguageSettings).toHaveBeenLastCalledWith({ audio_languages: ['es', 'fr'] })
+    subtitles.vm.$emit('update:modelValue', null)
+    await flushPromises()
+    expect(auth.updateLanguageSettings).toHaveBeenLastCalledWith({ subtitle_language: null })
+    expect(settings.setLanguage).not.toHaveBeenCalled()
+  })
+
   it('offers the shared scanner in the identity card even when QR sign-in is unavailable', async () => {
     const page = await render(Settings)
     const button = page.get('.identity .scan-button')

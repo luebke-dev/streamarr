@@ -1,23 +1,10 @@
 import { defineBoot } from '#q-app/wrappers'
 import { createI18n } from 'vue-i18n'
 import { LocalStorage } from 'quasar'
-import messages, { AVAILABLE_LOCALES, DEFAULT_LOCALE, loadLocale } from 'src/i18n'
-
-function pickInitialLocale() {
-  const savedLanguage = LocalStorage.getItem('user-language')
-  if (savedLanguage && AVAILABLE_LOCALES.includes(savedLanguage)) {
-    return savedLanguage
-  }
-  const browserLanguage = navigator.language || navigator.languages?.[0]
-  if (browserLanguage) {
-    const matched = AVAILABLE_LOCALES.find((l) => browserLanguage.startsWith(l.split('-')[0]))
-    if (matched) return matched
-  }
-  return DEFAULT_LOCALE
-}
+import messages, { DEFAULT_LOCALE, loadLocale, resolveUiLocale } from 'src/i18n'
 
 export default defineBoot(async ({ app }) => {
-  const initial = pickInitialLocale()
+  const initial = resolveUiLocale(LocalStorage.getItem('user-language'))
 
   const i18n = createI18n({
     locale: initial,

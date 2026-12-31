@@ -1,17 +1,4 @@
-// Available languages with native labels and flags.
-// Shared across language selector components.
-
-export const UI_LANGUAGES = [
-  { value: 'en-US', label: 'English', flag: '🇺🇸' },
-  { value: 'de-DE', label: 'Deutsch', flag: '🇩🇪' },
-  { value: 'fr-FR', label: 'Français', flag: '🇫🇷' },
-  { value: 'es-ES', label: 'Español', flag: '🇪🇸' },
-  { value: 'it-IT', label: 'Italiano', flag: '🇮🇹' },
-  { value: 'pt-BR', label: 'Português', flag: '🇧🇷' },
-  { value: 'ja-JP', label: '日本語', flag: '🇯🇵' },
-  { value: 'ko-KR', label: '한국어', flag: '🇰🇷' },
-  { value: 'zh-CN', label: '中文', flag: '🇨🇳' },
-]
+import { AVAILABLE_LOCALES } from 'src/i18n'
 
 export const MEDIA_LANGUAGES = [
   { value: 'en', label: 'English', flag: '🇺🇸' },
@@ -27,6 +14,12 @@ export const MEDIA_LANGUAGES = [
   { value: 'hi', label: 'हिन्दी', flag: '🇮🇳' },
   { value: 'ar', label: 'العربية', flag: '🇸🇦' },
 ]
+
+export const UI_LANGUAGES = AVAILABLE_LOCALES.map((value) => {
+  const language = value.split('-')[0]
+  const option = MEDIA_LANGUAGES.find((item) => item.value === language)
+  return { value, label: option?.label ?? value, flag: option?.flag }
+})
 
 export const SUBTITLE_LANGUAGES_OFF = { value: null, label: 'Off', flag: '🚫' }
 export const LIBRARY_LANGUAGES = [...MEDIA_LANGUAGES, { value: 'nl', label: 'Nederlands' }]

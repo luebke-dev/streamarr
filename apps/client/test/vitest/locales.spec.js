@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import messages, { loadLocale } from 'src/i18n'
+import messages, { AVAILABLE_LOCALES, loadLocale, resolveUiLocale } from 'src/i18n'
+import { UI_LANGUAGES, MEDIA_LANGUAGES, SUBTITLE_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 
 // Only the test bundle loads both languages and their individual feature files.
 const files = import.meta.glob(['../../src/i18n/*/*.js', '!../../src/i18n/*/index.js'], {
@@ -11,6 +12,28 @@ function signature(value) {
   if (typeof value === 'string') return [...new Set(value.match(/\{[a-zA-Z0-9_]+\}/g))].sort()
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, signature(child)]))
 }
+
+it('offers exactly the shipped interface translations, including lazy ones', async () => {
+  const bundles = Object.keys(import.meta.glob('../../src/i18n/*/index.js')).map((path) =>
+    path.split('/').at(-2),
+  )
+  expect(UI_LANGUAGES.map((language) => language.value)).toEqual(AVAILABLE_LOCALES)
+  expect([...AVAILABLE_LOCALES].sort()).toEqual(bundles.sort())
+  for (const { value, label } of UI_LANGUAGES) {
+    expect(label).toBeTruthy()
+    expect(messages[value] ?? (await loadLocale(value))).toBeTruthy()
+  }
+  for (const languages of [MEDIA_LANGUAGES, SUBTITLE_LANGUAGES]) {
+    expect(languages.some(({ value }) => value === 'fr')).toBe(true)
+  }
+})
+
+it('uses a supported interface language for regional or unavailable preferences', () => {
+  expect(resolveUiLocale('de-AT', 'en-US')).toBe('de-DE')
+  expect(resolveUiLocale('fr-FR', 'de-DE')).toBe('de-DE')
+  expect(resolveUiLocale('fr-FR', 'de')).toBe('de-DE')
+  expect(resolveUiLocale(null, 'ja-JP')).toBe('en-US')
+})
 
 it('keeps German lazy and both locales complete, with matching interpolation fields', async () => {
   expect(Object.keys(messages)).toEqual(['en-US'])

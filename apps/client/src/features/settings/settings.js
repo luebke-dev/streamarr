@@ -1,6 +1,8 @@
 import { supportsBilling } from 'src/platform/distribution'
 import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
+import { AVAILABLE_LOCALES, resolveUiLocale } from 'src/i18n'
+import { UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 import { api } from 'src/shared/api/client'
 import { logger } from 'src/shared/utils/logger'
 import { listLibraries } from 'src/features/admin/libraries/libraryAdminService'
@@ -30,11 +32,7 @@ function librariesToPayload(settings) {
 
 export const useSettingsStore = defineStore('settings', {
   state: () => ({
-    language: LocalStorage.getItem('user-language') || 'en-US',
-    availableLanguages: [
-      { value: 'en-US', label: 'English', flag: '🇺🇸' },
-      { value: 'de-DE', label: 'Deutsch', flag: '🇩🇪' },
-    ],
+    language: resolveUiLocale(LocalStorage.getItem('user-language')),
     // System settings
     siteName: 'Streamarr',
     publicUrl: '',
@@ -72,12 +70,9 @@ export const useSettingsStore = defineStore('settings', {
   }),
 
   getters: {
-    currentLanguage: (state) => {
-      return (
-        state.availableLanguages.find((lang) => lang.value === state.language) ||
-        state.availableLanguages[0]
-      )
-    },
+    availableLanguages: () => UI_LANGUAGES,
+    currentLanguage: (state) =>
+      UI_LANGUAGES.find((lang) => lang.value === state.language) || UI_LANGUAGES[0],
     getSiteName: (state) => state.siteName,
     isMoviesEnabled: (state) => state.libraries.movies,
     isShowsEnabled: (state) => state.libraries.shows,
@@ -117,29 +112,13 @@ export const useSettingsStore = defineStore('settings', {
     },
 
     setLanguage(locale) {
+      if (!AVAILABLE_LOCALES.includes(locale)) return
       this.language = locale
       LocalStorage.set('user-language', locale)
     },
 
     initializeLanguage() {
-      const savedLanguage = LocalStorage.getItem('user-language')
-      if (savedLanguage && this.availableLanguages.some((lang) => lang.value === savedLanguage)) {
-        this.language = savedLanguage
-      } else {
-        // Try to detect browser language
-        const browserLanguage = navigator.language || navigator.languages[0]
-        const supportedLanguage = this.availableLanguages.find((lang) =>
-          browserLanguage.startsWith(lang.value.split('-')[0]),
-        )
-
-        if (supportedLanguage) {
-          this.language = supportedLanguage.value
-          LocalStorage.set('user-language', supportedLanguage.value)
-        } else {
-          this.language = 'en-US' // fallback
-          LocalStorage.set('user-language', 'en-US')
-        }
-      }
+      this.setLanguage(resolveUiLocale(LocalStorage.getItem('user-language')))
     },
 
     async fetchSiteName() {

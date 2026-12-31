@@ -73,6 +73,7 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useClipboard } from 'src/shared/composables/useClipboard'
+import { UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { getUser } from 'src/features/admin/access/accessAdminService'
@@ -137,7 +138,9 @@ const sections = computed(() => {
       oidcSubject: a.oidc_sub,
     }),
     section('languagePreferences', 'mdi-translate', {
-      uiLanguage: a.ui_language || t('adminUserPage.default'),
+      uiLanguage:
+        UI_LANGUAGES.find((option) => option.value === a.ui_language)?.label ||
+        t('adminUserPage.default'),
       audioLanguages:
         a.audio_languages?.join(', ') || a.audio_language || t('adminUserPage.default'),
       subtitleLanguage: a.subtitle_language || t('adminUserPage.disabled'),

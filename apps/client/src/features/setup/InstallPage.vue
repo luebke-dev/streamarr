@@ -302,6 +302,7 @@ import { getInstallStatus, getInstallWizard, setupInstall } from 'src/features/a
 import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/features/settings/settings'
 import { loadLocale } from 'src/i18n'
+import { UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 import { logger } from 'src/shared/utils/logger'
 import SetupFrame from 'src/features/setup/SetupFrame.vue'
 import { installSteps } from 'src/features/setup/setupSteps'
@@ -336,18 +337,13 @@ export default defineComponent({
       locale: locale.value,
     })
 
-    const localeOptions = [
-      { value: 'de-DE', label: 'Deutsch (Deutschland)' },
-      { value: 'en-US', label: 'English (United States)' },
-    ]
-
     const isValidEmail = (val) => {
       const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
       return emailPattern.test(val)
     }
 
     const getLocaleLabel = (locale) => {
-      const option = localeOptions.find((o) => o.value === locale)
+      const option = UI_LANGUAGES.find((o) => o.value === locale)
       return option ? option.label : locale
     }
 
@@ -483,7 +479,7 @@ export default defineComponent({
       error,
       step,
       form,
-      localeOptions,
+      localeOptions: UI_LANGUAGES,
       isValidEmail,
       getLocaleLabel,
       t,

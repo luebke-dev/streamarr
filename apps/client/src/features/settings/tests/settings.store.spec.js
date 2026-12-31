@@ -147,6 +147,14 @@ describe('useSettingsStore', () => {
   })
 
   describe('setLanguage', () => {
+    it('never persists an unavailable interface language', () => {
+      const store = useSettingsStore()
+      store.setLanguage('de-DE')
+      store.setLanguage('fr-FR')
+      expect(store.language).toBe('de-DE')
+      expect(mockLocalStorageSet).toHaveBeenCalledExactlyOnceWith('user-language', 'de-DE')
+    })
+
     it('updates state.language', () => {
       const store = useSettingsStore()
       store.setLanguage('de-DE')

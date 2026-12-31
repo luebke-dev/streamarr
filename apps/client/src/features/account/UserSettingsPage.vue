@@ -196,7 +196,7 @@
                       </div>
                       <q-select
                         v-model="selectedUiLanguage"
-                        :options="availableUiLanguages"
+                        :options="UI_LANGUAGES"
                         option-value="value"
                         option-label="label"
                         emit-value
@@ -204,7 +204,7 @@
                         outlined
                         dense
                         :loading="updatingLanguages"
-                        @update:model-value="updateLanguageSettings"
+                        @update:model-value="updateLanguageSettings({ ui_language: $event })"
                       >
                         <template v-slot:prepend>
                           <q-icon name="mdi-web" />
@@ -240,7 +240,7 @@
                         :hint="$t('settings.audioLanguagesHint')"
                         :loading="updatingLanguages"
                         prepend-icon="mdi-volume-high"
-                        @change="updateLanguageSettings"
+                        @change="updateLanguageSettings({ audio_languages: $event })"
                       />
                     </div>
 
@@ -261,7 +261,7 @@
                         dense
                         clearable
                         :loading="updatingLanguages"
-                        @update:model-value="updateLanguageSettings"
+                        @update:model-value="updateLanguageSettings({ subtitle_language: $event })"
                       >
                         <template v-slot:prepend>
                           <q-icon name="mdi-closed-caption" />
@@ -388,7 +388,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { settingsDateFormatter } from 'src/shared/composables/useMediaFormatters'
-import { loadLocale } from 'src/i18n'
+import { loadLocale, resolveUiLocale } from 'src/i18n'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/features/settings/settings'
 import { getCurrentUser, updateUser } from 'src/shared/session/userApi'
@@ -544,10 +544,9 @@ const photoChange = ref(undefined)
 const readingPhoto = ref(false)
 
 // Language settings
-const selectedUiLanguage = ref('en-US')
+const selectedUiLanguage = ref(resolveUiLocale(locale.value))
 const selectedAudioLanguages = ref(['en'])
 const selectedSubtitleLanguage = ref(null)
-const availableUiLanguages = UI_LANGUAGES
 const availableMediaLanguages = MEDIA_LANGUAGES
 const availableSubtitleLanguages = SUBTITLE_LANGUAGES
 
@@ -576,24 +575,19 @@ const hasProfileChanges = computed(() => {
 })
 
 // Language methods
-async function updateLanguageSettings() {
+async function updateLanguageSettings(changes) {
   updatingLanguages.value = true
   try {
-    await authStore.updateLanguageSettings({
-      ui_language: selectedUiLanguage.value,
-      audio_languages: selectedAudioLanguages.value,
-      subtitle_language: selectedSubtitleLanguage.value,
-    })
-
-    if (settingsStore.availableLanguages.some((l) => l.value === selectedUiLanguage.value)) {
-      settingsStore.setLanguage(selectedUiLanguage.value)
-      const target = selectedUiLanguage.value
-      if (!availableLocales.includes(target)) {
-        const loaded = await loadLocale(target)
-        if (loaded) setLocaleMessage(target, loaded)
-      }
-      locale.value = target
+    await authStore.updateLanguageSettings(changes)
+    const target = changes.ui_language
+    if (!target || target !== selectedUiLanguage.value) return
+    if (!availableLocales.includes(target)) {
+      const loaded = await loadLocale(target)
+      if (!loaded || target !== selectedUiLanguage.value) return
+      setLocaleMessage(target, loaded)
     }
+    settingsStore.setLanguage(target)
+    locale.value = target
   } catch (error) {
     logger.error('Failed to update language settings:', error)
   } finally {
@@ -623,7 +617,7 @@ async function loadUserInfo() {
     originalProfileData.value = { ...profileForm.value }
 
     // Load language settings from user data
-    selectedUiLanguage.value = data.ui_language || 'en-US'
+    selectedUiLanguage.value = resolveUiLocale(data.ui_language, locale.value)
     selectedAudioLanguages.value =
       data.audio_languages || (data.audio_language ? [data.audio_language] : ['en'])
     selectedSubtitleLanguage.value = data.subtitle_language || null
