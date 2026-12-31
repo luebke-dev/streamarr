@@ -103,6 +103,16 @@ export async function getMediaItem(itemGuid, options = {}) {
   return response.data
 }
 
+// Lightweight metadata for players, remote devices and parent lookups.
+// Keep the request shape identical so concurrent readers share the cached response.
+export function getMediaSummary(guid) {
+  return getMediaItem(guid, {
+    load_files: false,
+    load_releases: false,
+    load_external_ids: false,
+  })
+}
+
 /**
  * Create a new media item
  * @param {Object} itemData - Media item data

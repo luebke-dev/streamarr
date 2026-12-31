@@ -16,7 +16,7 @@ const metadata = vi.hoisted(() => vi.fn())
 vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => ws }))
 vi.mock('src/shared/api/client', () => ({ api }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => ({ deviceId: 'phone' }) }))
-vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: metadata }))
+vi.mock('src/features/library/mediaApi', () => ({ getMediaSummary: metadata }))
 vi.mock('src/features/playback/usePlay', async (original) => ({
   ...(await original()),
   getAudioFileUrl: vi.fn(),
@@ -179,7 +179,7 @@ it('does not replace video metadata with an earlier song lookup', async () => {
   await flushPromises()
   expect(current.value).toMatchObject({ title: 'New episode', video: true })
   expect(song.value).toBeNull()
-  expect(metadata).not.toHaveBeenCalledWith(id(2), expect.anything())
+  expect(metadata).not.toHaveBeenCalledWith(id(2))
 })
 
 it('ignores a late cast result after switching back to Streamarr', async () => {

@@ -4,7 +4,7 @@ import { useRemoteControlStore } from 'src/features/remote-control/remoteControl
 import { isMediaGuid } from 'src/shared/utils/posterUrls'
 import { playerTrack } from 'src/features/music/musicTracks'
 import { useDevicePlayback } from 'src/features/remote-control/useDevicePlayback'
-import { getMediaItem } from 'src/features/library/mediaApi'
+import { getMediaSummary } from 'src/features/library/mediaApi'
 import { formatTime, getMediaImageUrl } from 'src/shared/composables/useMediaFormatters'
 
 const audioTypes = new Set(['music', 'audio', 'song'])
@@ -29,13 +29,6 @@ function asTrack(status) {
   }
 }
 
-const metadata = (guid) =>
-  getMediaItem(guid, {
-    load_files: false,
-    load_releases: false,
-    load_external_ids: false,
-  })
-
 // Queue entries may only have a song ID. Resolve missing relationships via the
 // existing metadata cache and ignore results for a previous device or track.
 function useTrackDetails(source, target) {
@@ -52,13 +45,13 @@ function useTrackDetails(source, target) {
         current = false
       })
       try {
-        const item = device || !base.albumGuid ? await metadata(guid) : base
+        const item = device || !base.albumGuid ? await getMediaSummary(guid) : base
         if (!current || !item) return
         if (item.media_type === 'SONGS' || (!device && !item.media_type)) {
           const id = item.parent_guid || base.albumGuid
-          const album = id ? await metadata(id) : null
+          const album = id ? await getMediaSummary(id) : null
           if (!current) return
-          const artist = album?.parent_guid ? await metadata(album.parent_guid) : null
+          const artist = album?.parent_guid ? await getMediaSummary(album.parent_guid) : null
           if (!current) return
           const track = playerTrack(item, { album, artist })
           details.value = {

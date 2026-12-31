@@ -2,12 +2,10 @@ import { ref, watch } from 'vue'
 import { useMediaAdminActions } from 'src/features/admin/media/useMediaAdminActions'
 import { libraryForType } from 'src/shared/composables/useMediaFormatters'
 import { logger } from 'src/shared/utils/logger'
-import { getMediaItem, MediaTypes } from '../mediaApi'
+import { getMediaItem, getMediaSummary, MediaTypes } from '../mediaApi'
 import { useMediaUserData } from '../useMediaUserData'
 import { useDetailUpdates } from './useDetailUpdates'
 import { useMediaTypeFlags } from './useMediaTypeFlags'
-
-const parentFields = { load_files: false, load_releases: false, load_external_ids: false }
 
 export function useDetailData(
   guid,
@@ -51,12 +49,10 @@ export function useDetailData(
 
   async function loadParents(parentGuid, request) {
     try {
-      const parent = await getMediaItem(parentGuid, parentFields)
+      const parent = await getMediaSummary(parentGuid)
       if (!request.current()) return
       parentItem.value = parent
-      const show = parent.parent_guid
-        ? await getMediaItem(parent.parent_guid, parentFields)
-        : parent
+      const show = parent.parent_guid ? await getMediaSummary(parent.parent_guid) : parent
       if (request.current()) showItem.value = show
     } catch (error) {
       if (request.current()) logger.warn('Could not load parent hierarchy', error)

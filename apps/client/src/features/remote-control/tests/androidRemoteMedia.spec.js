@@ -13,7 +13,7 @@ vi.mock('src/features/library/artwork/usePosterSource', () => ({
 }))
 vi.mock('src/shared/devices/deviceApi', () => ({ getMyDevices: vi.fn() }))
 vi.mock('src/features/library/mediaApi', () => ({
-  getMediaItem: async () => ({
+  getMediaSummary: async () => ({
     show_title: 'Series',
     title: 'The Return',
     season_number: 1,

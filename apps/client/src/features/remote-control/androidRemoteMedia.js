@@ -5,7 +5,7 @@ import {
   applyPlaybackEvent,
   watchPlaybackDevices,
 } from 'src/features/remote-control/playbackDevices'
-import { getMediaItem } from 'src/features/library/mediaApi'
+import { getMediaSummary } from 'src/features/library/mediaApi'
 import { notificationArtwork } from 'src/features/library/artwork/usePosterSource'
 import {
   formatEpisodeTitle,
@@ -29,13 +29,6 @@ export function selectAndroidRemote(data) {
   selected.value = data.device && data.guid && kinds.has(data.kind) ? data : null
 }
 
-const readItem = (guid) =>
-  getMediaItem(guid, {
-    load_files: false,
-    load_releases: false,
-    load_external_ids: false,
-  })
-
 async function artworkFor(item, kind, current) {
   const episode = kind === 'episode'
   const still = item.extra_data?.still_path || item.still_path || item.poster_path
@@ -55,7 +48,7 @@ async function artworkFor(item, kind, current) {
   }
   let parent = item.show_guid || item.parent_guid
   for (let i = 0; parent && i < (episode ? 2 : 1) && current(); i++) {
-    const row = await readItem(parent)
+    const row = await getMediaSummary(parent)
     if (!row || !current()) return null
     parent = row.parent_guid
     if (episode && parent && row.media_type === 'SEASONS') continue
@@ -105,7 +98,7 @@ export function watchAndroidRemote(auth, ws, localAudioActive) {
           info = { guid, kind }
           details.set(device, info)
           const currentItem = () => !disposed && details.get(device) === info
-          readItem(guid)
+          getMediaSummary(guid)
             .then(async (item) => {
               if (!item || !currentItem()) return
               if (kind === 'episode' && item.show_title) {

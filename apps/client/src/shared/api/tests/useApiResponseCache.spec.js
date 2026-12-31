@@ -4,6 +4,7 @@ import { cachedApiGet } from 'src/shared/api/cachedRequests'
 import { invalidateApiCache } from 'src/shared/api/responseCache'
 import {
   getMediaItem,
+  getMediaSummary,
   getMediaItemChildren,
   getShowHierarchy,
   invalidateChildren,
@@ -40,6 +41,15 @@ it('keeps metadata separate per user, language and server and skips guest storag
   await getShowHierarchy('show')
   await getShowHierarchy('show')
   expect(mocks.get).toHaveBeenCalledTimes(6)
+})
+
+it('shares a lightweight request for concurrent player and parent lookups', async () => {
+  mocks.get.mockResolvedValue({ data: { guid: 'summary' } })
+  const results = await Promise.all([getMediaSummary('summary'), getMediaSummary('summary')])
+  expect(results).toEqual([{ guid: 'summary' }, { guid: 'summary' }])
+  expect(mocks.get).toHaveBeenCalledExactlyOnceWith('/api/media/summary', {
+    params: { load_files: false, load_releases: false, load_external_ids: false },
+  })
 })
 
 it('shares in-flight reads and invalidates hierarchies after a metadata update', async () => {

@@ -1,5 +1,5 @@
 import { computed, watch } from 'vue'
-import { getMediaItem } from 'src/features/library/mediaApi'
+import { getMediaSummary } from 'src/features/library/mediaApi'
 import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
 import {
   MAX_REMOTE_TRACKS,
@@ -45,11 +45,7 @@ export async function playMusicQueue(
   const source = options?.local_only ? { localOnly: true } : {}
   const queue = ids.map((guid) => ({ guid, title: '…', needsTitle: true, ...source }))
   const guid = ids[index]
-  const item = await getMediaItem(guid, {
-    load_releases: false,
-    load_files: false,
-    load_external_ids: false,
-  })
+  const item = await getMediaSummary(guid)
   const current = () => request === loading && previous === player._loadId
   if (!current() || !item?.title || item.media_type !== 'SONGS') return false
   queue[index] = { ...playerTrack({ ...item, guid }), ...source }

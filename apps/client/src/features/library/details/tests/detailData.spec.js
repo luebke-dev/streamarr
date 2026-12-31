@@ -2,7 +2,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { useDetailData } from '../useDetailData'
-import { getMediaItem, getMediaItemChildren, invalidateChildren } from '../../mediaApi'
+import {
+  getMediaItem,
+  getMediaSummary,
+  getMediaItemChildren,
+  invalidateChildren,
+} from '../../mediaApi'
 import {
   getMediaAvailability,
   getMediaDownloads,
@@ -20,6 +25,7 @@ vi.mock('src/shared/api/useWebSocket', () => ({ useWebSocket: () => socket }))
 vi.mock('src/features/library/mediaApi', async (original) => ({
   ...(await original()),
   getMediaItem: vi.fn(),
+  getMediaSummary: vi.fn(),
   getMediaItemChildren: vi.fn(),
   invalidateChildren: vi.fn(),
 }))
@@ -92,9 +98,12 @@ it('buffers new item events until the matching detail is loaded and releases the
 
 it('ignores a failed parent lookup after switching to another title', async () => {
   const parent = Promise.withResolvers()
-  getMediaItem
-    .mockResolvedValueOnce({ guid: 'episode', media_type: 'EPISODES', parent_guid: 'season' })
-    .mockReturnValueOnce(parent.promise)
+  getMediaItem.mockResolvedValueOnce({
+    guid: 'episode',
+    media_type: 'EPISODES',
+    parent_guid: 'season',
+  })
+  getMediaSummary.mockReturnValueOnce(parent.promise)
   const detail = setup('episode')
   await flushPromises()
   detail.guid.value = 'film'
