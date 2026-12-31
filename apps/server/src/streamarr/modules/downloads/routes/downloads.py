@@ -27,6 +27,7 @@ class DownloadResponse(BaseModel):
     status_phase: str | None = None
     status_detail: str | None = None
     retry_action: str | None = None
+    can_retry_submission: bool = False
     progress: float | None
     # Live download speed in bytes/sec (None when not downloading)
     speed_bps: int | None = None
@@ -63,7 +64,9 @@ async def list_downloads(
     limit: int | None = Query(None, ge=1, le=100),
 ):
     """List all downloads with media information"""
-    downloads = await download_queue.list_downloads(db, user_guid=user_guid, limit=limit)
+    downloads = await download_queue.list_downloads(
+        db, user_guid=user_guid, limit=limit
+    )
     await retry_receipts(downloads)
     return [DownloadResponse(**d) for d in downloads]
 
@@ -75,7 +78,9 @@ async def list_downloads(
 
 @router.get("/overview")
 async def downloads_overview(
-    db: DatabaseSession, current_user: CurrentSuperuser, limit: int | None = Query(None, ge=1, le=100),
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    limit: int | None = Query(None, ge=1, le=100),
 ):
     """Live queue state: counts, aggregate rate, per-job progress, pause state."""
     from streamarr.modules.downloads.services.download_control import (
@@ -106,6 +111,7 @@ async def resume_download_queue(db: DatabaseSession, current_user: CurrentSuperu
     from streamarr.modules.downloads.services.download_control import (
         DownloadControlService,
     )
+
     await _ensure_storage()
     return await DownloadControlService(db).resume_all()
 
@@ -147,19 +153,47 @@ async def delete_download(
     return {"detail": "Download deleted"}
 
 
+async def _change_download(
+    download_id: uuid.UUID, db: DatabaseSession, *, paused: bool
+):
+    if not paused:
+        await _ensure_storage()
+    service = DownloadService(db)
+    change = service.pause if paused else service.resume
+    try:
+        download = await change(download_id)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        raise HTTPException(
+            502, "Downloader did not confirm the requested state"
+        ) from None
+    if not download:
+        raise HTTPException(404, "Download not found")
+    return {
+        "detail": "Download paused" if paused else "Download resumed",
+        "status": download.status,
+    }
+
+
+@router.post("/{download_id}/retry-submission")
+async def retry_submission(
+    download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
+):
+    """Retry a denied indexer request after the admin has restored access."""
+    try:
+        submitted = await DownloadService(db).retry_denied_submission(download_id)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        raise HTTPException(503, "Downloader unavailable") from None
+    if not submitted:
+        raise HTTPException(409, "Submission not confirmed")
+    return {"submitted": True}
+
+
 @router.post("/{download_id}/pause")
 async def pause_download(
     download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
 ):
     """Pause an in-progress or queued download."""
-    service = DownloadService(db)
-    try:
-        download = await service.pause(download_id)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Downloader error: {exc}")
-    if not download:
-        raise HTTPException(status_code=404, detail="Download not found")
-    return {"detail": "Download paused", "status": download.status}
+    return await _change_download(download_id, db, paused=True)
 
 
 @router.post("/{download_id}/resume")
@@ -167,12 +201,4 @@ async def resume_download(
     download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
 ):
     """Resume a paused download."""
-    await _ensure_storage()
-    service = DownloadService(db)
-    try:
-        download = await service.resume(download_id)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Downloader error: {exc}")
-    if not download:
-        raise HTTPException(status_code=404, detail="Download not found")
-    return {"detail": "Download resumed", "status": download.status}
+    return await _change_download(download_id, db, paused=False)

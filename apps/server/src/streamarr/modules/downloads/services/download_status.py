@@ -9,6 +9,22 @@ from streamarr.infrastructure.cache.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
+
+# Authorization failures require a confirmed recovery. Never retry them on a timer.
+ACCESS_DENIED = ("Indexer HTTP 401", "Indexer HTTP 403")
+
+
+def can_retry_submission(job) -> bool:
+    """Only these refused submissions have a stable ID on a known destination."""
+    return (
+        job.status == "pending"
+        and job.error_reason in ACCESS_DENIED
+        and job.dispatch_started_at is not None
+        and job.external_id == str(job.guid)
+        and job.media_release_link_guid is not None
+    )
+
+
 # This short-lived hint only affects the loading indicator while a search runs.
 # The task and then Download.priority carry the scheduling decision.
 _PLAY_KEY = "download:play-now:"
@@ -49,8 +65,6 @@ def download_phase(status: object | None) -> str | None:
         return "retrying_release"
     if normalized in {"completed", "importing", "imported"}:
         return "importing"
-    if normalized in {"pending", "queued", "preparing", "downloading", "searching"}:
-        return normalized
     return normalized
 
 

@@ -664,6 +664,7 @@ class TestAutoDownloadMediaItem:
             AutoDownloadService,
         )
         from streamarr.modules.downloads import tasks as worker
+        from streamarr.modules.downloads.models.downloads import Download
 
         session = _mock_session()
         session.execute.return_value.first.return_value = None  # No existing active reservation
@@ -689,7 +690,8 @@ class TestAutoDownloadMediaItem:
         await service.auto_download(str(item.guid), None, user)
         scorer.assert_awaited_once()
         session.commit.assert_awaited_once()
-        queue.assert_awaited_once_with(str(link.guid), user)
+        (created,) = [call.args[0] for call in session.add.call_args_list if isinstance(call.args[0], Download)]
+        queue.assert_awaited_once_with(str(link.guid), user, str(created.guid))
 
     @pytest.mark.asyncio
     async def test_not_found(self):
@@ -3033,5 +3035,9 @@ async def test_retry_queue_failure_keeps_pending_and_continues(monkeypatch):
     result = await worker.retry_stuck_downloads()
     assert result == {"stuck": 3, "retried": 2, "failed": 0, "enqueue_errors": 1}
     assert pending[0].status == DownloadStatus.PENDING
-    worker.add_show_download.kiq.assert_awaited_once_with(str(pending[1].media_release_link_guid), None)
-    worker.add_music_download.kiq.assert_awaited_once_with(str(pending[2].media_release_link_guid), None)
+    worker.add_show_download.kiq.assert_awaited_once_with(
+        str(pending[1].media_release_link_guid), None, str(pending[1].guid)
+    )
+    worker.add_music_download.kiq.assert_awaited_once_with(
+        str(pending[2].media_release_link_guid), None, str(pending[2].guid)
+    )

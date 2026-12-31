@@ -464,6 +464,7 @@ async def test_paused_queue_preview_keeps_identity_and_full_counts(
     assert data["speed_bps"] == 0
     assert len(data["jobs"]) == 1
     assert data["jobs"][0]["id"] == job["external_id"]
+    assert data["jobs"][0]["paused_by_queue"] is True
     assert data["jobs"][0]["name"] == job["name"]
 
 
@@ -579,3 +580,48 @@ async def test_retired_jobs_remain_in_history_but_never_run(
     assert response.status_code == 404
     await db_session.refresh(job)
     assert job.status == "pending" and job.downloader_id == old.guid
+
+
+@pytest.mark.parametrize("reason", ["Indexer HTTP 401", "Indexer HTTP 403"])
+async def test_denial_requires_admin_and_retries_original_job_once(
+    db_session, client, user_headers, admin_headers, monkeypatch, reason
+):
+    from sqlalchemy import func, select
+
+    from streamarr.modules.downloads.services.download_control import (
+        playback_download_state,
+    )
+    from tests.downloads.test_fast_recovery import timed_out
+
+    _service, peer, job, target, link = await timed_out(db_session, monkeypatch)
+    monkeypatch.setattr(
+        DownloaderService,
+        "get_client",
+        lambda d: peer if d.guid == target.guid else None,
+    )
+    job.error_reason = reason
+    job.priority = 9
+    job.downloader = target
+    await db_session.commit()
+    assert (await playback_download_state(job))["download_phase"] == "indexer_denied"
+    url = f"/api/downloads/{job.guid}/retry-submission"
+    assert (await client.post(url, headers=user_headers)).status_code == 403
+    peer.add_by_url.assert_not_called()
+
+    async def button():
+        rows = (await client.get("/api/downloads", headers=admin_headers)).json()
+        return next(r for r in rows if r["guid"] == str(job.guid))[
+            "can_retry_submission"
+        ]
+
+    assert await button()
+    assert (await client.post(url, headers=admin_headers)).status_code == 200
+    assert (await client.post(url, headers=admin_headers)).status_code == 409
+    peer.get_job.assert_awaited_once_with(str(job.guid))
+    peer.add_by_url.assert_awaited_once_with(
+        link.link, job_id=str(job.guid), priority=9
+    )
+    assert not await button()
+    await db_session.refresh(job)
+    assert job.status == "queued" and job.error_reason is None
+    assert await db_session.scalar(select(func.count()).select_from(Download)) == 1

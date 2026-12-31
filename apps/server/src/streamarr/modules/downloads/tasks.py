@@ -44,7 +44,7 @@ async def refresh_downloads() -> None:
 
 
 async def _add_download_impl(
-    release_guid: str, media_type: str, user_guid: str | None = None
+    release_guid: str, media_type: str, user_guid: str | None, reservation: str | None
 ) -> None:
     """Shared implementation for adding downloads of any media type."""
     async with sessionmanager.session() as db:
@@ -53,7 +53,11 @@ async def _add_download_impl(
 
         uid = uuid.UUID(user_guid) if user_guid else None
         download = await download_service.add_media_download(
-            release_guid, downloaders, media_type, uid
+            release_guid,
+            downloaders,
+            media_type,
+            uid,
+            reservation=uuid.UUID(reservation) if reservation else None,
         )
         if download:
             logger.info(
@@ -85,6 +89,8 @@ async def _add_download_impl(
                     )
             except Exception as e:
                 logger.debug("Failed to publish download_updated event: %s", e)
+        elif reservation:
+            logger.debug("No pending delivery for %s", reservation)
         else:
             logger.error(
                 "Failed to add %s download for release %s", media_type, release_guid
@@ -92,21 +98,27 @@ async def _add_download_impl(
 
 
 @broker.task(task_name="streamarr.worker:add_download")
-async def add_download(release_guid: str, user_guid: str | None = None) -> None:
+async def add_download(
+    release_guid: str, user_guid: str | None = None, reservation: str | None = None
+) -> None:
     """Add a movie download."""
-    await _add_download_impl(release_guid, "movie", user_guid)
+    await _add_download_impl(release_guid, "movie", user_guid, reservation)
 
 
 @broker.task(task_name="streamarr.worker:add_show_download")
-async def add_show_download(release_guid: str, user_guid: str | None = None) -> None:
+async def add_show_download(
+    release_guid: str, user_guid: str | None = None, reservation: str | None = None
+) -> None:
     """Add an episode download."""
-    await _add_download_impl(release_guid, "show", user_guid)
+    await _add_download_impl(release_guid, "show", user_guid, reservation)
 
 
 @broker.task(task_name="streamarr.worker:add_music_download")
-async def add_music_download(release_guid: str, user_guid: str | None = None) -> None:
+async def add_music_download(
+    release_guid: str, user_guid: str | None = None, reservation: str | None = None
+) -> None:
     """Add a music download."""
-    await _add_download_impl(release_guid, "music", user_guid)
+    await _add_download_impl(release_guid, "music", user_guid, reservation)
 
 
 async def _prepare_imported_video(db, result: dict) -> None:
@@ -230,6 +242,7 @@ async def retry_stuck_downloads() -> dict:
 
     from streamarr.modules.downloads.models.downloads import DownloadStatus
     from streamarr.modules.downloads.services.dispatch import dispatch_download
+    from streamarr.modules.downloads.services.download_status import ACCESS_DENIED
 
     now = datetime.now(UTC)
     result = {"stuck": 0, "retried": 0, "failed": 0}
@@ -239,6 +252,10 @@ async def retry_stuck_downloads() -> dict:
             select(Download)
             .where(Download.status == DownloadStatus.PENDING)
             .where(SUPPORTED_DOWNLOAD)
+            .where(
+                Download.error_reason.is_(None)
+                | Download.error_reason.not_in(ACCESS_DENIED)
+            )
             .where(
                 Download.dispatch_started_at.is_(None)
                 | Download.external_id.is_not(None)
@@ -286,6 +303,7 @@ async def retry_stuck_downloads() -> dict:
                     download.type or "",
                     link_guid,
                     str(download.user_guid) if download.user_guid else None,
+                    reservation=download.guid,
                 )
             except Exception:
                 # The row remains pending for the next sweep. Do not lose other retries.

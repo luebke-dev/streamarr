@@ -31,6 +31,7 @@ from streamarr.modules.downloads.schemas.downloader import DownloaderStatus
 from streamarr.modules.downloads.services.dispatch import promote_existing
 from streamarr.modules.downloads.services.download_queue import queue_titles
 from streamarr.modules.downloads.services.download_status import (
+    ACCESS_DENIED,
     download_phase,
     download_status_value,
 )
@@ -122,6 +123,56 @@ async def playback_download_phase(download: Download) -> str | None:
     return "paused" if paused else phase
 
 
+async def _current_processing(download: Download) -> dict[str, Any] | None:
+    target = getattr(download, "downloader", None)
+    if (
+        not isinstance(target, Downloader)
+        or target.type.lower() != WEBHOOK_DOWNLOADERS["usenet"]
+        or not download.external_id
+    ):
+        return None
+    client = None
+    try:
+        client = DownloaderService.get_client(target)
+        async with asyncio.timeout(0.7):
+            return await client.get_processing(download.external_id)
+    except Exception:
+        logger.debug("Post-processing state unavailable for %s", download.guid)
+        return None
+    finally:
+        if client is not None:
+            await _close(client)
+
+
+async def playback_download_state(download: Download) -> dict[str, Any]:
+    """Use one snapshot for the initial play response and subsequent polls."""
+    phase = await playback_download_phase(download)
+    if phase == "pending" and download.error_reason:
+        phase = (
+            "indexer_denied"
+            if download.error_reason in ACCESS_DENIED
+            else "retrying_submission"
+        )
+    importing = phase == "importing"
+    progress: float | None = 100.0 if importing else download.progress or 0.0
+    speed = None
+    if phase in ("downloading", "in_progress"):
+        if processing := await _current_processing(download):
+            # The transfer total includes unused repair blocks. It is not
+            # the percentage of the archive already unpacked.
+            phase = processing["phase"]
+            progress = processing.get("progress")
+        if phase in ("downloading", "in_progress", "recovering"):
+            speed = getattr(download, "speed_bps", None)
+    return {
+        "download_status": "importing" if importing else download.status,
+        "download_phase": phase,
+        "download_progress": progress,
+        "download_speed_bps": speed if type(speed) is int and speed > 0 else None,
+        "download_status_detail": download.error_reason,
+    }
+
+
 class DownloadControlService:
     """Aggregate queue control across every configured downloader."""
 
@@ -207,7 +258,8 @@ class DownloadControlService:
                 status = _QUEUE_ALIASES.get(state, state)
                 if status not in _QUEUE_STATUSES:
                     continue
-                if entry["paused"] and status == "downloading":
+                paused_by_queue = entry["paused"] and status == "downloading"
+                if paused_by_queue:
                     status = "paused"
                 try:
                     speed = (
@@ -234,6 +286,7 @@ class DownloadControlService:
                         ),
                         "name": job.get("name") or job.get("title") or "",
                         "status": status,
+                        **({"paused_by_queue": True} if paused_by_queue else {}),
                         "progress": progress,
                         "speed_bps": speed,
                         **({"processing": processing} if processing else {}),

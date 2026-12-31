@@ -3,7 +3,7 @@
 from collections.abc import Collection
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
 from streamarr.modules.downloads.album_scope import covering_links
 from streamarr.modules.downloads.models.downloader import Downloader
@@ -12,6 +12,7 @@ from streamarr.modules.downloads.schemas.downloader import (
     DOWNLOADER_TYPES,
     YTDLP_ENDPOINT,
 )
+from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
 
 SUPPORTED_DOWNLOADER = func.lower(Downloader.type).in_(DOWNLOADER_TYPES)
 SUPPORTED_DOWNLOAD = Download.downloader_id.in_(
@@ -63,3 +64,43 @@ async def has_active_download(
     """Check all transports for this item before claiming another release."""
     jobs = active_downloads([media_item_guid], include_importing=include_importing)
     return bool(await db.scalar(select(jobs.exists())))
+
+
+# Descriptor URLs are opaque. Keep the complete query string inside SQL
+# and always scope comparisons to the media item that owns the release.
+_SOURCE = (MediaReleaseLink.link_type, func.trim(MediaReleaseLink.link))
+_BLOCKED = MediaReleaseLink.blacklisted_reason.is_not(
+    None
+) | MediaRelease.blacklisted_reason.is_not(None)
+
+
+def source_claims(link_id: UUID):
+    """Lock identical offers in the same order, even when their row IDs differ."""
+    identity = (MediaRelease.media_item_guid, *_SOURCE)
+    requested = (
+        select(*identity)
+        .join(MediaRelease.links)
+        .where(MediaReleaseLink.guid == link_id)
+        .correlate(None)
+    )
+    return (
+        select(MediaReleaseLink.guid, _BLOCKED)
+        .join(MediaReleaseLink.release)
+        .where(tuple_(*identity).in_(requested))
+        .order_by(MediaReleaseLink.guid)
+        .with_for_update(of=MediaReleaseLink, key_share=True)
+    )
+
+
+def unblocked_source(item_id: UUID, *, exclude: UUID | None = None):
+    """Exclude failed copies of a URL and, for a mirror, the original URL itself."""
+    blocked = (
+        _BLOCKED if exclude is None else _BLOCKED | (MediaReleaseLink.guid == exclude)
+    )
+    failed = (
+        select(*_SOURCE)
+        .join(MediaRelease.links)
+        .where(MediaRelease.media_item_guid == item_id, blocked)
+        .correlate(None)
+    )
+    return tuple_(*_SOURCE).not_in(failed)

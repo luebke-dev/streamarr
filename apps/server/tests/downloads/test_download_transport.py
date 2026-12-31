@@ -1,10 +1,12 @@
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
+from streamarr.modules.downloads.clients.ytdlp_downloader import YtdlpDownloader
 
 
 @pytest.mark.parametrize("client_class", [TorrentDownloader, UsenetDownloader])
@@ -112,8 +114,53 @@ async def test_job_mapping(client_class, job, expected, monkeypatch):
 async def test_live_processing_exposes_only_known_metrics(metrics, expected):
     plugin = UsenetDownloader("https://example.test")
     try:
-        job = {"status": "downloading", "processing": metrics}
-        assert plugin._download(job).get("processing") == expected
+        job = {"id": str(uuid4()), "status": "downloading", "processing": metrics}
+        plugin._request = AsyncMock(return_value=job)
+        assert await plugin.get_processing(job["id"]) == expected
+        plugin._request.assert_awaited_once_with("GET", f"/api/jobs/{job['id']}")
+        assert await plugin.get_processing(str(uuid4())) is None
+        with pytest.raises(ValueError):
+            await plugin.get_processing("../control")
+        assert plugin._request.await_count == 2
         assert "processing" not in plugin._download({**job, "status": "completed"})
+    finally:
+        await plugin.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client_class", [TorrentDownloader, UsenetDownloader, YtdlpDownloader]
+)
+async def test_job_controls_require_matching_confirmation(client_class):
+    plugin = (
+        client_class()
+        if client_class is YtdlpDownloader
+        else client_class("https://example.test")
+    )
+    job_id = str(uuid4())
+    try:
+        plugin._request = AsyncMock()
+        for method, action, expected in (
+            (plugin.pause_download, "pause", "paused"),
+            (plugin.resume_job, "resume", "queued"),
+            (plugin.resume_job, "resume", "downloading"),
+        ):
+            plugin._request.return_value = {"id": job_id, "status": expected}
+            assert await method(job_id) == plugin._request.return_value
+            plugin._request.assert_awaited_with("POST", f"/api/jobs/{job_id}/{action}")
+            for invalid in (
+                None,
+                {"id": job_id, "status": "completed"},
+                {"id": job_id, "status": "queued" if action == "pause" else "paused"},
+                {"id": str(uuid4()), "status": expected},
+            ):
+                plugin._request.return_value = invalid
+                with pytest.raises(ValueError):
+                    await method(job_id)
+        plugin._request.reset_mock()
+        with pytest.raises(ValueError):
+            await plugin.pause_download("../control")
+        plugin._request.assert_not_called()
+        assert plugin._map_status("paused") == "Paused"
     finally:
         await plugin.close()

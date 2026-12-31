@@ -54,6 +54,7 @@ async def run():
             await verify_installations(factory)
             await verify_translations(factory)
             await verify_album_claims(factory)
+            await verify_source_claims(factory)
             await verify_import_recovery(factory)
             await verify_pending_video_registrations(factory)
     finally:
@@ -85,6 +86,82 @@ async def verify_album_claims(factory):
         for item in [album, *songs]:
             job = await current_download(session, item.guid)
             assert job.guid in keys and job.priority == 10 and job.title == album.title
+
+
+async def verify_source_claims(factory):
+    """Make all searches observe the same initial state before they write."""
+    import streamarr.runtime.registry  # noqa: F401
+    from streamarr.modules.acquisition.services.release_search import (
+        ReleaseSearchService,
+    )
+    from streamarr.modules.downloads.models.downloads import Download
+    from streamarr.modules.downloads.services.dispatch import reserve_download
+    from tests.downloads.test_release_sources import SECOND, candidate, duplicates, hit
+
+    async with factory() as db:
+        target, item, first, alias = await duplicates(db)
+
+    ready = asyncio.Barrier(8)
+
+    async def persist(index):
+        async with factory() as db:
+            search = ReleaseSearchService(db)
+            snapshot = await search.load_media_item(str(item.guid))
+            await ready.wait()
+            return await search._persist_releases(
+                snapshot, [hit(f"Hit {index}", SECOND)]
+            )
+
+    assert sum(await asyncio.gather(*(persist(i) for i in range(8)))) == 1
+
+    async def claim(index):
+        async with factory() as db:
+            job = candidate(
+                target, first if index % 2 else alias, 10 if index == 9 else 9
+            )
+            reserved = await reserve_download(db, job)
+            await db.commit()
+            return reserved.guid
+
+    keys = set(await asyncio.gather(*(claim(i) for i in range(24))))
+    assert len(keys) == 1
+    async with factory() as db:
+        job = await db.get(Download, keys.pop())
+        assert job.priority == 10
+        job.external_id = str(job.guid)
+        job.dispatch_started_at = datetime.now(UTC).replace(tzinfo=None)
+        job.error_reason = "Indexer HTTP 403"
+        await db.commit()
+    await verify_admin_retry(factory, job.guid)
+    sys.stdout.write(
+        "OK concurrent release searches, duplicate links and admin retries\n"
+    )
+
+
+async def verify_admin_retry(factory, job_id):
+    from streamarr.infrastructure.storage import capacity
+    from streamarr.modules.downloads.services.download import DownloadService
+    from tests.downloads.test_fast_recovery import refusal
+
+    peer = AsyncMock()
+    peer.get_control.return_value = {"paused": False}
+    peer.get_job.side_effect = refusal(404)
+    peer.add_by_url.return_value = {"job_id": str(job_id)}
+    ready = asyncio.Barrier(12)
+
+    async def retry():
+        async with factory() as db:
+            await ready.wait()
+            return await DownloadService(db).retry_denied_submission(job_id)
+
+    with (
+        patch.object(DownloadService, "get_downloader_client", return_value=peer),
+        patch.object(capacity, "download_blockers", new=AsyncMock(return_value=[])),
+    ):
+        assert sum(await asyncio.gather(*(retry() for _ in range(12)))) == 1
+    peer.get_job.assert_awaited_once_with(str(job_id))
+    peer.add_by_url.assert_awaited_once()
+    assert peer.add_by_url.await_args.kwargs == {"job_id": str(job_id), "priority": 10}
 
 
 async def verify_import_recovery(factory):

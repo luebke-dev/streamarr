@@ -11,7 +11,10 @@ from streamarr.modules.downloads.album_scope import album_target
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.schemas.downloader import DOWNLOADER_TYPES
-from streamarr.modules.downloads.services.download_status import download_phase
+from streamarr.modules.downloads.services.download_status import (
+    can_retry_submission,
+    download_phase,
+)
 from streamarr.modules.media.models.media import (
     MediaItem,
     MediaRelease,
@@ -166,6 +169,8 @@ async def list_downloads(
                 "status": status,
                 "status_phase": download_phase(status),
                 "status_detail": download.error_reason,
+                "can_retry_submission": status != "inactive"
+                and can_retry_submission(download),
                 "progress": download.progress,
                 "speed_bps": None if status == "inactive" else download.speed_bps,
                 "media_item_guid": meta["media_item_guid"],

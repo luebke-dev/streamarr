@@ -1,4 +1,5 @@
 from typing import Any
+from uuid import UUID
 
 from streamarr.modules.downloads.clients.base import HttpDownloader
 
@@ -40,14 +41,16 @@ class UsenetDownloader(HttpDownloader):
     """
 
     mount = "usenet"
-    statuses = {**HttpDownloader.statuses, "paused": "Paused", "cancelled": "Cancelled"}
 
-    def get_name(self) -> str:
-        return "usenet_downloader"
-
-    # ------------------------------------------------------------------
-    # HttpDownloader interface
-    # ------------------------------------------------------------------
+    async def require_configured_provider(self) -> None:
+        """A reachable Usenet client can still have no NNTP server configured."""
+        data = await self._request("GET", "/api/health")
+        if (
+            not isinstance(data, dict)
+            or data.get("status") != "ok"
+            or data.get("configured") is not True
+        ):
+            raise ValueError("No configured Usenet provider")
 
     async def add_by_url(self, url: str, **kwargs) -> dict[str, Any]:
         """Queue an NZB for download.
@@ -57,7 +60,6 @@ class UsenetDownloader(HttpDownloader):
         """
         payload: dict[str, Any] = {"nzb_url": url}
 
-        # name is required by the usenet-downloader API
         if "name" in kwargs:
             payload["name"] = kwargs["name"]
         else:
@@ -69,22 +71,23 @@ class UsenetDownloader(HttpDownloader):
             "status": data.get("status"),
         }
 
+    async def get_processing(self, external_id: str) -> dict[str, Any] | None:
+        """Read only this job. Never expose raw downloader output to a player."""
+        job_id = str(UUID(external_id))
+        job = await self.get_job(job_id)
+        if job.get("id") != job_id:
+            return None
+        return self._download(job).get("processing")
+
     def _download(self, job: dict[str, Any]) -> dict[str, Any]:
         row = super()._download(job)
         # Empty destinations resolve to the local download root for Usenet only.
         row["path"] = self._map_path(job.get("destination") or "")
-        row["speed_bps"] = job.get("speed_bps", 0)
         if job.get("status") == "downloading" and (
             phase := _processing(job.get("processing"))
         ):
             row["processing"] = phase
         return row
-
-    async def pause_download(self, download_id: str) -> Any:
-        return await self._request("POST", f"/api/jobs/{download_id}/pause")
-
-    async def resume_job(self, download_id: str) -> Any:
-        return await self._request("POST", f"/api/jobs/{download_id}/resume")
 
 
 PLUGIN_CLASS = UsenetDownloader

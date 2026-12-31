@@ -38,6 +38,15 @@ class ReleaseSelector:
         return downloaders, DownloaderService.supported_link_types(downloaders)
 
     async def usable_releases(self, item, platform, link_types, excluded_titles):
+        # Duplicate rows can predate serialized searches. An alias of a failed
+        # source cannot outrank a genuine alternative, even under another title.
+        failed = {
+            (link.link_type, link.link.strip())
+            for release in item.releases or []
+            for link in release.links
+            if release.blacklisted_reason is not None
+            or link.blacklisted_reason is not None
+        }
         releases = self._filter_blacklisted(item.releases or [])
         if item.media_type == MediaType.SONGS:
             from streamarr.modules.downloads.album_scope import (
@@ -54,6 +63,16 @@ class ReleaseSelector:
                 for release in releases
                 if ReleaseParser.normalize_title(release.title) not in excluded_titles
             ]
+        releases = [
+            release
+            for release in releases
+            if any(
+                link.link_type in link_types
+                and link.link.strip()
+                and (link.link_type, link.link.strip()) not in failed
+                for link in release.links
+            )
+        ]
         if item.media_type == MediaType.GAMES:
             from streamarr.modules.gaming.services.game_releases import game_releases
 
@@ -64,16 +83,7 @@ class ReleaseSelector:
                 else set().union(*targets.values())
             )
             return [release for release in releases if release.guid in eligible]
-        return [
-            release
-            for release in releases
-            if any(
-                link.link_type in link_types
-                and link.blacklisted_reason is None
-                and link.link.strip()
-                for link in release.links
-            )
-        ]
+        return releases
 
     async def explain_selection(self, guid: uuid.UUID):
         """Rank available releases without starting a download."""

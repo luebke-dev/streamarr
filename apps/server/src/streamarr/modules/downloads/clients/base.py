@@ -22,15 +22,27 @@ class HttpDownloader(ABC):
         """Add a download by URL. Returns dict with external ID."""
         pass
 
-    @abstractmethod
-    async def pause_download(self, download_id: str) -> Any:
-        """Pause a download."""
-        pass
+    def get_name(self) -> str:
+        return f"{self.mount}_downloader"
 
-    @abstractmethod
-    async def resume_job(self, download_id: str) -> Any:
-        """Resume a paused download."""
-        pass
+    async def _change_job(self, download_id: str, *, paused: bool) -> dict[str, Any]:
+        job_id = str(UUID(str(download_id)))
+        action = "pause" if paused else "resume"
+        job = await self._request("POST", f"/api/jobs/{job_id}/{action}")
+        expected = ("paused",) if paused else ("queued", "downloading")
+        if (
+            not isinstance(job, dict)
+            or job.get("id") != job_id
+            or job.get("status") not in expected
+        ):
+            raise ValueError(f"Downloader did not acknowledge job {action}")
+        return job
+
+    async def pause_download(self, download_id: str) -> dict[str, Any]:
+        return await self._change_job(download_id, paused=True)
+
+    async def resume_job(self, download_id: str) -> dict[str, Any]:
+        return await self._change_job(download_id, paused=False)
 
     async def _change_queue(self, paused: bool) -> dict[str, Any]:
         action = "pause" if paused else "resume"
@@ -56,16 +68,12 @@ class HttpDownloader(ABC):
         }
 
     async def require_configured_provider(self) -> None:
-        """A reachable Usenet client can still have no NNTP server configured."""
-        if self.mount != "usenet":
-            return
-        data = await self._request("GET", "/api/health")
-        if (
-            not isinstance(data, dict)
-            or data.get("status") != "ok"
-            or data.get("configured") is not True
-        ):
-            raise ValueError("No configured Usenet provider")
+        """Check any provider credentials required in addition to the downloader."""
+        return None
+
+    async def get_processing(self, external_id: str) -> dict[str, Any] | None:
+        """Return a live post-processing phase for clients that report one."""
+        return None
 
     async def get_status(self) -> dict[str, Any]:
         data = await self._request("GET", "/api/status")
@@ -74,7 +82,7 @@ class HttpDownloader(ABC):
         return data
 
     async def set_speedlimit(self, limit_kbps: int) -> None:
-        """Both services accept KiB/s. Zero explicitly removes a cap."""
+        """All services accept KiB/s. Zero explicitly removes a cap."""
         result = await self._request(
             "POST", "/api/control/speedlimit", json={"kbps": limit_kbps}
         )
@@ -87,6 +95,8 @@ class HttpDownloader(ABC):
         "queued": "Queued",
         "downloading": "Downloading",
         "completed": "Completed",
+        "paused": "Paused",
+        "cancelled": "Cancelled",
         "failed": "Failed",
     }
 
@@ -175,6 +185,7 @@ class HttpDownloader(ABC):
             "status": self._map_status(job.get("status", "unknown")),
             "progress": job.get("progress", 0),
             "timeleft": 0,
+            "speed_bps": job.get("speed_bps", 0),
         }
 
     async def remove(self, download_id: str | list[str]) -> None:

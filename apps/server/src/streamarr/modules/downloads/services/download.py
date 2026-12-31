@@ -24,14 +24,19 @@ from streamarr.infrastructure.observability.metrics import (
 from streamarr.modules.downloads.clients.base import NORMAL, PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
-from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
+from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD, unblocked_source
 from streamarr.modules.downloads.services.dispatch import (
+    confirmed_missing,
     lock_submission,
     missing_playback_job,
+    pending_submissions,
     promote_existing,
     reserve_download,
+    submission_error,
 )
 from streamarr.modules.downloads.services.download_status import (
+    ACCESS_DENIED,
+    can_retry_submission,
     note_retry,
     poll_snapshot,
 )
@@ -134,6 +139,9 @@ def _apply_poll_item(download: Download, item: dict) -> bool:
     status = item["status"]
     progress = _poll_number(item.get("progress"), download.progress)
     speed = _poll_number(item.get("speed_bps"), 0)
+    if previous[0] == DownloadStatus.PENDING:
+        # A live snapshot is also an acknowledgement after a lost response.
+        download.error_reason = None
     download.status = status
     if progress is not None:
         download.progress = min(progress, 100.0)
@@ -215,32 +223,27 @@ class DownloadService:
         if not download:
             return None
         if not (download.external_id and download.downloader_id):
-            return download
+            raise ValueError("Download has not been submitted")
 
-        downloader = await DownloaderService(self.db).get_model_by_id(download.downloader_id)
+        downloader = await DownloaderService(self.db).get_model_by_id(
+            download.downloader_id
+        )
         if downloader is None:
             return None
-        client = None
+        client = self.get_downloader_client(downloader)
         try:
-            client = self.get_downloader_client(downloader)
-            if paused:
-                await client.pause_download(download.external_id)
-            else:
-                await client.resume_job(download.external_id)
-        except Exception as exc:
-            logger.warning(
-                "Could not %s %s on downloader %s: %s",
-                "pause" if paused else "resume",
-                download.external_id,
-                downloader.label,
-                exc,
-            )
-            raise
+            change = client.pause_download if paused else client.resume_job
+            job = await change(download.external_id)
         finally:
-            if client is not None:
-                await client.close()
+            await client.close()
 
-        download.status = DownloadStatus.PAUSED if paused else DownloadStatus.QUEUED
+        # An in-memory transfer can resume immediately. A restored job has
+        # to wait for a slot. Use the downloader's acknowledged state.
+        download.status = {
+            "queued": DownloadStatus.QUEUED,
+            "paused": DownloadStatus.PAUSED,
+            "downloading": DownloadStatus.DOWNLOADING,
+        }[job["status"]]
         download.speed_bps = 0
         self.db.add(download)
         await self.db.commit()
@@ -291,7 +294,7 @@ class DownloadService:
                 else:
                     external_id = await self._submit(client, link.link, job)
             except Exception as exc:
-                job.error_reason = type(exc).__name__
+                job.error_reason = submission_error(exc)
                 logger.warning(
                     "Downloader %s submission for %s failed (%s)",
                     target.guid,
@@ -337,6 +340,7 @@ class DownloadService:
         user_guid: uuid.UUID | None = None,
         *,
         priority: int = NORMAL,
+        reservation: uuid.UUID | None = None,
     ) -> Download | None:
         """Add a media download to the first available downloader.
 
@@ -382,12 +386,17 @@ class DownloadService:
                 media_release_link_guid=release_link_guid,
                 user_guid=user_guid,
             ),
+            reservation=reservation,
         )
+        # Neither an old broker delivery nor a fresh manual release selection
+        # can replace the admin's explicit retry after an indexer refusal.
+        if job is None or job.error_reason in ACCESS_DENIED:
+            await self.db.commit()
+            return None
         # A sibling track can share a pending album. Only its original
         # reservation may submit the URL, even if a different mirror wins here.
         if (
-            job is None
-            or job.media_release_link_guid != release_link.guid
+            job.media_release_link_guid != release_link.guid
             or job.status != DownloadStatus.PENDING
             or (job.dispatch_started_at is not None and job.external_id is None)
         ):
@@ -395,6 +404,25 @@ class DownloadService:
             return job
         compatible.sort(key=lambda d: d.guid != job.downloader_id)
         return await self._dispatch_pending(job, release_link, compatible)
+
+    async def retry_denied_submission(self, download_id: uuid.UUID) -> bool:
+        """One explicit admin retry, using the existing client, ID, link and priority."""
+        job = await self.db.scalar(
+            pending_submissions()
+            .where(Download.guid == download_id)
+            .options(selectinload(Download.downloader))
+        )
+        if job is None or not can_retry_submission(job):
+            return False
+        target = job.downloader
+        client = self.get_downloader_client(target)
+        try:
+            if not await confirmed_missing(self.db, job, target, client):
+                return False
+        finally:
+            await client.close()
+        result = await self._dispatch_pending(job, job.media_release_link, [target])
+        return result is not None and result.status == DownloadStatus.QUEUED
 
     async def recover_playback(
         self, downloader: Downloader, client: DownloaderClient
@@ -756,7 +784,7 @@ class DownloadService:
             result = await self.db.execute(
                 select(MediaReleaseLink)
                 .where(MediaReleaseLink.media_release_guid == release.guid)
-                .where(MediaReleaseLink.guid != failed_link.guid)
+                .where(unblocked_source(release.media_item_guid, exclude=failed_link.guid))
                 .where(MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES))
                 .where(MediaReleaseLink.blacklisted_reason.is_(None))
             )

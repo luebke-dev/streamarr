@@ -181,10 +181,17 @@ async def test_manual_pauses_and_terminal_states_are_untouched(db_session, statu
     assert job.priority == 5
 
 
-async def test_manual_pause_is_effective_before_the_next_poll(db_session, monkeypatch):
+@pytest.mark.parametrize(
+    ("resumed", "expected"), [("queued", "queued"), ("downloading", "Downloading")]
+)
+async def test_manual_pause_is_effective_before_the_next_poll(
+    db_session, monkeypatch, resumed, expected
+):
     job = await saved_job(db_session, status="Downloading", priority=PREFETCH)
     job.speed_bps = 100
     client = AsyncMock()
+    client.pause_download.return_value = {"id": job.external_id, "status": "paused"}
+    client.resume_job.return_value = {"id": job.external_id, "status": resumed}
     monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
     service = DownloadService(db_session)
     await service.pause(job.guid)
@@ -193,7 +200,7 @@ async def test_manual_pause_is_effective_before_the_next_poll(db_session, monkey
     client.promote_job.assert_not_called()
     client.resume_job.assert_not_called()
     await service.resume(job.guid)
-    assert job.status == "queued"
+    assert job.status == expected
     await download_control.prioritize_playback(db_session, job)
     client.promote_job.assert_awaited_once_with(job.external_id, priority=PLAY_NOW)
 
@@ -277,3 +284,21 @@ async def test_job_acknowledgement_has_to_match_submission(monkeypatch, cls, ack
             await client.add_by_url("https://indexer.invalid/grab/123", job_id=uuid4())
     finally:
         await client.close()
+
+
+async def test_torrent_pause_failure_keeps_the_transfer_running(
+    db_session, monkeypatch
+):
+    job = await saved_job(db_session, kind="torrent_downloader", status="Downloading")
+    job.speed_bps = 1234
+    await db_session.commit()
+    client = DownloaderService.get_client(job.downloader)
+    client._request = AsyncMock(
+        return_value={"id": job.external_id, "status": "downloading"}
+    )
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    service = DownloadService(db_session)
+    with pytest.raises(ValueError):
+        await service.pause(job.guid)
+    await db_session.refresh(job)
+    assert (job.status, job.speed_bps) == ("Downloading", 1234)

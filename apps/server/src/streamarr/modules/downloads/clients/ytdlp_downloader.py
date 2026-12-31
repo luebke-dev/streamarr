@@ -13,13 +13,9 @@ from streamarr.modules.downloads.schemas.youtube import Inspection, Kind, SongHi
 
 class YtdlpDownloader(HttpDownloader):
     mount = "ytdlp"
-    statuses = {**HttpDownloader.statuses, "paused": "Paused", "cancelled": "Cancelled"}
 
     def __init__(self) -> None:
         super().__init__(YTDLP_ENDPOINT)
-
-    def get_name(self) -> str:
-        return "ytdlp_downloader"
 
     async def _metadata(self, action: str, body: dict, seconds: int) -> dict:
         response = await self.client.post(
@@ -69,12 +65,3 @@ class YtdlpDownloader(HttpDownloader):
 
     async def add_by_url(self, url: str, **kwargs) -> dict[str, Any]:
         raise ValueError("Use the selected recording, not an arbitrary URL")
-
-    async def pause_download(self, download_id: str) -> Any:
-        return await self._request("POST", f"/api/jobs/{UUID(str(download_id))}/pause")
-
-    async def resume_job(self, download_id: str) -> Any:
-        return await self._request("POST", f"/api/jobs/{UUID(str(download_id))}/resume")
-
-    def _download(self, job: dict[str, Any]) -> dict[str, Any]:
-        return {**super()._download(job), "speed_bps": job.get("speed_bps", 0)}

@@ -15,6 +15,7 @@ from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.queries import (
     ACTIVE_DOWNLOAD,
     has_active_download,
+    unblocked_source,
     youtube_unsearched,
 )
 from streamarr.modules.downloads.services.dispatch import (
@@ -79,35 +80,15 @@ class AutoDownloadService:
             backfill: When True this is part of a deliberate favorites backfill
                 (acquire-missing only; does not bypass the file-exists check).
         """
-        logger.info("Starting auto-download for media item %s", media_item_guid)
-
-        # Load media item with releases
-        media_item = await self.selection.load_media_item(media_item_guid)
-        if not media_item:
-            logger.warning("Media item %s not found", media_item_guid)
-            return None
-
-        # Check eligibility
-        if not await self._is_eligible(media_item, upgrade=upgrade, platform=platform):
-            # A different worker may have claimed this item since Play.
-            if priority > NORMAL:
-                from streamarr.modules.downloads.services.download_control import (
-                    prioritize_playback,
-                )
-                from streamarr.modules.playback.queries import current_download
-
-                existing = await current_download(self.db, media_item.guid)
-                if existing:
-                    await prioritize_playback(self.db, existing, priority=priority)
-            return None
-
-        plan = await self.plan_release(
-            media_item,
-            user_guid,
-            user_preferences,
-            platform,
-            search_missing=search_missing,
+        plan = await self.plan_download(
+            media_item_guid,
+            user_guid=user_guid,
+            priority=priority,
+            user_preferences=user_preferences,
+            platform=platform,
+            upgrade=upgrade,
             replacing=replace_media_file_guid if upgrade else None,
+            search_missing=search_missing,
         )
         if plan is None:
             return None
@@ -126,6 +107,50 @@ class AutoDownloadService:
             "title": plan.release.title,
             "media_item_guid": media_item_guid,
         }
+
+    async def plan_download(
+        self,
+        media_item_guid: str,
+        *,
+        user_guid: str | None,
+        priority: int,
+        user_preferences: dict[str, Any] | None = None,
+        platform: str | None = None,
+        upgrade: bool = False,
+        replacing: str | None = None,
+        search_missing: bool = False,
+    ) -> ReleasePlan | None:
+        """Resolve the actual candidate before interactive approval or background dispatch."""
+        logger.info("Starting auto-download for media item %s", media_item_guid)
+
+        # Load media item with releases
+        media_item = await self.selection.load_media_item(media_item_guid, refresh=True)
+        if not media_item:
+            logger.warning("Media item %s not found", media_item_guid)
+            return None
+
+        # Check eligibility
+        if not await self._is_eligible(media_item, upgrade=upgrade, platform=platform):
+            # A different worker may have claimed this item since Play.
+            if priority > NORMAL:
+                from streamarr.modules.downloads.services.download_control import (
+                    prioritize_playback,
+                )
+                from streamarr.modules.playback.queries import current_download
+
+                existing = await current_download(self.db, media_item.guid)
+                if existing:
+                    await prioritize_playback(self.db, existing, priority=priority)
+            return None
+
+        return await self.plan_release(
+            media_item,
+            user_guid,
+            user_preferences,
+            platform,
+            search_missing=search_missing,
+            replacing=replacing,
+        )
 
     async def plan_release(
         self,
@@ -154,16 +179,26 @@ class AutoDownloadService:
             if not releases:
                 return None
         scoring_params = await self.selection.scoring_params(media_item, user_guid)
+        decisions: dict[str, dict] = {}
         best_release = await MediaService(self.db).select_best_release(
             media_item,
             releases,
             user_preferences,
             require_links=True,
+            decisions=decisions,
             **scoring_params,
         )
         if not best_release:
+            # Reason codes only. Do not copy release names, custom rule text
+            # or links into the log.
+            reasons = sorted(
+                {entry["reason"].split(":", 1)[0] for entry in decisions.values()}
+            )
             logger.warning(
-                "No suitable release found for media item %s", media_item.guid
+                "No suitable release for %s (%d candidates, reasons=%s)",
+                media_item.guid,
+                len(releases),
+                ",".join(reasons) or "unknown",
             )
             return None
         if media_item.media_type == MediaType.GAMES and platform:
@@ -415,7 +450,7 @@ class AutoDownloadService:
             select(MediaReleaseLink).where(
                 MediaReleaseLink.media_release_guid == release.guid,
                 MediaReleaseLink.link_type.in_(link_types),
-                MediaReleaseLink.blacklisted_reason.is_(None),
+                unblocked_source(release.media_item_guid),
                 func.trim(MediaReleaseLink.link) != "",
             )
         )
@@ -497,6 +532,8 @@ class AutoDownloadService:
         )
 
         # Dispatch to appropriate download task
-        await dispatch_download(media_item.media_type, best_link.guid, user_guid)
+        await dispatch_download(
+            media_item.media_type, best_link.guid, user_guid, reservation=download.guid
+        )
 
         return download

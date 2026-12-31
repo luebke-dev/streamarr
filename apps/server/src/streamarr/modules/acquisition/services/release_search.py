@@ -17,6 +17,7 @@ from streamarr.modules.indexers.services.indexer import IndexerService
 from streamarr.modules.libraries.types import get_plugin_for_media_type
 from streamarr.modules.libraries.types.quality import QualityKind, kind_for_media_type
 from streamarr.modules.media.models.media import (
+    DOWNLOAD_LINK_TYPES,
     MediaItem,
     MediaRelease,
     MediaReleaseLink,
@@ -578,6 +579,29 @@ class ReleaseSearchService:
             song_title=song,
         )
 
+    async def _stored_offers(self, item_id: uuid.UUID, per_protocol: bool):
+        # The ORM collection predates the indexer requests. Serialize only the
+        # write phase, then use a fresh statement to see a competing commit.
+        await self.db.scalar(
+            select(MediaItem.guid)
+            .where(MediaItem.guid == item_id)
+            .with_for_update(key_share=True)
+        )
+        rows = await self.db.execute(
+            select(MediaRelease.title, MediaReleaseLink.link_type, MediaReleaseLink.link)
+            .join(MediaRelease.links)
+            .where(
+                MediaRelease.media_item_guid == item_id,
+                MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
+            )
+        )
+        titles, sources = set(), set()
+        for title, protocol, url in rows:
+            if url.strip():
+                titles.add((title, protocol if per_protocol else None))
+                sources.add((url.strip(), protocol))
+        return titles, sources
+
     async def _persist_releases(
         self,
         media_item: MediaItem,
@@ -587,13 +611,7 @@ class ReleaseSearchService:
         release_count = 0
         # An alternative protocol can be the only one with a configured client.
         per_protocol = media_item.media_type in (MediaType.SONGS, MediaType.ALBUMS, MediaType.GAMES)
-        seen = {
-            (r.title, link.link_type if per_protocol else None)
-            for r in media_item.releases or []
-            for link in r.links or []
-            if r.title and is_download_link(link)
-        }
-
+        seen, sources = await self._stored_offers(media_item.guid, per_protocol)
         library_plugin = get_plugin_for_media_type(media_item.media_type)
 
         for release_data, match_result in matching_releases:
@@ -602,7 +620,15 @@ class ReleaseSearchService:
             key = (release_title, release_data.get("link_type", "nzb") if per_protocol else None)
             if key in seen:
                 continue
+            if media_item.media_type == MediaType.SONGS and match_result.match_type == "recording":
+                links = [(match_result.details["youtube"]["hit"]["source_id"], "youtube")]
+            else:
+                links = list(dict.fromkeys(self.release_links(release_data)))
+            fresh = [link for link in links if link not in sources]
+            if not fresh:
+                continue
             seen.add(key)
+            sources.update(fresh)
 
             # Build enriched metadata
             release_metadata = await self._enrich_metadata(
@@ -651,26 +677,12 @@ class ReleaseSearchService:
                 score=0,
                 publish_date=parsed_publish_date,
                 release_metadata=release_metadata,
+                links=[
+                    MediaReleaseLink(guid=uuid.uuid4(), link=url, link_type=kind)
+                    for url, kind in fresh
+                ],
             )
             self.db.add(release)
-            await self.db.flush()
-
-            # Create release links
-            if (
-                "youtube" in release_metadata
-                and media_item.media_type == MediaType.SONGS
-            ):
-                self.db.add(
-                    MediaReleaseLink(
-                        guid=uuid.uuid4(),
-                        media_release_guid=release.guid,
-                        link=release_metadata["youtube"]["hit"]["source_id"],
-                        link_type="youtube",
-                    )
-                )
-            else:
-                self._create_release_links(release, release_data)
-
             release_count += 1
 
         await self.db.commit()
@@ -769,20 +781,8 @@ class ReleaseSearchService:
                 link_url = link_data
                 link_type = "nzb"
 
-            if link_url and link_type != "youtube":
-                yield link_url, link_type
-
-    def _create_release_links(
-        self, release: MediaRelease, release_data: dict[str, Any]
-    ) -> None:
-        """Create MediaReleaseLink objects for a release."""
-        for link_url, link_type in self.release_links(release_data):
-            self.db.add(MediaReleaseLink(
-                guid=uuid.uuid4(),
-                media_release_guid=release.guid,
-                link=link_url,
-                link_type=link_type,
-            ))
+            if isinstance(link_url, str) and link_url.strip() and link_type != "youtube":
+                yield link_url.strip(), link_type
 
     async def _publish_releases_updated(
         self, media_item: MediaItem, release_count: int, total_found: int

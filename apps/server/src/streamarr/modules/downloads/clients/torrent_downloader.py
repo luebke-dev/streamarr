@@ -1,9 +1,6 @@
-import logging
 from typing import Any
 
 from streamarr.modules.downloads.clients.base import HttpDownloader
-
-logger = logging.getLogger(__name__)
 
 
 class TorrentDownloader(HttpDownloader):
@@ -17,15 +14,7 @@ class TorrentDownloader(HttpDownloader):
     statuses = {
         **HttpDownloader.statuses,
         "seeding": "Seeding",
-        "cancelled": "Cancelled",
     }
-
-    def get_name(self) -> str:
-        return "torrent_downloader"
-
-    # ------------------------------------------------------------------
-    # HttpDownloader interface
-    # ------------------------------------------------------------------
 
     async def add_by_url(self, url: str, **kwargs) -> dict[str, Any]:
         """Queue a torrent for download.
@@ -60,16 +49,6 @@ class TorrentDownloader(HttpDownloader):
             row[key] = job.get(key, 0)
         row["speed_bps"] = row["download_speed"]
         return row
-
-    async def pause_download(self, download_id: str) -> Any:
-        """Pause is not supported — no-op."""
-        logger.debug("torrent-downloader does not support pausing downloads")
-        return None
-
-    async def resume_job(self, download_id: str) -> Any:
-        """Resume is not supported — no-op."""
-        logger.debug("torrent-downloader does not support resuming downloads")
-        return None
 
 
 PLUGIN_CLASS = TorrentDownloader
