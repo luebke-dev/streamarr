@@ -32,6 +32,7 @@ pub struct NzbSegment {
 pub struct ParsedNzb {
     pub files: Vec<NzbFile>,
     pub password: Option<String>,
+    pub name: Option<String>,
     /// Earliest post date across all files in the NZB, parsed from the `date` attribute.
     pub publish_date: Option<DateTime<Utc>>,
 }

@@ -24,6 +24,7 @@ pub(super) struct Stage<'a> {
     pub directory: &'a Path,
     pub destination: &'a Path,
     pub password: Option<&'a str>,
+    pub split: Option<&'a archive::Split7z<'a>>,
     pub space: &'a mut Reservation,
     pub output: u64,
     pub direct: &'a mut JoinSet<bool>,
@@ -43,6 +44,7 @@ impl DownloadWorker {
             directory,
             destination,
             password,
+            split,
             space,
             output,
             direct,
@@ -75,7 +77,16 @@ impl DownloadWorker {
                     .check(directory, destination, 0, if ready { 0 } else { output })
                     .await?;
                 let _reader = lane.reader.lock().await;
-                archive::prepare(directory, destination, space, password, ready, progress).await
+                archive::prepare(
+                    directory,
+                    destination,
+                    space,
+                    password,
+                    ready,
+                    progress,
+                    split,
+                )
+                .await
             };
             tokio::pin!(prepare);
             let result = tokio::select! {

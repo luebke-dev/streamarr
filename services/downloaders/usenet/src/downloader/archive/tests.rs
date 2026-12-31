@@ -2,20 +2,20 @@ use super::*;
 use uuid::Uuid;
 
 fn zip(text: &str) -> io::Result<Manifest> {
-    Manifest::parse(Format::Zip, text, 1)
+    Manifest::parse(Format::SevenZip, text, 1)
 }
 
 #[test]
 fn rejects_excessive_or_ambiguous_manifests_before_extraction() {
     let big = format!("Path = clip\nSize = {}", MAX_BYTES + 1);
-    assert!(Manifest::parse(Format::Zip, &big, u64::MAX).is_err());
+    assert!(Manifest::parse(Format::SevenZip, &big, u64::MAX).is_err());
     assert!(zip("Path = a\nSize = 100\n\nPath = b\nSize = 101").is_err());
     assert!(zip("Path = a\nSize = 100\n\nPath = a\nSize = 100").is_err());
     assert!(zip("Path = a\nSize = 200").is_ok());
     let many: String = (0..=MAX_ENTRIES)
         .map(|n| format!("Path = a{n}\nSize = 1\n\n"))
         .collect();
-    assert!(Manifest::parse(Format::Zip, &many, 9999).is_err());
+    assert!(Manifest::parse(Format::SevenZip, &many, 9999).is_err());
     for name in [
         "/absolute",
         "../parent",
@@ -84,4 +84,57 @@ async fn verifies_actual_lengths_and_checksums_before_publication() -> io::Resul
     assert_eq!(fs::read(dir.join("series/e1")).await?, b"abc");
     assert_eq!(fs::read(dir.join("e2")).await?, b"12");
     fs::remove_dir_all(dir).await
+}
+
+#[test]
+fn split_archives_require_one_complete_numbering_and_an_explicit_7z_extension() {
+    fn check(names: &[&str]) -> io::Result<bool> {
+        Split7z::from_names(names.iter().copied()).map(|set| set.is_some())
+    }
+    assert!(!check(&["movie.001", "game.7z", "game.zip"]).unwrap());
+    assert!(check(&["A.7Z.002", "A.7Z.001", "A.par2"]).unwrap());
+    for bad in [
+        ["a.7z.001", "a.7z.003"],
+        ["a.7z.001", "a.7z.000"],
+        ["a.7z.002", "a.7z.003"],
+        ["a.7z.001", "a.7z.001"],
+        ["a.7z.001", "a.7z.0002"],
+        ["a.7z.001", "b.7z.002"],
+        ["a.7z.001", "a.7z"],
+        ["a.7z.001", "b.zip"],
+        ["a.7z.001", "b.part01.rar"],
+    ] {
+        assert!(check(&bad).is_err(), "{bad:?}");
+    }
+    let parts: Vec<_> = (1..=1001).map(|i| format!("movie.7z.{i:03}")).collect();
+    assert!(Split7z::from_names(parts.iter().rev().map(String::as_str))
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn split_budget_counts_every_volume_and_rejects_mismatched_disk_contents() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).await?;
+    let first = dir.join("a.7z.001");
+    let last = dir.join("a.7z.002");
+    let set = Split7z::from_names(["a.7z.001", "a.7z.002"].into_iter())?.unwrap();
+    fs::write(&first, [0; 18]).await?;
+    assert!(set.first_on_disk(&dir).await.is_err());
+    fs::write(&last, []).await?;
+    assert!(set.first_on_disk(&dir).await.is_err());
+    fs::write(&last, [0; 6]).await?;
+    fs::write(dir.join("a.7z.par2"), [0; 14]).await?;
+    assert_eq!(set.first_on_disk(&dir).await?, first);
+    assert_eq!(input_size(&first).await?, 24);
+    fs::write(dir.join("a.7z.003"), [0; 6]).await?;
+    assert!(set.first_on_disk(&dir).await.is_err());
+    fs::remove_file(dir.join("a.7z.003")).await?;
+    #[cfg(unix)]
+    {
+        fs::remove_file(&last).await?;
+        fs::symlink(&first, &last).await?;
+        assert!(set.first_on_disk(&dir).await.is_err());
+    }
+    fs::remove_dir_all(&dir).await
 }

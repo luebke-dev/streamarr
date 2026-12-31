@@ -46,11 +46,11 @@ struct Record<'a> {
 impl<'a> Record<'a> {
     fn field(&mut self, key: &str, value: &'a str, kind: Format) -> io::Result<()> {
         match (kind, key, value) {
-            (Format::Rar, "Type", "Directory") | (Format::Zip, "Folder", "+") => {
+            (Format::Rar, "Type", "Directory") | (Format::SevenZip, "Folder", "+") => {
                 self.directory = true
             }
             (Format::Rar, "Type", "File") => (),
-            (Format::Rar, "Type", _) | (Format::Zip, "Symbolic Link" | "Hard Link", _) => {
+            (Format::Rar, "Type", _) | (Format::SevenZip, "Symbolic Link" | "Hard Link", _) => {
                 return Err(invalid("Unsupported archive member type"))
             }
             (_, "Size", _) => {
@@ -71,7 +71,9 @@ impl<'a> Record<'a> {
                 self.continues = value.ends_with('>');
             }
             // Older p7zip builds may omit the Folder field.
-            (Format::Zip, "Attributes", attrs) if attrs.starts_with('D') => self.directory = true,
+            (Format::SevenZip, "Attributes", attrs) if attrs.starts_with('D') => {
+                self.directory = true
+            }
             _ => (),
         }
         Ok(())
@@ -82,7 +84,7 @@ impl Manifest {
     pub fn parse(kind: Format, listing: &str, input_bytes: u64) -> io::Result<Self> {
         let (separator, field) = match kind {
             Format::Rar => (": ", "Name"),
-            Format::Zip => (" = ", "Path"),
+            Format::SevenZip => (" = ", "Path"),
         };
         let budget = MAX_BYTES.min(input_bytes.saturating_mul(MAX_RATIO));
         let mut result = Self::default();

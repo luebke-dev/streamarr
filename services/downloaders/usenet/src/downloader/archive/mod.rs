@@ -1,6 +1,10 @@
 //! One bounded path for direct and post-repair extraction. Neither unrar nor
 //! 7z is permitted to choose paths or write files on the staging mount.
+mod identity;
 mod manifest;
+mod split;
+pub(super) use identity::{opaque_video, video_source};
+pub(super) use split::Split7z;
 
 use std::io;
 use std::path::Path;
@@ -28,11 +32,11 @@ fn invalid(message: &'static str) -> io::Error {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Format {
-    Zip,
+    SevenZip,
     Rar,
 }
 
-fn reader(
+async fn reader(
     path: &Path,
     format: Format,
     password: Option<&str>,
@@ -48,7 +52,7 @@ fn reader(
             }
             cmd
         }
-        Format::Zip => {
+        Format::SevenZip => {
             let mut cmd = Command::new("7z");
             if list {
                 cmd.args(["l", "-ba", "-slt", "-sccUTF-8"]);
@@ -58,15 +62,39 @@ fn reader(
             cmd
         }
     };
+    // 7z can read the password from a private pipe, keeping it off argv.
+    let secret = match (format, password) {
+        (Format::SevenZip, Some(pw)) if pw.len() < 4096 && !pw.contains(['\n', '\r']) => {
+            command.stdin(Stdio::piped());
+            Some(pw)
+        }
+        (Format::SevenZip, Some(_)) => return Err(invalid("Invalid archive password")),
+        _ => {
+            command
+                .arg(format!("-p{}", password.unwrap_or("-")))
+                .stdin(Stdio::null());
+            None
+        }
+    };
     let mut child = command
         .env("LC_ALL", "C.UTF-8")
-        .arg(format!("-p{}", password.unwrap_or("-")))
         .arg(path)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
+    if let Some(pw) = secret {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| invalid("Missing archive input"))?;
+        // A plaintext listing can finish before 7z needs to read stdin.
+        if let Err(e) = stdin.write_all(format!("{pw}\n").as_bytes()).await {
+            if e.kind() != io::ErrorKind::BrokenPipe {
+                return Err(e);
+            }
+        }
+    }
     let stdout = child
         .stdout
         .take()
@@ -77,6 +105,9 @@ fn reader(
 fn in_volume_set(base: &str, name: &str) -> bool {
     if name == base {
         return true;
+    }
+    if let Some(stem) = base.strip_suffix(".7z.001") {
+        return split::volume(name).is_some_and(|(prefix, _)| prefix == stem);
     }
     let Some(stem) = base.strip_suffix(".rar") else {
         return false;
@@ -126,7 +157,7 @@ async fn input_size(path: &Path) -> io::Result<u64> {
 
 async fn inspect(path: &Path, kind: Format, password: Option<&str>) -> io::Result<Manifest> {
     let size = input_size(path).await?;
-    let (mut child, stream) = reader(path, kind, password, true)?;
+    let (mut child, stream) = reader(path, kind, password, true).await?;
     let mut data = Vec::new();
     stream.take(MAX_LISTING + 1).read_to_end(&mut data).await?;
     if data.len() as u64 > MAX_LISTING || !child.wait().await?.success() {
@@ -227,7 +258,7 @@ pub(super) async fn extract(
     {
         Format::Rar
     } else {
-        Format::Zip
+        Format::SevenZip
     };
     let manifest = timeout(Duration::from_secs(60), inspect(&path, kind, password))
         .await
@@ -240,7 +271,7 @@ pub(super) async fn extract(
     let stage = dir.join(STAGE);
     fs::create_dir(&stage).await?;
     timeout(Duration::from_secs(3600), async {
-        let (mut child, mut stream) = reader(&path, kind, password, false)?;
+        let (mut child, mut stream) = reader(&path, kind, password, false).await?;
         write_stream(&mut stream, manifest, &stage, progress).await?;
         if !child.wait().await?.success() {
             return Err(invalid("Archive verification failed"));
@@ -280,6 +311,26 @@ pub(super) fn first_rar(filename: &str) -> bool {
     !matches!(stem.rsplit_once(".part"), Some((_, n)) if n.parse::<u32>().is_ok_and(|v| v != 1))
 }
 
+async fn primary_archive(dir: &Path) -> io::Result<Option<std::path::PathBuf>> {
+    let mut entries = fs::read_dir(dir).await?;
+    let mut archive = None;
+    let mut incomplete = false;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if first_rar(&name) {
+            return Ok(Some(entry.path()));
+        }
+        if name.ends_with(".zip") {
+            archive = Some(entry.path());
+        }
+        incomplete |= name.ends_with(".rar");
+    }
+    if archive.is_none() && incomplete {
+        return Err(invalid("Missing first archive volume"));
+    }
+    Ok(archive)
+}
+
 pub(super) async fn prepare(
     dir: &Path,
     destination: &Path,
@@ -287,28 +338,16 @@ pub(super) async fn prepare(
     password: Option<&str>,
     ready: bool,
     progress: &Processing,
+    split: Option<&Split7z<'_>>,
 ) -> io::Result<bool> {
     if !ready {
         progress.set(Phase::Verifying { progress: None });
         reset(dir).await?;
-        let mut entries = fs::read_dir(dir).await?;
-        let mut archive = None;
-        let mut incomplete = false;
-        while let Some(entry) = entries.next_entry().await? {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if first_rar(&name) {
-                archive = Some(entry.path());
-                break;
-            }
-            if name.ends_with(".zip") {
-                archive = Some(entry.path());
-            }
-            incomplete |= name.ends_with(".rar");
-        }
-        let Some(path) = archive else {
-            if incomplete {
-                return Err(invalid("Missing first archive volume"));
-            }
+        let path = if let Some(volumes) = split {
+            volumes.first_on_disk(dir).await?
+        } else if let Some(path) = primary_archive(dir).await? {
+            path
+        } else {
             return Ok(false);
         };
         extract(&path, password, 0, Some((space, destination)), progress).await?;

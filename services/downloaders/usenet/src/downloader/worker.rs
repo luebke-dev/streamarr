@@ -413,6 +413,13 @@ impl DownloadWorker {
                 .await;
             return;
         }
+        let split = match archive::Split7z::from_names(nzb.files.iter().map(|file| file.filename.as_str())) {
+            Ok(split) => split,
+            Err(e) => {
+                self.fail_job(job_id, &format!("Archive extraction failed: {e}")).await;
+                return;
+            }
+        };
         let (essential_files, par2_volumes) = nzb.split_par2_volumes();
         // Only credit records belonging to this NZB. The parts index
         // excludes every article already covered by an ordered checkpoint.
@@ -879,6 +886,7 @@ impl DownloadWorker {
                 directory: &temp_path,
                 destination: &dest_path,
                 password: nzb_password.as_deref(),
+                split: split.as_ref(),
                 space: &mut space,
                 output,
                 direct: &mut direct,
@@ -897,7 +905,7 @@ impl DownloadWorker {
             other => other,
         };
         match published {
-            Ok(true) => Self::cleanup_archives(&temp_path).await,
+            Ok(true) => Self::cleanup_archives(&temp_path, split.as_ref()).await,
             Ok(false) => {}
             Err(e) if storage::transient(&e) || e.kind() == std::io::ErrorKind::StorageFull => {
                 self.pause_storage(job_id, &e.to_string()).await;
@@ -974,6 +982,7 @@ impl DownloadWorker {
             error: None,
             retriable: false,
             timestamp: Utc::now(),
+            archive: archive::video_source(&nzb, &final_files, &dest_path).await,
             files: final_files,
         }).await;
     }
@@ -1057,11 +1066,12 @@ impl DownloadWorker {
         }
     }
 
-    async fn cleanup_archives(dir: &Path) {
+    async fn cleanup_archives(dir: &Path, split: Option<&archive::Split7z<'_>>) {
         let Ok(mut read_dir) = tokio::fs::read_dir(dir).await else { return };
         while let Ok(Some(entry)) = read_dir.next_entry().await {
             let lower = entry.file_name().to_string_lossy().to_lowercase();
-            let remove = lower.ends_with(".rar")
+            let remove = split.is_some_and(|set| set.contains(&entry.file_name().to_string_lossy()))
+                || lower.ends_with(".rar")
                 || lower.ends_with(".zip")
                 || lower.ends_with(".par2")
                 || lower.ends_with(".nfo")
@@ -1310,7 +1320,9 @@ impl DownloadWorker {
         while let Ok(Some(entry)) = read_dir.next_entry().await {
             if entry.path().is_file() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if Self::is_obfuscated(&name) {
+                // Preserve the stem for the signed receipt. A URL-derived
+                // job name is not evidence that the file belongs to this title.
+                if !archive::opaque_video(&name) && Self::is_obfuscated(&name) {
                     obfuscated.push(entry.path());
                 }
             }
@@ -1422,6 +1434,7 @@ impl DownloadWorker {
             retriable,
             timestamp: Utc::now(),
             files: Vec::new(),
+            archive: None,
         }).await;
 
         // A display name or final destination may refer to another job's

@@ -620,6 +620,50 @@ class Restart(unittest.TestCase):
                     else:
                         self.assertFalse(target.exists())
 
+    @unittest.skipUnless(shutil.which("7z"), "needs the 7z archive reader")
+    def test_split_7z_publishes_only_after_full_verification(self):
+        with self.server(PATH=os.environ["PATH"], SPEED_LIMIT_KBPS="0") as ctx:
+            root, _, server, api, wait, running = ctx
+            inputs = root / "inputs"
+            inputs.mkdir()
+            media = inputs / "Example.Movie.2025.2160p.mkv"
+            media.write_bytes(bytes(range(256)) * 393)
+            subprocess.run(
+                ["7z", "a", "-t7z", "-mx0", "-pfixture-key", "-mhe=on",
+                 "-v1024b", "fixture.7z", media.name],
+                cwd=inputs, stdout=subprocess.DEVNULL, check=True,
+            )
+            files = []
+            for n, part in enumerate(sorted(inputs.glob("fixture.7z.*")), 101):
+                server.frames[n] = part.read_bytes()
+                files.append((n, part.name, part.stat().st_size))
+            self.assertGreater(len(files), 90)
+            with running():
+                for name, pieces, password in [
+                    ("complete", files[::-1], "fixture-key"),
+                    ("missing-volume", files[:1] + files[2:], "fixture-key"),
+                    ("truncated", files[:-1], "fixture-key"),
+                    ("invalid-password", files, "incorrect"),
+                ]:
+                    with self.subTest(name=name):
+                        payload = self.archive_job(name, pieces)
+                        header = f'<head><meta type="password">{password}</meta></head>'
+                        xml = base64.b64decode(payload["nzb_content"]).decode()
+                        xml = xml.replace("<nzb>", "<nzb>" + header)
+                        payload["nzb_content"] = base64.b64encode(xml.encode()).decode()
+                        job = api("jobs", payload)["id"]
+                        wait(lambda job=job: api("jobs/" + job)["status"] in {"completed", "failed"})
+                        result = api("jobs/" + job)
+                        self.assertNotIn(password, json.dumps(result))
+                        folder = root / name
+                        if name == "complete":
+                            self.assertEqual(result["status"], "completed", result.get("error"))
+                            self.assertEqual(list(folder.iterdir()), [folder / media.name])
+                            self.assertEqual((folder / media.name).read_bytes(), media.read_bytes())
+                        else:
+                            self.assertEqual(result["status"], "failed")
+                            self.assertFalse(folder.exists() and any(folder.iterdir()))
+
     def test_unavailable_provider_after_restart_does_not_consume_the_queue(self):
         with self.server(DOWNLOAD_MAX_CONCURRENT_JOBS="3", NNTP_TIMEOUT_SECS="1") as ctx:
             _, database, server, api, wait, running = ctx

@@ -7,6 +7,7 @@ use quick_xml::Reader;
 
 pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
     let mut reader = Reader::from_str(xml);
+    reader.config_mut().expand_empty_elements = true;
     let mut files = Vec::new();
     let mut password: Option<String> = None;
     let mut earliest_date: Option<DateTime<Utc>> = None;
@@ -15,11 +16,19 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
     let mut in_groups = false;
     let mut in_segments = false;
     let mut in_password_meta = false;
+    let mut in_head = false;
+    let mut in_name = false;
+    let mut names = 0;
+    let mut name = None;
     let mut current_text = String::new();
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+            Ok(Event::Start(ref e)) => {
+                if in_name {
+                    // Nested elements are not a plain NZB title.
+                    in_name = false;
+                }
                 match e.name().as_ref() {
                     b"file" => {
                         let mut filename = String::new();
@@ -53,13 +62,14 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                             segments: Vec::new(),
                         });
                     }
+                    b"head" => in_head = true,
                     b"meta" => {
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"type"
-                                && attr.value.as_ref() == b"password"
-                            {
-                                in_password_meta = true;
-                            }
+                        let kind = e.try_get_attribute("type").ok().flatten();
+                        let value = kind.as_ref().map(|a| a.value.as_ref());
+                        in_password_meta = value == Some(b"password");
+                        in_name = in_head && value == Some(b"name");
+                        if in_name {
+                            names += 1;
                         }
                     }
                     b"groups" => in_groups = true,
@@ -96,6 +106,9 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                 current_text.clear();
             }
             Ok(Event::Text(e)) => {
+                if in_name && !current_text.is_empty() {
+                    in_name = false;
+                }
                 current_text = e.unescape().unwrap_or_default().to_string();
             }
             Ok(Event::End(ref e)) => match e.name().as_ref() {
@@ -113,7 +126,12 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                         files.push(nzb_file);
                     }
                 }
+                b"head" => in_head = false,
                 b"meta" => {
+                    if in_name {
+                        name = Some(current_text.trim().to_owned());
+                        in_name = false;
+                    }
                     if in_password_meta {
                         let pw = current_text.trim().to_string();
                         if !pw.is_empty() {
@@ -141,6 +159,7 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
                 _ => {}
             },
             Ok(Event::Eof) => break,
+            Ok(_) if in_name => in_name = false,
             Err(e) => {
                 return Err(AppError::InvalidNzb(format!("XML parse error: {}", e)));
             }
@@ -152,7 +171,10 @@ pub fn parse_nzb(xml: &str) -> Result<ParsedNzb, AppError> {
         return Err(AppError::InvalidNzb("No files found in NZB".to_string()));
     }
 
-    Ok(ParsedNzb { files, password, publish_date: earliest_date })
+    if names != 1 {
+        name = None;
+    }
+    Ok(ParsedNzb { files, password, name, publish_date: earliest_date })
 }
 
 struct NzbFileBuilder {

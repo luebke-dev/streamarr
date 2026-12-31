@@ -16,6 +16,12 @@ use uuid::Uuid;
 const MAX_OUTBOX_ATTEMPTS: i64 = 24;
 
 #[derive(Debug, Serialize)]
+pub struct ArchiveSource {
+    pub title: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct WebhookPayload {
     /// Job UUID — sent as "id" for backend compatibility
     pub id: Uuid,
@@ -38,6 +44,9 @@ pub struct WebhookPayload {
     /// cannot cause a cross-release import.
     #[serde(default)]
     pub files: Vec<String>,
+    /// Present only when the NZB identifies the sole output of one archive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveSource>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -103,6 +112,7 @@ impl WebhookClient {
             retriable: false,
             timestamp: Utc::now(),
             files,
+            archive: None,
         })
         .await
     }
