@@ -293,7 +293,11 @@ export function useNativePlayback({
     return result
   }
 
-  async function start(itemGuid, startOverride = null, height = null, offlineKey = null) {
+  async function start(
+    itemGuid,
+    startOverride = null,
+    { height = null, offlineKey, localOnly = false } = {},
+  ) {
     // A previous episode may still occupy the last server transcode slot.
     if (stopping) await stopping
     qualityHeight = height
@@ -312,11 +316,11 @@ export function useNativePlayback({
     try {
       const result = offlineKey
         ? await requirePlayer().offline(itemGuid, offlineKey, startOverride)
-        : gameOverlay
-          ? await requirePlayer().start(itemGuid, startOverride, true)
-          : height
-            ? await requirePlayer().start(itemGuid, startOverride, false, height)
-            : await requirePlayer().start(itemGuid, startOverride)
+        : await requirePlayer().start(itemGuid, startOverride, {
+            gameOverlay,
+            qualityHeight: height,
+            localOnly,
+          })
       if (result?.play_action) {
         state.value = { ...state.value, active: false }
         return result
@@ -397,7 +401,8 @@ export function useNativePlayback({
     const { paused, itemGuid } = state.value
     try {
       if (releaseSession && summary.value?.session_id) await stop()
-      await start(itemGuid, target, height)
+      // Reconnecting or seeking an existing stream is never an acquisition request.
+      await start(itemGuid, target, { height, localOnly: true })
       if (paused) await setPaused(true)
     } finally {
       restarting = false

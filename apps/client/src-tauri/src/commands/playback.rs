@@ -240,7 +240,7 @@ pub fn cancel_preload(state: State<'_, AppState>, item_guid: String) -> bool {
 fn pending_action(body: &serde_json::Value) -> bool {
     matches!(
         body.get("status").and_then(|v| v.as_str()),
-        Some("searching" | "downloading" | "request" | "error" | "no-release")
+        Some("searching" | "downloading" | "request" | "error" | "no-release" | "unavailable")
     )
 }
 
@@ -259,8 +259,10 @@ pub async fn play_media(
     quality_height: Option<u32>,
     offline_key: Option<String>,
     preload: Option<bool>,
+    local_only: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let preparing = preload.unwrap_or(false);
+    let existing_only = local_only.unwrap_or(false);
     let request = if preparing {
         0
     } else {
@@ -335,6 +337,9 @@ pub async fn play_media(
         };
 
     let mut path = play_path(&item_guid, &capabilities);
+    if existing_only {
+        path.push_str("&local_only=true");
+    }
     if let Some(height) = quality_height {
         let (limit, size) = match height {
             2160 => ("4k", "3840x2160"),
@@ -448,7 +453,7 @@ pub async fn play_media(
         body
     };
     if pending_action(&body) {
-        if preparing || game_overlay.unwrap_or(false) {
+        if preparing || existing_only || game_overlay.unwrap_or(false) {
             return Err(body["message"]
                 .as_str()
                 .unwrap_or("Noch nicht verfügbar")
@@ -1731,7 +1736,14 @@ mod tests {
 
     #[test]
     fn only_acquisition_actions_bypass_token_validation() {
-        for status in ["searching", "downloading", "request", "error", "no-release"] {
+        for status in [
+            "searching",
+            "downloading",
+            "request",
+            "error",
+            "no-release",
+            "unavailable",
+        ] {
             assert!(pending_action(&serde_json::json!({"status":status})));
         }
         assert!(!pending_action(&serde_json::json!({"status":"ready"})));

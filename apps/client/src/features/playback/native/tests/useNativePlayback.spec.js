@@ -335,6 +335,10 @@ describe('desktop transcode timeline', () => {
         }
     })
     await playback.start('episode', 450)
+    expect(invoke).toHaveBeenLastCalledWith('play_media', {
+      itemGuid: 'episode',
+      startOverride: 450,
+    })
     playback.state.value.position = 470
     await playback.seek(-10, true)
     expect(invoke).toHaveBeenLastCalledWith('player_seek', { seconds: -10, relative: true })
@@ -342,12 +346,14 @@ describe('desktop transcode timeline', () => {
     expect(invoke).toHaveBeenLastCalledWith('play_media', {
       itemGuid: 'episode',
       startOverride: 120,
+      localOnly: true,
     })
     playback.state.value.position = 121
     await playback.seek(900)
     expect(invoke).toHaveBeenLastCalledWith('play_media', {
       itemGuid: 'episode',
       startOverride: 900,
+      localOnly: true,
     })
     scope.stop()
   })
@@ -371,9 +377,14 @@ it('retains the chosen desktop quality across a transcode seek, and can revert t
     itemGuid: 'episode',
     startOverride: 450,
     qualityHeight: 720,
+    localOnly: true,
   })
   await playback.restartAt(450, null)
-  expect(invoke).toHaveBeenLastCalledWith('play_media', { itemGuid: 'episode', startOverride: 450 })
+  expect(invoke).toHaveBeenLastCalledWith('play_media', {
+    itemGuid: 'episode',
+    startOverride: 450,
+    localOnly: true,
+  })
   scope.stop()
 })
 

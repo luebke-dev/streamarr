@@ -28,6 +28,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 function playback(recoveryHeight) {
+  const advance = vi.fn()
+  const next = vi.fn(() => 'b')
   const state = ref({ itemGuid: 'a', active: false, duration: 1500, position: 0, loaded: true })
   const player = { state, summary: ref(null), restartAt: vi.fn() }
   const release = vi.fn(),
@@ -37,7 +39,8 @@ function playback(recoveryHeight) {
       recoveryHeight,
       guid: ref('a'),
       markers: ref([{ marker_type: 'credits', start: 1350 }]),
-      next: () => 'b',
+      next,
+      advance,
       enabled: () => true,
       player,
       release,
@@ -47,7 +50,7 @@ function playback(recoveryHeight) {
   mocks.preload.mockResolvedValue({ session_id: 12, play_token: 'session' })
   mocks.cancelPreload.mockResolvedValue(true)
   state.value.active = true
-  return { ...result, player, state: state.value, release, fail }
+  return { ...result, player, state: state.value, release, fail, advance, next }
 }
 describe('desktop episode continuity', () => {
   it('starts before each potentially skippable marker and falls back to the end', () => {
@@ -90,6 +93,41 @@ describe('desktop episode continuity', () => {
     await vi.advanceTimersByTimeAsync(42000)
     expect(p.player.restartAt).not.toHaveBeenCalled()
   })
+  it('consumes a prepared next episode when the final segment fails near the end', async () => {
+    const p = playback()
+    p.state.position = 1476
+    await p.ready('b')
+    p.state.position = 1496.9
+    Object.assign(p.state, { error: 'network', active: false, loaded: false })
+    expect(p.recover()).toBe(true)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(p.advance).toHaveBeenCalledOnce()
+    expect(mocks.cancelPreload).not.toHaveBeenCalled()
+    expect(p.player.restartAt).not.toHaveBeenCalled()
+  })
+  it.each(['unavailable', 'changed', 'cancelled', 'paused', 'early', 'seek', 'expired'])(
+    'does not skip to the next episode on a %s recovery',
+    async (kind) => {
+      const p = playback()
+      if (kind === 'unavailable') mocks.preload.mockRejectedValueOnce(new Error('missing'))
+      p.state.position = kind === 'seek' ? 1498 : 1476
+      await p.ready('b')
+      p.state.position = kind === 'early' ? 1494 : 1498
+      if (kind === 'changed') p.next.mockReturnValue('c')
+      if (kind === 'cancelled') p.next.mockReturnValue(false)
+      if (kind === 'expired') vi.setSystemTime(Date.now() + 91_000)
+      Object.assign(p.state, {
+        paused: kind === 'paused',
+        error: 'network',
+        active: false,
+        loaded: false,
+      })
+      expect(p.recover()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(p.advance).not.toHaveBeenCalled()
+      expect(p.player.restartAt).toHaveBeenCalledWith(p.state.position)
+    },
+  )
   it('resumes the interrupted episode after the server returns without completing it', async () => {
     const p = playback()
     Object.assign(p.state, {

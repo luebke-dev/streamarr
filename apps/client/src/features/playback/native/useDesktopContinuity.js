@@ -5,6 +5,9 @@ import { playbackRetryDelays as desktopRetryDelays } from 'src/features/playback
 import { seekRegions } from 'src/features/playback/controls/useSeekTimeline'
 export { desktopRetryDelays }
 
+// Renew before the desktop player's 90-second prepared-session expiry.
+const preloadLifetimeMs = 80_000
+
 // Own exactly one pending episode. Rust removes it on consumption, so an
 // asynchronous cancellation cannot tear down the new active playback.
 export function preloadWindow(duration, position, markers, rate = 1) {
@@ -20,6 +23,7 @@ export function useDesktopContinuity({
   player,
   guid,
   next,
+  advance,
   enabled,
   release,
   fail,
@@ -53,6 +57,22 @@ export function useDesktopContinuity({
     const state = player.state.value
     if (!enabled() || disposed || state.ended || state.itemGuid !== guid.value) return false
     if (recovering || timer) return true
+    // Match the native player's end margin. A broken final segment must not
+    // reopen the old episode when its successor is already ready to play.
+    const remaining = state.duration - state.position
+    if (
+      advance &&
+      pending?.available &&
+      Date.now() - pending.at <= preloadLifetimeMs &&
+      pending.id === next() &&
+      !state.paused &&
+      state.position > pending.position &&
+      remaining >= 0 &&
+      remaining <= Math.min(5, state.duration * 0.02)
+    ) {
+      void advance()
+      return true
+    }
     if (retry.value >= desktopRetryDelays.length) {
       clearInterval(watchdog)
       watchdog = null
@@ -119,19 +139,27 @@ export function useDesktopContinuity({
     const id = next()
     if (
       pending &&
-      (pending.id !== id || s.position < pending.position - 5 || Date.now() - pending.at > 80000)
+      (pending.id !== id ||
+        s.position < pending.position - 5 ||
+        Date.now() - pending.at > preloadLifetimeMs)
     )
       discard()
     if (id && !pending && inside && !downloaded?.(id)) {
       const adapter = getNativePlayer()
-      if (adapter?.preload)
+      if (adapter?.preload) {
+        const promise = adapter.preload(id).catch(() => null)
         pending = {
           id,
           adapter,
           at: Date.now(),
           position: s.position,
-          promise: adapter.preload(id).catch(() => null),
+          promise,
+          available: false,
         }
+        promise.then((session) => {
+          if (pending?.promise === promise) pending.available = !!session
+        })
+      }
     }
   }
   watch(

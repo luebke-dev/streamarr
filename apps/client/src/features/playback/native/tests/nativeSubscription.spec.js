@@ -17,7 +17,11 @@ it('subscribes to native state before sending the start command', async () => {
   const player = scope.run(() => useNativePlayback())
   await player.start('test')
   expect(native.subscribe).toHaveBeenCalledOnce()
-  expect(native.start).toHaveBeenCalledWith('test', null)
+  expect(native.start).toHaveBeenCalledWith('test', null, {
+    gameOverlay: false,
+    qualityHeight: null,
+    localOnly: false,
+  })
   expect(native.subscribe.mock.invocationCallOrder[0]).toBeLessThan(native.start.mock.invocationCallOrder[0])
   await player.unsubscribe()
   scope.stop()

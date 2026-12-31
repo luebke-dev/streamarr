@@ -558,7 +558,9 @@ async function openDownload(response) {
   downloadKey.value = response.offlineKey
   try {
     if (isDesktopApp()) {
-      await nativePlayer.start(id, requestedStartPosition.value, null, response.offlineKey)
+      await nativePlayer.start(id, requestedStartPosition.value, {
+        offlineKey: response.offlineKey,
+      })
       status.value = 'native-streaming'
       loading.value = false
       if (!localOnly()) {
@@ -1137,6 +1139,7 @@ const {
   guid: uuid,
   markers,
   recoveryHeight,
+  advance: () => onVideoEnded(),
   next: () =>
     !cancelAdvance.value &&
     !partyStore.isInParty &&
