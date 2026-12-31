@@ -547,7 +547,7 @@ it('keeps the confirmed browser output on track changes and seeks, then allows f
         media_source_id: 'wide',
         playback_method: 'transcode',
         stream_info: {
-          client_capabilities: { max_resolution: '4k' },
+          client_capabilities: { max_resolution: '4k', max_bitrate: 4000000 },
           source_file: { file_guid: 'wide' },
           transcoding: { resolution, max_height: 2160 },
         },
@@ -566,6 +566,7 @@ it('keeps the confirmed browser output on track changes and seeks, then allows f
     await page.handleSeek(10)
     expect(post).toHaveBeenCalledTimes(3)
     expect(post.mock.calls.at(-1)[2].params.client_max_resolution).toBe('4k')
+    expect(post.mock.calls.at(-1)[2].params.client_max_bitrate).toBe(4000000)
     for (const [, , config] of post.mock.calls) {
       expect(config.params).toMatchObject({ resolution: '1280x720', media_source_id: 'wide' })
     }

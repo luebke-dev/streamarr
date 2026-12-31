@@ -35,9 +35,9 @@ from streamarr.modules.playback.services.decision import (
     PlaybackDecisionError,
     PlaybackDecisionService,
     PlaybackSourceDecision,
-    capped_video_bitrate,
     direct_file_eligible,
     parse_probe_data,
+    video_bitrate_for_output,
 )
 from streamarr.modules.playback.services.media_marker import MediaMarkerService
 from streamarr.modules.playback.services.play import (
@@ -55,6 +55,7 @@ from streamarr.modules.playback.services.play import (
 from streamarr.modules.playback.services.tokens import get_play_token_service
 from streamarr.modules.playback.services.video_preparation import video_jobs
 from streamarr.modules.settings.services.sections import SettingsSections
+from streamarr.modules.transcoding.bitrate import exceeds_stream_bitrate
 from streamarr.modules.transcoding.formats import (
     RESOLUTION_HEIGHTS,
     TranscodingDisallowedError,
@@ -121,6 +122,7 @@ class SeekMediaRequest:
     profile_id: str | None
     media_source_id: UUID | None
     client_max_resolution: str | None = None
+    client_max_bitrate: int | None = None
 
 
 @dataclass(frozen=True)
@@ -237,20 +239,25 @@ def _play_action_payload(action) -> dict:
     return result
 
 
-def _effective_transcode_bitrates(
-    transcoding_settings: dict,
-    video_bitrate: str | None,
+def _video_budget(
+    context: PlaybackContext,
+    file: MediaFile,
+    codecs: CodecNegotiationResult | SeekMediaRequest,
     audio_bitrate: str | None,
-) -> tuple[str | None, str | None]:
-    if not video_bitrate:
-        video_bitrate = (
-            transcoding_settings.get("default_video_bitrate") or video_bitrate
+) -> str | None:
+    try:
+        return video_bitrate_for_output(
+            codec=codecs.video_codec,
+            resolution=codecs.resolution,
+            file=file,
+            probe=parse_probe_data(file.probe_data),
+            server_limit=context.transcoding_settings.get("default_video_bitrate"),
+            request_limit=context.video_bitrate,
+            client_limit=context.client_context.max_bitrate,
+            audio_bitrate=audio_bitrate,
         )
-    if not audio_bitrate or audio_bitrate == "128k":
-        audio_bitrate = (
-            transcoding_settings.get("default_audio_bitrate") or audio_bitrate
-        )
-    return video_bitrate, audio_bitrate
+    except PlaybackDecisionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 def _normalize_transcode_start_position(
@@ -620,18 +627,10 @@ class PlaybackSessionService:
             decision=decision,
             needs_transcode=needs_transcode,
         )
-        video_bitrate = context.video_bitrate
-        if _require_codecs(decision).video_codec not in (None, "copy"):
-            try:
-                video_bitrate = capped_video_bitrate(
-                    context.client_context.max_bitrate,
-                    video_bitrate,
-                    decision.effective_audio_bitrate or context.audio_bitrate,
-                )
-            except PlaybackDecisionError as exc:
-                raise HTTPException(
-                    status_code=exc.status_code, detail=exc.detail
-                ) from exc
+        audio_bitrate = decision.effective_audio_bitrate or context.audio_bitrate
+        video_bitrate = _video_budget(
+            context, file, _require_codecs(decision), audio_bitrate
+        )
         return await self._start_stream_session_response(
             StreamSessionRequest(
                 current_user=current_user,
@@ -644,7 +643,7 @@ class PlaybackSessionService:
                 video_codec=request.video_codec,
                 audio_codec=decision.effective_audio_codec or request.audio_codec,
                 video_bitrate=video_bitrate,
-                audio_bitrate=decision.effective_audio_bitrate or context.audio_bitrate,
+                audio_bitrate=audio_bitrate,
                 needs_transcode=needs_transcode,
                 start_position=request.start_position,
                 client_context=context.client_context,
@@ -671,19 +670,18 @@ class PlaybackSessionService:
             position=_normalize_transcode_start_position(file, request.position) or 0,
         )
         content_type = content_type_for_media_type(media_item.media_type)
-        context = await self._seek_context(current_user, request)
-        video_bitrate, audio_bitrate = _effective_transcode_bitrates(
-            context.transcoding_settings,
-            request.video_bitrate,
-            request.audio_bitrate,
-        )
+        context = await self._playback_context(current_user, request)
         request, max_height = self._apply_seek_quality_restrictions(
             file=file,
             permissions=permissions,
-            request=replace(request, audio_bitrate=audio_bitrate),
+            request=replace(request, audio_bitrate=context.audio_bitrate),
             context=context,
         )
         needs_transcode = await self._enforce_seek_policy(media_id, request, context)
+        request = replace(
+            request,
+            video_bitrate=_video_budget(context, file, request, request.audio_bitrate),
+        )
 
         await _enforce_playback_rate_limit(current_user, permissions)
         await _enforce_concurrent_stream_limit(current_user, permissions)
@@ -705,7 +703,7 @@ class PlaybackSessionService:
             current_user=current_user,
             request=request,
             selection=selection,
-            video_bitrate=video_bitrate,
+            video_bitrate=request.video_bitrate,
             audio_bitrate=request.audio_bitrate,
         )
         return self._seek_token_response(
@@ -814,7 +812,7 @@ class PlaybackSessionService:
     async def _playback_context(
         self,
         current_user,
-        request: PlayMediaRequest,
+        request: PlayMediaRequest | SeekMediaRequest,
     ) -> PlaybackContext:
         transcoding_settings = await SettingsSections(
             self.db
@@ -825,26 +823,26 @@ class PlaybackSessionService:
             request.profile_id,
             request.device_guid,
         )
-        decision_service = PlaybackDecisionService()
-        client_context = decision_service.client_context(
+        start = request if isinstance(request, PlayMediaRequest) else None
+        client_context = PlaybackDecisionService.client_context(
             capabilities=capabilities,
-            supported_video_codecs=request.supported_video_codecs,
-            supported_audio_codecs=request.supported_audio_codecs,
-            supported_containers=request.supported_containers,
+            supported_video_codecs=start.supported_video_codecs if start else None,
+            supported_audio_codecs=start.supported_audio_codecs if start else None,
+            supported_containers=start.supported_containers if start else None,
             client_max_resolution=request.client_max_resolution,
             client_max_bitrate=request.client_max_bitrate,
         )
-        video_bitrate, audio_bitrate = _effective_transcode_bitrates(
-            transcoding_settings,
-            request.video_bitrate,
-            request.audio_bitrate,
-        )
+        audio_bitrate = request.audio_bitrate
+        if not audio_bitrate or audio_bitrate == "128k":
+            audio_bitrate = (
+                transcoding_settings.get("default_audio_bitrate") or audio_bitrate
+            )
         return PlaybackContext(
             transcoding_settings=transcoding_settings,
             client_context=client_context,
             device=device,
             profile_id=profile_id,
-            video_bitrate=video_bitrate,
+            video_bitrate=request.video_bitrate,
             audio_bitrate=audio_bitrate,
         )
 
@@ -1226,6 +1224,8 @@ class PlaybackSessionService:
             supported_audio_codecs=request.client_context.supported_audio_codecs,
             client_max_resolution=request.client_context.client_max_resolution,
             max_height=request.decision.max_height,
+            max_video_bitrate=request.video_bitrate,
+            max_bitrate=request.client_context.max_bitrate,
         )
 
     async def _load_seek_media(
@@ -1250,37 +1250,6 @@ class PlaybackSessionService:
         if not await asyncio.to_thread(Path(file.file_path).exists):
             raise HTTPException(status_code=404, detail="File not found on disk")
         return media_item, file
-
-    async def _seek_context(
-        self,
-        current_user,
-        request: SeekMediaRequest,
-    ) -> PlaybackContext:
-        transcoding_settings = await SettingsSections(
-            self.db
-        ).get_transcoding_settings()
-        capabilities, device, profile_id = await self.capability_resolver(
-            self.db,
-            current_user,
-            request.profile_id,
-            request.device_guid,
-        )
-        client_context = PlaybackDecisionService().client_context(
-            capabilities=capabilities,
-            supported_video_codecs=None,
-            supported_audio_codecs=None,
-            supported_containers=None,
-            client_max_resolution=request.client_max_resolution,
-            client_max_bitrate=None,
-        )
-        return PlaybackContext(
-            transcoding_settings=transcoding_settings,
-            client_context=client_context,
-            device=device,
-            profile_id=profile_id,
-            video_bitrate=request.video_bitrate,
-            audio_bitrate=request.audio_bitrate,
-        )
 
     @staticmethod
     def _apply_seek_quality_restrictions(
@@ -1323,7 +1292,13 @@ class PlaybackSessionService:
             request,
             resolution=resolution,
             video_codec="h264"
-            if resolution and request.video_codec == "copy"
+            if request.video_codec == "copy"
+            and (
+                resolution
+                or exceeds_stream_bitrate(
+                    file.bitrate, context.client_context.max_bitrate
+                )
+            )
             else request.video_codec,
             audio_codec=audio_quality_result.audio_codec or request.audio_codec,
             audio_bitrate=audio_quality_result.audio_bitrate,
@@ -1487,5 +1462,7 @@ class PlaybackSessionService:
                 supported_audio_codecs=client.supported_audio_codecs,
                 client_max_resolution=client.client_max_resolution,
                 max_height=max_height,
+                max_video_bitrate=request.video_bitrate,
+                max_bitrate=client.max_bitrate,
             ),
         )

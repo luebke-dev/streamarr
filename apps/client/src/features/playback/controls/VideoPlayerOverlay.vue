@@ -241,6 +241,9 @@
           <div v-if="transcoding != null">
             {{ transcoding ? $t('player.transcode') : label('direct') }}
           </div>
+          <div v-if="videoBitrateLimit">
+            {{ $t('player.videoLimit', { rate: $n(videoBitrateLimit / 1000000) }) }}
+          </div>
           <q-btn
             v-if="adminStreamInfo"
             flat
@@ -339,6 +342,7 @@ const props = defineProps({
   busy: String,
   mediaState: { type: Object, default: () => ({}) },
   adminStreamInfo: Boolean,
+  videoBitrateLimit: Number,
   markers: Array,
   bufferedSeconds: { type: Number, default: 0 },
   desktop: Boolean,

@@ -66,7 +66,7 @@ class PlayMediaQuery:
         ),
         video_bitrate: str | None = Query(
             None,
-            description="Video bitrate (e.g., '2000k', '5000k'). None for CRF mode",
+            description="Optional upper limit for video encoding, e.g. '5000k' or '5M'",
         ),
         audio_bitrate: str = Query(
             "128k", description="Audio bitrate (e.g., '128k', '192k', '320k')"

@@ -320,11 +320,16 @@ async def seek_media(
     ),
     video_codec: str = Query("h264", description="Video codec: h264, h265, vp9, copy"),
     audio_codec: str = Query("aac", description="Audio codec: aac, opus, mp3, copy"),
-    video_bitrate: str | None = Query(None, description="Video bitrate"),
+    video_bitrate: str | None = Query(
+        None, description="Optional video bitrate ceiling"
+    ),
     audio_bitrate: str = Query("128k", description="Audio bitrate"),
     resolution: str | None = Query(None, description="Target resolution"),
     client_max_resolution: str | None = Query(
         None, max_length=20, description="Maximum resolution the client can handle"
+    ),
+    client_max_bitrate: int | None = Query(
+        None, ge=1, description="Maximum combined stream bitrate in bits per second"
     ),
     audio_track: int | None = Query(
         None,
@@ -384,6 +389,7 @@ async def seek_media(
                 audio_bitrate=audio_bitrate,
                 resolution=resolution,
                 client_max_resolution=client_max_resolution,
+                client_max_bitrate=client_max_bitrate,
                 audio_track=audio_track,
                 requested_subtitle_stream_index=requested_subtitle_stream_index,
                 device_guid=device_guid,

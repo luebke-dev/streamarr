@@ -111,8 +111,9 @@ export function useStreamSwap({
         ...playbackTargetOptions.value,
         ...options,
       }
-      const clientLimit = streamInfo.value?.client_capabilities?.max_resolution
-      if (clientLimit) seekOptions.client_max_resolution = clientLimit
+      const limits = streamInfo.value?.client_capabilities
+      if (limits?.max_resolution) seekOptions.client_max_resolution = limits.max_resolution
+      if (limits?.max_bitrate) seekOptions.client_max_bitrate = limits.max_bitrate
       const seekResponse = await seekUnifiedPlayback(item, position, oldSessionId, seekOptions)
       if (stale()) return false
 

@@ -10,6 +10,10 @@ from typing import Any
 from uuid import UUID
 
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
+from streamarr.modules.transcoding.bitrate import (
+    exceeds_stream_bitrate,
+    video_ceiling_kbps,
+)
 from streamarr.modules.transcoding.formats import (
     RESOLUTION_HEIGHTS,
     TranscodingDisallowedError,
@@ -229,7 +233,7 @@ def _video_codec_names(codecs: str) -> list[str]:
 
 
 def capped_video_bitrate(limit_bps: int | None, video: str | None, audio: str | None) -> str | None:
-    """Budget for audio and 10% container/network overhead at session start."""
+    """Reserve audio and 10% overhead within the total client bandwidth."""
     if not limit_bps:
         return video
     available = limit_bps * 9 // 10000 - (_bitrate_to_kbps(audio) or 128)
@@ -237,6 +241,34 @@ def capped_video_bitrate(limit_bps: int | None, video: str | None, audio: str | 
         raise PlaybackDecisionError(422, "Client bitrate is too low for video and audio")
     configured = _bitrate_to_kbps(video)
     return f"{min(configured or available, available)}k"
+
+
+def video_bitrate_for_output(
+    *,
+    codec: str | None,
+    resolution: str | None,
+    file: MediaFile,
+    probe: dict | None,
+    server_limit: str | None,
+    request_limit: str | None,
+    client_limit: int | None,
+    audio_bitrate: str | None,
+) -> str | None:
+    """Apply one encoder budget to starts, seeks and track changes after negotiation."""
+    if not codec or codec == "copy":
+        return None
+    video, _ = _primary_streams(probe or {})
+    ceiling = video_ceiling_kbps(
+        codec, resolution, video.get("width") or file.width, video.get("height") or file.height,
+        video.get("frame_rate") or video.get("avg_frame_rate") or video.get("r_frame_rate"),
+    )
+    for rate in (server_limit, request_limit):
+        if rate:
+            kbps = _bitrate_to_kbps(rate)
+            if not kbps or kbps < 1:
+                raise PlaybackDecisionError(422, "Invalid video bitrate")
+            ceiling = min(ceiling, kbps)
+    return capped_video_bitrate(client_limit, f"{ceiling}k", audio_bitrate)
 
 
 def is_direct_playable(
@@ -460,6 +492,8 @@ def build_stream_info(
     client_max_resolution: str | None,
     *,
     max_height: int | None = None,
+    max_bitrate: int | None = None,
+    max_video_bitrate: str | None = None,
     source_info: dict | None = None,
 ) -> dict:
     """Report the selected source, actual output and allowed quality ceiling.
@@ -476,6 +510,8 @@ def build_stream_info(
         supported_audio_codecs: Client's supported audio codecs (comma-separated)
         client_max_resolution: Client's max resolution capability
         max_height: Highest output tier allowed by device, server and account.
+        max_bitrate: Combined client budget in bit/s.
+        max_video_bitrate: Dispatched encoder ceiling, not a measured average.
         source_info: Previously parsed source data, if available
 
     Returns:
@@ -492,6 +528,7 @@ def build_stream_info(
 
     # The runner is chosen at dispatch. Never infer its hardware from the API host.
     hw_accel = None
+    video_kbps = _bitrate_to_kbps(max_video_bitrate)
     return {
         "source_file": {
             "file_guid": str(file.guid) if getattr(file, "guid", None) else None,
@@ -509,6 +546,7 @@ def build_stream_info(
             "audio_codec": effective_audio_codec,
             "resolution": effective_resolution,
             "max_height": max_height,
+            "max_video_bitrate": video_kbps * 1000 if video_kbps else None,
             "hw_accel": hw_accel,
             "requested_video_codec": video_codec,
             "requested_audio_codec": audio_codec,
@@ -518,6 +556,7 @@ def build_stream_info(
             "supported_video_codecs": supported_video_codecs,
             "supported_audio_codecs": supported_audio_codecs,
             "max_resolution": client_max_resolution,
+            "max_bitrate": max_bitrate,
         },
     }
 
@@ -795,11 +834,7 @@ def _direct_play_constraints(context, source_info, media_file, requires_lossy_en
     if not supports_container(media_file, context.capabilities):
         direct_reasons.append("client container support does not match source")
 
-    client_bitrate_exceeded = bool(
-        context.max_bitrate
-        and media_file.bitrate
-        and media_file.bitrate > context.max_bitrate
-    )
+    client_bitrate_exceeded = exceeds_stream_bitrate(media_file.bitrate, context.max_bitrate)
     if client_bitrate_exceeded:
         direct_reasons.append("source bitrate exceeds client maximum")
         direct_stream_reasons.append("source bitrate exceeds client maximum")
@@ -1039,6 +1074,7 @@ class PlaybackDecisionService:
                 supported_audio_codecs=context.supported_audio_codecs,
                 client_max_resolution=context.client_max_resolution,
                 max_height=limit,
+                max_bitrate=context.max_bitrate,
             )
         else:
             stream_info = None

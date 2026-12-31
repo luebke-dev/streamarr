@@ -272,8 +272,8 @@ class SettingsSections:
     async def update_transcoding_settings(self, **changes: Any) -> dict[str, Any]:
         """Validate all fields before committing the change as one transaction."""
         update = TranscodingSettingsUpdate.model_validate(changes)
-        # An explicit null restores constant quality. An omitted bitrate (e.g.
-        # from setup) must leave a previously configured fixed rate alone.
+        # An explicit null restores automatic video bitrate selection.
+        # An omitted field preserves the administrator's existing ceiling.
         await self._set_section(
             "transcoding",
             nullable=("default_video_bitrate", "ffmpeg_image"),

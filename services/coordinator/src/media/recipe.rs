@@ -341,6 +341,52 @@ impl Hls {
         }
     }
 
+    fn video_rate_control(
+        &self,
+        cmd: &mut Vec<String>,
+        codec: &str,
+        engine: Option<&str>,
+        quality: u8,
+    ) -> Result<(), &'static str> {
+        let ceiling = self
+            .video_bitrate
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(bitrate)
+            .transpose()?;
+        // Zero can mean lossless (no VBV) or turn CQ off. Keep the cap
+        // enforceable for streams while preserving uncapped archive settings.
+        let q = self
+            .default_crf
+            .unwrap_or(quality)
+            .clamp(u8::from(ceiling.is_some()), 51)
+            .to_string();
+        match (engine, codec, ceiling) {
+            (Some("nvenc"), _, _) => {
+                push(cmd, &["-rc", "vbr", "-cq", &q, "-b:v", "0"]);
+            }
+            (None, "h264" | "hevc", _) => push(cmd, &["-crf", &q]),
+            // Driver support for limiting ICQ/CQP varies. Use the existing
+            // bitrate mode on those encoders when a ceiling is required.
+            (_, _, Some(kb)) => push(cmd, &["-b:v", &format!("{kb}k")]),
+            (Some("qsv"), _, None) => push(cmd, &["-global_quality", &q]),
+            (Some("vaapi"), _, None) => push(cmd, &["-qp", &q]),
+            (_, _, None) => {
+                push(cmd, &["-crf", &q]);
+                if codec == "vp9" {
+                    push(cmd, &["-b:v", "0"]);
+                }
+            }
+        }
+        if let Some(kb) = ceiling {
+            push(cmd, &["-maxrate", &format!("{kb}k")]);
+            if engine != Some("nvenc") {
+                push(cmd, &["-bufsize", &format!("{}k", kb * 2)]);
+            }
+        }
+        Ok(())
+    }
+
     fn video(
         &self,
         cmd: &mut Vec<String>,
@@ -398,30 +444,7 @@ impl Hls {
         if codec == "hevc" {
             push(cmd, &["-tag:v", "hvc1"]);
         }
-        if let Some(rate) = self.video_bitrate.as_deref().filter(|s| !s.is_empty()) {
-            let kb = bitrate(rate)?;
-            let target = format!("{kb}k");
-            push(cmd, &["-b:v", &target]);
-            if codec == "h264" || engine.is_some() {
-                push(
-                    cmd,
-                    &["-maxrate", &target, "-bufsize", &format!("{}k", kb * 2)],
-                );
-            }
-        } else {
-            let q = self.default_crf.unwrap_or(quality).min(51).to_string();
-            match engine {
-                Some("qsv") => push(cmd, &["-global_quality", &q]),
-                Some("vaapi") => push(cmd, &["-qp", &q]),
-                Some("nvenc") => push(cmd, &["-rc", "vbr", "-cq", &q, "-b:v", "0"]),
-                _ => {
-                    push(cmd, &["-crf", &q]);
-                    if codec == "vp9" {
-                        push(cmd, &["-b:v", "0"]);
-                    }
-                }
-            }
-        }
+        self.video_rate_control(cmd, codec, engine, quality)?;
         let size = self
             .resolution
             .as_deref()
@@ -883,8 +906,15 @@ mod tests {
             gpu.render = Some("/dev/dri/renderD129".into());
             let cmd = recipe(&request, Some(&gpu)).unwrap();
             assert_eq!(option(&cmd, "-c:v").unwrap(), format!("h264_{engine}"));
-            assert_eq!(option(&cmd, "-b:v"), Some("5000k"));
-            assert_eq!(option(&cmd, "-bufsize"), Some("10000k"));
+            assert_eq!(option(&cmd, "-maxrate"), Some("5000k"));
+            if engine == "nvenc" {
+                assert_eq!(option(&cmd, "-cq"), Some("23"));
+                assert_eq!(option(&cmd, "-rc"), Some("vbr"));
+                assert_eq!(option(&cmd, "-b:v"), Some("0"));
+            } else {
+                assert_eq!(option(&cmd, "-b:v"), Some("5000k"));
+                assert_eq!(option(&cmd, "-bufsize"), Some("10000k"));
+            }
             if engine != "nvenc" {
                 assert!(cmd.iter().any(|a| a.contains("renderD129")));
                 assert!(option(&cmd, "-vf").unwrap().contains("hwupload"));
@@ -894,6 +924,10 @@ mod tests {
         }
         let cmd = recipe(&request, None).unwrap();
         assert_eq!(option(&cmd, "-c:v"), Some("libx264"));
+        assert_eq!(option(&cmd, "-crf"), Some("23"));
+        assert_eq!(option(&cmd, "-maxrate"), Some("5000k"));
+        assert_eq!(option(&cmd, "-bufsize"), Some("10000k"));
+        assert_eq!(option(&cmd, "-b:v"), None);
         assert_eq!(option(&cmd, "-protocol_whitelist"), Some("file"));
         assert_eq!(option(&cmd, "-i"), Some(CONTAINER_INPUT));
         assert_eq!(
@@ -901,6 +935,27 @@ mod tests {
             Some("/temp/watch_%03d.ts")
         );
         assert_eq!(cmd.last().unwrap(), "/temp/watch.m3u8");
+    }
+
+    #[test]
+    fn nvenc_uses_the_ceiling_with_the_host_quality_and_skips_copy() {
+        let gpu = Gpu::new("NVIDIA", "pci", "NVIDIA".into());
+        let mut job = Hls {
+            video_bitrate: Some("30000k".into()),
+            default_crf: Some(19),
+            ..Default::default()
+        };
+        for codec in ["h264", "hevc", "av1"] {
+            job.video_codec = Some(codec.into());
+            let cmd = recipe(&job, Some(&gpu)).unwrap();
+            assert_eq!(option(&cmd, "-cq"), Some("19"));
+            assert_eq!(option(&cmd, "-maxrate"), Some("30000k"));
+            assert_eq!(option(&cmd, "-b:v"), Some("0"));
+        }
+        job.video_codec = Some("copy".into());
+        let cmd = recipe(&job, None).unwrap();
+        assert_eq!(option(&cmd, "-maxrate"), None);
+        assert_eq!(option(&cmd, "-crf"), None);
     }
 
     #[test]

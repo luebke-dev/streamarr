@@ -45,7 +45,10 @@
                   map-options
                   hide-bottom-space
                   :label="t('transcoding.videoRate')"
-                  :options="[{ label: t('transcoding.variable'), value: null }, ...videoRates]"
+                  :options="[
+                    { label: t('transcoding.automaticBitrate'), value: null },
+                    ...videoRates,
+                  ]"
                 />
                 <q-select
                   v-model="draft.default_audio_bitrate"
@@ -125,7 +128,10 @@ const loading = ref(false)
 const loadError = ref(false)
 const error = ref('')
 const rates = (values) => values.map((value) => ({ value: value + 'k', label: value + ' kbps' }))
-const videoRates = rates([1000, 2500, 5000, 8000, 12000, 20000])
+const videoRates = [1, 2, 2.5, 4, 5, 6, 8, 12, 16, 20, 30, 45].map((rate) => ({
+  value: rate * 1000 + 'k',
+  label: rate + ' Mbit/s',
+}))
 const audioRates = rates([96, 128, 192, 256, 320])
 const changed = computed(() =>
   Object.entries(draft.value || {}).filter(

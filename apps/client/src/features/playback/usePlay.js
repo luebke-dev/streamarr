@@ -7,8 +7,16 @@
 
 import { api } from 'src/shared/api/client'
 import { approvalParams, bindApproval } from './approval'
+import { connectionBudget } from './connectionBudget'
 import { getServerUrl } from 'src/platform/authStorage'
 import { getCodecCapabilities } from 'src/platform/capabilities'
+
+function applyConnectionBudget(params) {
+  // A local resource timing measurement says nothing about a remote renderer.
+  if (params.profile_id || params.device_guid) return
+  const budget = connectionBudget(getServerUrl(window.location.origin))
+  if (budget) params.client_max_bitrate = Math.min(params.client_max_bitrate || budget, budget)
+}
 
 /**
  * Start playback for a media item.
@@ -66,9 +74,11 @@ export async function startPlayback(mediaId, options = {}) {
   }
   if (options.profile_id) params.profile_id = options.profile_id
   if (options.device_guid) params.device_guid = options.device_guid
+  applyConnectionBudget(params)
 
   // Add optional parameters if provided (these override auto-detection)
   if (options.video_codec) params.video_codec = options.video_codec
+  if (options.video_bitrate) params.video_bitrate = options.video_bitrate
   if (options.audio_codec) params.audio_codec = options.audio_codec
   if (options.resolution) params.resolution = options.resolution
   if (options.crf) params.crf = options.crf
@@ -114,6 +124,7 @@ export async function seekPlayback(mediaId, position, currentSessionId = null, o
     ...options,
   }
 
+  applyConnectionBudget(params)
   const grant = currentSessionId ? approvalParams(mediaId, currentSessionId) : {}
   const response = await api.post(`/api/play/${mediaId}/seek`, null, {
     params: { ...params, ...grant },

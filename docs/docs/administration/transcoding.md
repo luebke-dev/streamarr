@@ -17,11 +17,19 @@ The server considers the client’s capabilities, source file, selected tracks a
 Expand **Transcoding defaults** at the top of the Coordinator page. The playback step of the setup wizard opens this section directly.
 
 - Turn on **Enable transcoding** for files that need conversion. Set **Total concurrent transcodes** to cap work across all hosts. Zero removes the shared limit.
-- Choose the video and audio codecs the server can offer, the highest output resolution and the default audio and video bitrates. Select **Variable (CRF)** for quality-based video encoding.
+- Choose the video and audio codecs the server can offer, the highest output resolution and the audio bitrate. Leave **Maximum video bitrate** on **Automatic** or select a lower ceiling.
 - Set CPU threads, quality, HLS segment length and the FFmpeg image here to give all hosts the same starting values.
 - **Prefer compatible codecs when downloading** influences automatic release selection. **Shared preview cache** sets one budget for the timeline images on shared storage. Zero removes this storage limit.
 
 Save the defaults before editing a host. [User and group restrictions](user-management.md) also apply. A group limit of zero concurrent transcodes blocks transcoding for that group.
+
+## Automatic video bitrate
+
+Streamarr bases the video budget on the resolution sent to the player. A 4K movie transcoded to 1080p gets the 1080p budget. For H.264 at up to 30 frames per second, the ceilings are 2 Mbit/s at 480p, 4 at 720p, 8 at 1080p, 16 at 1440p and 30 at 4K. Higher frame rates can raise these values by up to 50%. HEVC, VP9 and AV1 use lower budgets.
+
+When the player has enough recent transfers from the same server, it estimates the available bandwidth without a separate speed test. Streamarr reserves room for audio and network overhead. A device limit or a manual ceiling can reduce the video budget further. An existing 6 Mbit/s setting stays in effect until you select **Automatic**.
+
+Open **Stream info** to see the video ceiling. NVENC and software H.264 and HEVC encoders use fewer bits for simple scenes. Other encoders may use the budget as a target. Short bursts can exceed the displayed rate. Streamarr recalculates the budget when starting a transcode, including after a seek or track change. Direct playback leaves the file's bitrate unchanged.
 
 ## Rules for one host
 
@@ -32,7 +40,7 @@ Select a host, enable **Transcoding** under **Tasks**, then choose the GPU and t
 | Max resolution | Accept output up to 480p, 720p, 1080p, 1440p or 2160p (4K). The scheduler checks both dimensions and supports portrait video. |
 | Video and audio codecs | Accept specific encoders from the server's allowed formats. H.265 includes HEVC. Copied tracks require no encoder. |
 | CPU threads | Enter 0 to let FFmpeg decide, or choose 1–128. |
-| Quality (CRF) | Choose 0–51. The default is 23. Lower values improve quality and usually increase bandwidth. A fixed bitrate takes precedence. |
+| Quality (CRF) | Choose 0–51. The default is 23. Lower values improve quality and usually increase bandwidth. The video ceiling still applies. With a ceiling, the lowest effective quality setting is 1. |
 | HLS segment length | Choose 2–60 seconds. The default is 6 seconds. Shorter segments can reduce seek delays and increase request volume. |
 | FFmpeg image | Leave empty to inherit the server setting. An empty server setting selects the release image pinned by Coordinator. For a custom conversion image use `lscr.io/linuxserver/ffmpeg` with an optional tag or SHA-256 digest. |
 

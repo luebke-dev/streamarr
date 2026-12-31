@@ -124,6 +124,7 @@ export default {
     notAvailable: 'Nicht verfügbar',
     downloaded: 'Heruntergeladen',
     streamInfo: 'Stream Info',
+    videoLimit: 'Video bis {rate} Mbit/s',
     sourceFile: 'Quelldatei',
     file: 'Datei',
     size: 'Größe',

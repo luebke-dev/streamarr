@@ -18,7 +18,7 @@ function render(component, props, attachTo) {
     props,
     global: {
       plugins: [createPinia()],
-      mocks: { $t: (key) => key },
+      mocks: { $t: (key, values) => (values?.rate ? key + ' ' + values.rate : key), $n: String },
       stubs: {
         EpisodeNavTooltip: true,
         'q-btn': { template: '<button><slot /></button>' },
@@ -444,4 +444,12 @@ it('distinguishes a transcode from another local file at the same height', async
   expect(active().text()).not.toContain('player.transcode')
   await view.setProps({ playerState: state('wide', null) })
   expect(active().attributes('label')).toBe('4K')
+})
+
+it('shows the encoder ceiling only for encoded video in the shared info panel', async () => {
+  render(VideoPlayerOverlay, { videoBitrateLimit: 3472000, transcoding: true })
+  await view.get('[aria-label="player.streamInfo"]').trigger('click')
+  expect(view.get('.panel').text()).toContain('player.videoLimit 3.472')
+  await view.setProps({ videoBitrateLimit: null, transcoding: false })
+  expect(view.get('.panel').text()).not.toContain('player.videoLimit')
 })

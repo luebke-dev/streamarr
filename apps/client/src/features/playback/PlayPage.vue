@@ -688,6 +688,7 @@ const overlayProps = computed(() => ({
     identifyingLoading: identifyingSong.value,
   },
   adminStreamInfo: !!(authStore.isSuperuser && streamInfo.value),
+  videoBitrateLimit: streamInfo.value?.transcoding?.max_video_bitrate,
   markers: markers.value,
   skip: activeSkip.value,
   nextUp: nextUp.value,

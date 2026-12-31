@@ -5,6 +5,7 @@ import {
   getDirectFileUrl,
   getAudioFileUrl,
   startPlayback,
+  seekPlayback,
 } from 'src/features/playback/usePlay'
 
 it('resolves HLS, direct files and music against the live route even after launch', async () => {
@@ -40,6 +41,40 @@ it('sends only an explicitly accepted source to the play endpoint', async () => 
     await startPlayback('movie')
     expect(post.mock.lastCall[2].params).not.toHaveProperty('confirmed_quality')
   } finally {
+    post.mockRestore()
+  }
+})
+
+it('budgets local starts and seeks without raising explicit limits or restricting a remote target', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { status: 'ready' } })
+  const { getServerUrl } = await import('src/platform/authStorage')
+  const root = getServerUrl(window.location.origin).replace(/\/+$/, '')
+  const sample = {
+    name: root + '/api/stream/session/seg.ts',
+    transferSize: 1_000_300,
+    encodedBodySize: 1_000_000,
+    responseStart: 10,
+    responseEnd: 1010,
+  }
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(2000)
+  const metrics = vi
+    .spyOn(performance, 'getEntriesByType')
+    .mockReturnValue([sample, sample, sample])
+  const limits = () => post.mock.lastCall[2].params.client_max_bitrate
+  try {
+    await startPlayback('movie')
+    expect(limits()).toBe(6_400_000)
+    await startPlayback('movie', { max_bitrate: 4000 })
+    expect(limits()).toBe(4_000_000)
+    await seekPlayback('movie', 13, null, { client_max_bitrate: 8_000_000 })
+    expect(limits()).toBe(6_400_000)
+    await startPlayback('movie', { device_guid: 'other' })
+    expect(limits()).toBeUndefined()
+    await seekPlayback('movie', 13, null, { profile_id: 'renderer' })
+    expect(limits()).toBeUndefined()
+  } finally {
+    metrics.mockRestore()
+    clock.mockRestore()
     post.mockRestore()
   }
 })
