@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import time
 import uuid as _uuid
 from collections.abc import Callable
@@ -35,6 +36,14 @@ from streamarr.shared.remote_control import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _log_device_id(value: str | None) -> str:
+    # Omit free-form IDs, including URLs, addresses and control characters.
+    if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", value):
+        return value
+    return "unknown"
+
 
 SOCKET_PROTOCOL = "streamarr.v1"
 SOCKET_CLOSED = (WebSocketDisconnect, WebSocketDisconnected)
@@ -90,6 +99,7 @@ class WebSocketConnection:
         self.websocket = websocket
         self.user_id = user_id
         self.device_id = device_id
+        self.login_device: str | None = None
         self.subscriptions: set[str] = set()
         self._handlers: dict[str, Any] = {}
         self.connected_at = datetime.now(UTC)
@@ -925,11 +935,47 @@ class WebSocketManager:
         payload: dict[str, Any] | None = None,
         from_device_id: str | None = None,
         actor_user_id: str | None = None,
+        source_device_id: str | None = None,
+        source_channel: str = "unknown",
     ) -> dict[str, Any]:
-        """Send a remote-control command to a connected device."""
+        """Log each dispatch once. The caller-supplied reply address is not proof of origin."""
         if command not in self._VALID_RC_COMMANDS:
             raise RemoteControlError(f"Invalid command: {command}")
 
+        outcome = "failed"
+        try:
+            result = await self._deliver_remote_control_command(
+                user_id, target_device_id, command, payload, from_device_id, actor_user_id
+            )
+            outcome = "sent"
+            return result
+        finally:
+            fields = {
+                "user_id": user_id,
+                "actor_user_id": actor_user_id or user_id,
+                "command": command,
+                "source_device_id": _log_device_id(source_device_id),
+                "target_device_id": _log_device_id(target_device_id),
+                "source_channel": source_channel,
+                "status": outcome,
+            }
+            logger.log(
+                logging.INFO if outcome == "sent" else logging.WARNING,
+                "Remote control: at=%(time_utc)s user=%(user_id)s actor=%(actor_user_id)s cmd=%(command)s "
+                "from=%(source_device_id)s to=%(target_device_id)s via=%(source_channel)s status=%(status)s",
+                {**fields, "time_utc": datetime.now(UTC).isoformat()},
+                extra=fields,
+            )
+
+    async def _deliver_remote_control_command(
+        self,
+        user_id: str,
+        target_device_id: str,
+        command: str,
+        payload: dict[str, Any] | None,
+        from_device_id: str | None,
+        actor_user_id: str | None,
+    ) -> dict[str, Any]:
         if not self._check_rc_rate_limit(actor_user_id or user_id):
             raise RemoteControlError("Rate limit exceeded. Try again later.")
 
@@ -959,7 +1005,7 @@ class WebSocketManager:
                 await self.disconnect(target_connection)
                 raise RemoteControlError("Target device not connected") from exc
             except Exception as e:
-                logger.error("Error forwarding remote control command: %s", e)
+                logger.error("Error forwarding remote control command (%s)", type(e).__name__)
                 raise RemoteControlError(
                     "Failed to send command to target device"
                 ) from e
@@ -974,14 +1020,6 @@ class WebSocketManager:
             if not subscribers:
                 raise RemoteControlError("Target device not connected")
 
-        logger.info(
-            "Remote control: user=%s actor=%s cmd=%s from=%s to=%s",
-            user_id,
-            actor_user_id or user_id,
-            command,
-            from_device_id,
-            target_device_id,
-        )
         return {
             "target_device_id": target_device_id,
             "command": command,
@@ -1024,6 +1062,8 @@ class WebSocketManager:
                 payload=payload,
                 from_device_id=connection.device_id,
                 actor_user_id=connection.user_id,
+                source_device_id=connection.login_device,
+                source_channel="websocket",
             )
         except RemoteControlError as e:
             await connection.send_event("remote_control_error", {

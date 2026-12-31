@@ -52,6 +52,7 @@ internal object GameSessions {
                     conn.requestMethod = "POST"
                     conn.doOutput = true
                     conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("X-Streamarr-Control", "android-media")
                     conn.setRequestProperty("Authorization", "Bearer " + data.getString("token"))
                     val payload = JSONObject().put("position", seconds)
                     val body = JSONObject().put("command", command).put("payload", payload)

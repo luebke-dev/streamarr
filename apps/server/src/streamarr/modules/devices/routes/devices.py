@@ -416,7 +416,11 @@ async def send_device_command(
             await delegated_commands.dispatch(caller.client, device_guid, command_data)
         )
     return await commands.send_device_command(
-        device_guid, command_data, caller.user, session
+        device_guid,
+        command_data,
+        caller.user,
+        session,
+        origin=commands.CommandOrigin.from_request(request),
     )
 
 
@@ -542,6 +546,7 @@ async def _current_video_scene(
 
 @router.post("/by-id/{device_id}/commands", response_model=DeviceCommandResponse)
 async def send_device_command_by_device_id(
+    request: Request,
     device_id: str,
     command_data: DeviceCommandCreate,
     current_user: User = Depends(get_current_user),
@@ -549,7 +554,11 @@ async def send_device_command_by_device_id(
 ):
     """Send a remote-control command by stable client device_id."""
     return await commands.send_device_command_by_device_id(
-        device_id, command_data, current_user, session
+        device_id,
+        command_data,
+        current_user,
+        session,
+        origin=commands.CommandOrigin.from_request(request),
     )
 
 
@@ -599,6 +608,7 @@ async def get_device_session_contract_by_guid(
 
 @router.post("/by-id/{device_id}/message", response_model=DeviceCommandResponse)
 async def send_device_session_message(
+    request: Request,
     device_id: str,
     body: DeviceSessionMessageCreate,
     current_user: User = Depends(get_current_user),
@@ -619,11 +629,13 @@ async def send_device_session_message(
         ),
         current_user,
         session,
+        origin=commands.CommandOrigin.from_request(request),
     )
 
 
 @router.post("/by-id/{device_id}/play-media", response_model=DeviceCommandResponse)
 async def send_device_session_play_media(
+    request: Request,
     device_id: str,
     body: DeviceSessionPlayMediaCreate,
     current_user: User = Depends(get_current_user),
@@ -646,11 +658,13 @@ async def send_device_session_play_media(
         ),
         current_user,
         session,
+        origin=commands.CommandOrigin.from_request(request),
     )
 
 
 @router.post("/by-id/{device_id}/play-queue", response_model=DeviceCommandResponse)
 async def send_device_session_play_queue(
+    request: Request,
     device_id: str,
     body: DeviceSessionPlayQueueCreate,
     current_user: User = Depends(get_current_user),
@@ -658,12 +672,17 @@ async def send_device_session_play_queue(
 ):
     """Ask one of the current user's active device sessions to play a queue."""
     return await commands.send_device_session_play_queue(
-        device_id, body, current_user, session
+        device_id,
+        body,
+        current_user,
+        session,
+        origin=commands.CommandOrigin.from_request(request),
     )
 
 
 @router.post("/by-id/{device_id}/playing", response_model=DeviceCommandResponse)
 async def send_device_session_play_command(
+    request: Request,
     device_id: str,
     body: DeviceSessionPlayCommandCreate,
     current_user: User = Depends(get_current_user),
@@ -671,7 +690,11 @@ async def send_device_session_play_command(
 ):
     """Send a play instruction to one of the current user's sessions."""
     return await player_sessions.send_device_session_play_command(
-        device_id, body, current_user, session
+        device_id,
+        body,
+        current_user,
+        session,
+        origin=commands.CommandOrigin.from_request(request),
     )
 
 

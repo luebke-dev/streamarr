@@ -61,7 +61,14 @@ class ActivityLogService:
         }
         if entry.extra_data:
             try:
-                payload["extra_data"] = json.loads(entry.extra_data)
+                details = json.loads(entry.extra_data)
+                # Device names and sender IDs belong only in the local audit trail.
+                if entry.event_type in {
+                    "session.command",
+                    "cast.command",
+                } and isinstance(details, dict):
+                    details.pop("origin", None)
+                payload["extra_data"] = details
             except json.JSONDecodeError:
                 payload["extra_data"] = entry.extra_data
         try:

@@ -17,7 +17,11 @@ from streamarr.modules.integrations.services.scopes import DEVICE_GRANT, HOME_AS
 from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
 from streamarr.runtime.api import app
 
-from .test_devices_api import _create_device, _FakeRemoteControlManager
+from .test_devices_api import (
+    _command_origins,
+    _create_device,
+    _FakeRemoteControlManager,
+)
 from .test_media_api import _create_media_item
 
 ROOT = "/api/integrations"
@@ -443,6 +447,7 @@ async def test_personal_rest_limits_and_account_boundary(
     assert sent.status_code == 200 and sent.json()["status"] == "sent"
     assert manager.calls[0]["payload"] == {"position": 84}
     assert manager.calls[0]["target_device_id"] == "home-player"
+    assert await _command_origins(db_session, personal) == [{"channel": "integration"}]
 
 
 async def test_events_only_on_meaningful_changes():

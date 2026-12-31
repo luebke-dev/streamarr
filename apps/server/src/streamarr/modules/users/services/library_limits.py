@@ -198,6 +198,7 @@ async def _stop(db, user, session: live.Session) -> None:
             target_device_id=session.device_id,
             command="stop",
             payload={"expected_media_guid": str(session.media)},
+            source_channel="library_limit",
         )
 
 

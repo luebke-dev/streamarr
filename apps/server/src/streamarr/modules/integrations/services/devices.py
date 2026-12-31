@@ -12,7 +12,10 @@ from streamarr.modules.devices.schemas.device import (
     DeviceSessionPlayCommandCreate,
 )
 from streamarr.modules.devices.services import sessions as devices
-from streamarr.modules.devices.services.commands import send_device_command_by_device_id
+from streamarr.modules.devices.services.commands import (
+    CommandOrigin,
+    send_device_command_by_device_id,
+)
 from streamarr.modules.integrations.services.access import (
     PLAYABLE_TYPES,
     Account,
@@ -72,6 +75,7 @@ async def send(
         DeviceCommandCreate(command=command, payload=payload),
         a.user,
         a.db,
+        origin=CommandOrigin(a.command_channel),
     )
     return {
         "device_guid": str(device.guid),
@@ -398,7 +402,11 @@ async def play_on_device(
         start_index=start_index,
     )
     result = await devices.send_device_session_play_command(
-        device.device_id, body, a.user, a.db
+        device.device_id,
+        body,
+        a.user,
+        a.db,
+        origin=CommandOrigin(a.command_channel),
     )
     return {
         "device_guid": str(device_guid),

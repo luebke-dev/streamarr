@@ -1,8 +1,10 @@
 """Tests for devices API endpoints (/api/devices/*)."""
 
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
@@ -10,6 +12,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.messaging import websocket
+from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.devices.services import sessions as player_sessions
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -38,6 +41,16 @@ async def _create_device(db_session: AsyncSession, user: User, device_id: str = 
     await db_session.commit()
     await db_session.refresh(device)
     return device
+
+
+async def _command_origins(db_session, device):
+    rows = await db_session.scalars(
+        select(ActivityLog.extra_data).where(
+            ActivityLog.event_type == "session.command",
+            ActivityLog.entity_guid == device.guid,
+        )
+    )
+    return [json.loads(data)["origin"] for data in rows]
 
 
 async def _create_media_item(db_session: AsyncSession, title: str = "Offline Movie"):
@@ -306,6 +319,86 @@ class TestDeviceCommands:
         assert resp.status_code == 200
         assert resp.json()["target_device_id"] == "living-room"
         assert manager.calls[0]["target_device_id"] == "living-room"
+
+    @pytest.mark.parametrize(
+        ("platform", "control", "channel"),
+        [
+            ("Android", "android-media", "android_media"),
+            ("Android", "", "remote"),
+            ("Linux", "android-media", "remote"),
+        ],
+    )
+    async def test_command_history_uses_the_login_device_not_the_sender_hint(
+        self,
+        client,
+        db_session,
+        test_user,
+        user_headers,
+        monkeypatch,
+        caplog,
+        platform,
+        control,
+        channel,
+    ):
+        from streamarr.modules.auth.security.dependencies import get_current_user
+        from streamarr.runtime.api import app
+
+        # Exercise the production device binding, omitted by the generic test login.
+        monkeypatch.delitem(app.dependency_overrides, get_current_user)
+        notify = AsyncMock(return_value=[])
+        monkeypatch.setattr(
+            "streamarr.modules.admin.services.activity_log.NotificationDispatchService.dispatch_event",
+            notify,
+        )
+        sender = await _create_device(db_session, test_user, "private-device-id")
+        sender.session_id = uuid.uuid4()
+        sender.platform = platform
+        sender.name = "My phone"
+        target = await _create_device(db_session, test_user, "living-room")
+        token = jwt_handler.create_access_token(
+            {
+                "sub": str(test_user.guid),
+                "device_id": sender.device_id,
+                "device_session": str(sender.session_id),
+            }
+        )
+        manager = websocket.WebSocketManager()
+        socket = AsyncMock()
+        receiver = websocket.WebSocketConnection(socket, str(test_user.guid), target.device_id)
+        manager._connections[receiver.connection_id] = receiver
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+        caplog.set_level(logging.INFO, logger=websocket.__name__)
+        response = await client.post(
+            "/api/devices/by-id/living-room/commands",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Streamarr-Control": control,
+            },
+            json={"command": "previous", "from_device_id": "unverified"},
+        )
+        assert response.status_code == 200
+        history = await client.get(
+            f"/api/devices/{target.guid}/commands", headers=user_headers
+        )
+        data = json.loads(history.json()["items"][0]["extra_data"])
+        assert socket.send_json.await_args.args[0]["data"]["command"] == "previous"
+        records = [r for r in caplog.records if getattr(r, "command", None) == "previous"]
+        assert len(records) == 1
+        assert records[0].source_channel == channel
+        assert records[0].source_device_id == sender.device_id
+        assert records[0].target_device_id == target.device_id
+        assert records[0].status == "sent"
+        assert "unverified" not in records[0].getMessage()
+        assert data["origin"] == {
+            "channel": channel,
+            "device_guid": str(sender.guid),
+            "name": "My phone",
+        }
+        assert data["payload"] == {}
+        assert "origin" not in notify.await_args.args[1]["extra_data"]
+        assert notify.await_args.args[1]["extra_data"]["command"] == "previous"
+        assert sender.device_id not in str(data)
+        assert "unverified" not in str(data)
 
     @pytest.mark.parametrize("command", ["stop", "pause"])
     async def test_continue_command_cannot_interrupt_a_changed_title(
@@ -639,6 +732,7 @@ class TestDeviceCommands:
         assert resp.status_code == 200
         assert manager.calls[0]["user_id"] == str(test_user.guid)
         assert manager.calls[0]["payload"] == {"position": 42}
+        assert await _command_origins(db_session, device) == [{"channel": "admin"}]
 
     async def test_send_command_to_disconnected_device_logs_failure(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
@@ -654,7 +748,7 @@ class TestDeviceCommands:
         resp = await client.post(
             f"/api/devices/{device.guid}/commands",
             json={"command": "pause", "payload": {}},
-            headers=user_headers,
+            headers={**user_headers, "X-Streamarr-Control": "android-media"},
         )
 
         assert resp.status_code == 409
@@ -665,6 +759,7 @@ class TestDeviceCommands:
         entries = history.json()["items"]
         assert entries[0]["event_type"] == "session.command"
         assert "failed" in entries[0]["extra_data"]
+        assert json.loads(entries[0]["extra_data"])["origin"] == {"channel": "unknown"}
 
     async def test_command_history_is_device_scoped(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch

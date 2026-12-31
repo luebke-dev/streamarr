@@ -207,6 +207,10 @@ async def mcp_endpoint(
         raise HTTPException(403, "Configure an HTTPS server URL before using MCP.")
     # Each SDK transport receives only this request's user and database session.
     request.state.mcp_access = Account(
-        db, user, request.state.mcp_policy, request.state.mcp_permissions
+        db,
+        user,
+        request.state.mcp_policy,
+        request.state.mcp_permissions,
+        command_channel="mcp",
     )
     return MCPResponse()

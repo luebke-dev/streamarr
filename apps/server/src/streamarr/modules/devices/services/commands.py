@@ -1,7 +1,9 @@
 import json
+from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.messaging import websocket
@@ -25,6 +27,54 @@ from streamarr.modules.devices.services.device import DeviceService
 from streamarr.modules.users.models.user import User
 
 
+@dataclass(frozen=True, slots=True)
+class CommandOrigin:
+    """Audit the authenticated sender separately from the reply address."""
+
+    channel: Literal[
+        "unknown", "remote", "android_media", "admin", "integration", "mcp"
+    ] = "unknown"
+    login_device: str | None = None
+
+    @classmethod
+    def from_request(cls, request: Request, *, admin: bool = False) -> "CommandOrigin":
+        login = getattr(request.state, "login_device", None)
+        if admin:
+            return cls("admin", login)
+        if not login:
+            return cls()
+        # A surface is a client-reported hint, never a device identity or permission.
+        if request.headers.get("X-Streamarr-Control") == "android-media":
+            return cls("android_media", login)
+        return cls("remote", login)
+
+    async def details(
+        self, session: AsyncSession, actor: User, target: Device | None = None
+    ) -> dict[str, str]:
+        # The target's owner can also open the command history. Never expose a
+        # different account's device to them.
+        if target is not None and actor.guid != target.user_id:
+            return {"channel": "admin"}
+        if not self.login_device:
+            return {"channel": self.channel}
+        source = await DeviceService(session).get_by_device_id(
+            actor.guid, self.login_device
+        )
+        if not source or not source.is_active:
+            return {"channel": "unknown"}
+        channel = self.channel
+        if (
+            channel == "android_media"
+            and "android" not in (source.platform or "").lower()
+        ):
+            channel = "remote"
+        return {
+            "channel": channel,
+            "device_guid": str(source.guid),
+            "name": source.name or source.platform or "",
+        }
+
+
 async def _log_device_command(
     session: AsyncSession,
     *,
@@ -35,6 +85,7 @@ async def _log_device_command(
     payload: dict,
     status_value: str,
     message: str,
+    origin: dict[str, str],
 ):
     await ActivityLogService(session).create(
         ActivityLogCreate(
@@ -49,6 +100,7 @@ async def _log_device_command(
                     "command": command,
                     "payload": payload,
                     "status": status_value,
+                    "origin": origin,
                 },
                 sort_keys=True,
             ),
@@ -62,12 +114,14 @@ async def send_device_command(
     command_data: DeviceCommandCreate,
     current_user: User,
     session: AsyncSession,
+    *,
+    origin: CommandOrigin = CommandOrigin(),
 ):
     """Send a remote-control command to a connected device."""
     device = await get_controllable_device(
         DeviceService(session), device_guid, current_user
     )
-    return await _dispatch(device, command_data, current_user, session)
+    return await _dispatch(device, command_data, current_user, session, origin)
 
 
 async def _dispatch(
@@ -75,6 +129,7 @@ async def _dispatch(
     command_data: DeviceCommandCreate,
     current_user: User,
     session: AsyncSession,
+    origin: CommandOrigin,
 ):
     if not device.is_active:
         raise HTTPException(
@@ -87,6 +142,7 @@ async def _dispatch(
         if not device.is_playing or str(device.current_media_guid) != expected:
             raise HTTPException(409, detail="Playback changed")
 
+    details = await origin.details(session, current_user, device)
     manager = websocket.get_websocket_manager()
     try:
         result = await manager.send_remote_control_command(
@@ -96,6 +152,8 @@ async def _dispatch(
             payload=command_data.payload,
             from_device_id=command_data.from_device_id,
             actor_user_id=str(current_user.guid),
+            source_device_id=origin.login_device,
+            source_channel=details["channel"],
         )
     except RemoteControlError as e:
         message = str(e)
@@ -107,6 +165,7 @@ async def _dispatch(
             command=command_data.command,
             payload=command_data.payload,
             status_value="failed",
+            origin=details,
             message=f"Remote command {command_data.command} failed for {device.device_id}: {message}",
         )
         if "Rate limit" in message:
@@ -125,6 +184,7 @@ async def _dispatch(
         command=command_data.command,
         payload=command_data.payload,
         status_value="sent",
+        origin=details,
         message=f"Remote command {command_data.command} sent to {device.device_id}",
     )
 
@@ -136,6 +196,8 @@ async def send_device_command_by_device_id(
     command_data: DeviceCommandCreate,
     current_user: User,
     session: AsyncSession,
+    *,
+    origin: CommandOrigin = CommandOrigin(),
 ):
     """Send a remote-control command by stable client device_id."""
     service = DeviceService(session)
@@ -145,7 +207,7 @@ async def send_device_command_by_device_id(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device not found",
         )
-    return await _dispatch(device, command_data, current_user, session)
+    return await _dispatch(device, command_data, current_user, session, origin)
 
 
 async def send_device_session_play_queue(
@@ -153,6 +215,8 @@ async def send_device_session_play_queue(
     body: DeviceSessionPlayQueueCreate,
     current_user: User,
     session: AsyncSession,
+    *,
+    origin: CommandOrigin = CommandOrigin(),
 ):
     """Ask one of the current user's active device sessions to play a queue."""
     return await send_device_command_by_device_id(
@@ -164,4 +228,5 @@ async def send_device_session_play_queue(
         ),
         current_user,
         session,
+        origin=origin,
     )

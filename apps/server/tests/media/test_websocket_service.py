@@ -1,12 +1,15 @@
 """Tests for WebSocketManager, WebSocketConnection, and device status helpers."""
 
 import asyncio
+import json
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis
 import pytest
 from starlette.websockets import WebSocketDisconnected
 
+from streamarr.core.logging import JSONFormatter, TextFormatter
 from streamarr.infrastructure.messaging.redis_event import RedisEventService
 from streamarr.infrastructure.messaging.websocket import (
     RemoteControlError,
@@ -412,6 +415,75 @@ class TestCrossReplicaRouting:
         player = _make_ws()
         await sender.connect(player, "owner", "desktop")
         await self._pause(reader, player)
+
+    @pytest.mark.asyncio
+    async def test_control_log_separates_verified_origin_from_reply_address(self, replica, caplog):
+        manager = replica()
+        await manager.connect(_make_ws(), "owner", "desktop")
+        with caplog.at_level(logging.INFO):
+            await manager.send_remote_control_command(
+                user_id="owner",
+                target_device_id="desktop",
+                command="previous",
+                from_device_id="client-hint",
+                source_device_id="phone",
+                source_channel="android_media",
+            )
+        entries = [r for r in caplog.records if getattr(r, "command", None) == "previous"]
+        assert len(entries) == 1
+        record = entries[0]
+        text = TextFormatter().format(record)
+        assert "at=" in text
+        assert "from=phone to=desktop via=android_media status=sent" in text
+        assert "client-hint" not in text
+        data = json.loads(JSONFormatter().format(record))
+        assert data["source_device_id"] == "phone"
+        assert data["target_device_id"] == "desktop"
+        assert data["source_channel"] == "android_media"
+        assert data["command"] == "previous"
+        assert data["status"] == "sent"
+
+    @pytest.mark.asyncio
+    async def test_failed_control_log_excludes_payload_and_untrusted_identity(self, replica, caplog):
+        manager = replica()
+        with caplog.at_level(logging.INFO), pytest.raises(RemoteControlError):
+            await manager.send_remote_control_command(
+                user_id="owner",
+                target_device_id="192.0.2.1",
+                command="message",
+                payload={"text": "private-message"},
+                from_device_id="forged",
+            )
+        entries = [r for r in caplog.records if getattr(r, "command", None) == "message"]
+        assert len(entries) == 1
+        encoded = JSONFormatter().format(entries[0])
+        assert "forged" not in encoded and "192.0.2.1" not in encoded
+        assert "private-message" not in encoded
+        data = json.loads(encoded)
+        assert data["source_device_id"] == data["target_device_id"] == "unknown"
+        assert data["status"] == "failed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("login", [None, "bound"])
+    async def test_socket_log_requires_a_device_bound_login(self, replica, caplog, login):
+        manager = replica()
+        await manager.connect(_make_ws(), "owner", "desktop")
+        sender = WebSocketConnection(_make_ws(), "owner", login or "query-id")
+        sender.login_device = login
+        with caplog.at_level(logging.INFO):
+            await manager.handle_message(
+                sender,
+                {
+                    "action": "remote_control",
+                    "command": "previous",
+                    "target_device_id": "desktop",
+                    "source_channel": "admin",
+                    "from_device_id": "pretend",
+                },
+            )
+        record = next(r for r in caplog.records if getattr(r, "command", None) == "previous")
+        assert record.source_channel == "websocket"
+        assert record.source_device_id == (login or "unknown")
 
     @pytest.mark.asyncio
     async def test_command_to_unknown_device_raises(self, replica):

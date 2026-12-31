@@ -320,17 +320,30 @@ async def websocket_endpoint(
         )
         return
 
-    await _run_device_socket(websocket, user_id, verified_device_id, admin)
+    await _run_device_socket(
+        websocket,
+        user_id,
+        verified_device_id,
+        admin,
+        login_device=payload.get("device_id"),
+    )
 
 
 async def _run_device_socket(
-    websocket: WebSocket, user_id: str, verified_device_id: str | None, admin: bool
+    websocket: WebSocket,
+    user_id: str,
+    verified_device_id: str | None,
+    admin: bool,
+    *,
+    login_device: str | None = None,
 ) -> None:
     """Track only verified app connections in the interactive device registry."""
     manager = get_websocket_manager()
     connection = None
     try:
         connection = await manager.connect(websocket, user_id, verified_device_id)
+        # Older unbound clients can supply a routing ID, but cannot prove who sent a command.
+        connection.login_device = login_device
         if admin:
             await manager.subscribe(connection, "admin", "playbacks")
         await _receive_messages(manager, connection, websocket)

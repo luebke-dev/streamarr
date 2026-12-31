@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -44,6 +44,7 @@ class Account:
     user: User
     permissions: EffectivePermissions
     grants: frozenset[str]
+    command_channel: Literal["integration", "mcp"] = "integration"
 
     def require(self, grant: str) -> None:
         if grant not in self.grants:

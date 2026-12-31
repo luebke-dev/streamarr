@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +40,7 @@ from streamarr.modules.devices.casting import (
     _send_dlna_command,
     discover_native_targets,
 )
+from streamarr.modules.devices.services.commands import CommandOrigin
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 
@@ -406,6 +407,7 @@ async def get_cast_target_status(
 
 @router.post("/targets/{target_id}/commands", response_model=CastCommandResponse)
 async def send_cast_target_command(
+    request: Request,
     target_id: str,
     body: CastCommand,
     current_user: User = Depends(get_current_user),
@@ -430,6 +432,7 @@ async def send_cast_target_command(
             status_code=403,
             detail="Only administrators can control this cast target",
         )
+    origin = CommandOrigin.from_request(request)
     if target.protocol == "dlna":
         await _send_dlna_command(target, body.command, body.payload)
     elif target.protocol == "chromecast":
@@ -444,6 +447,8 @@ async def send_cast_target_command(
                 command=body.command,
                 payload=body.payload,
                 actor_user_id=str(current_user.guid),
+                source_device_id=origin.login_device,
+                source_channel="cast",
             )
         except RemoteControlError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -463,6 +468,7 @@ async def send_cast_target_command(
                     "target_id": target.id,
                     "protocol": target.protocol,
                     "command": body.command,
+                    "origin": await origin.details(session, current_user),
                 },
                 sort_keys=True,
             ),

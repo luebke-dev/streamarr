@@ -256,7 +256,11 @@ async def test_devices_use_the_existing_owner_only_dispatch_and_playback_tools(
     from streamarr.infrastructure.messaging import websocket
     from streamarr.modules.media.models.media import MediaFile
 
-    from .test_devices_api import _create_device, _FakeRemoteControlManager
+    from .test_devices_api import (
+        _command_origins,
+        _create_device,
+        _FakeRemoteControlManager,
+    )
 
     own = await _create_device(db_session, test_superuser, "private-a")
     other = await _create_device(db_session, test_superuser, "private-b")
@@ -322,6 +326,7 @@ async def test_devices_use_the_existing_owner_only_dispatch_and_playback_tools(
             seconds=91,
         )
         assert manager.calls[-1]["payload"] == {"position": 91}
+        assert await _command_origins(db_session, own) == [{"channel": "mcp"}]
         await call(
             session,
             "playback_options",

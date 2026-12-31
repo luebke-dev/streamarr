@@ -1,5 +1,6 @@
 """Tests for cast target registry endpoints (/api/cast/*)."""
 
+import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -394,6 +395,7 @@ class TestCastCommands:
         log_entry = log_result.scalar_one()
         assert "Living Room" in log_entry.message
         assert "browse" in log_entry.extra_data
+        assert json.loads(log_entry.extra_data)["origin"] == {"channel": "unknown"}
 
     async def test_dlna_target_sends_renderer_command(
         self, client: AsyncClient, db_session, admin_headers, monkeypatch

@@ -79,6 +79,7 @@ async def test_two_devices_one_budget_and_restart(
         target_device_id="pc",
         command="stop",
         payload={"expected_media_guid": str(movie.guid)},
+        source_channel="library_limit",
     )
     assert players.broadcast_to_resource.await_args.args[-1] == {
         "library": "movies",
@@ -266,6 +267,7 @@ async def test_live_session_is_rechecked_when_only_library_or_login_access_chang
         target_device_id="pc",
         command="stop",
         payload={"expected_media_guid": str(movie.guid)},
+        source_channel="library_limit",
     )
 
 

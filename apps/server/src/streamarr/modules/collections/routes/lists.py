@@ -2,7 +2,7 @@ import logging
 import math
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from streamarr.api.clients import OptionalActivityCaller, limited
@@ -1027,6 +1027,7 @@ async def get_playlist_queue(
     "/{playlist_id}/play-on-device", response_model=DeviceCommandResponse
 )
 async def play_playlist_on_device(
+    request: Request,
     db: DatabaseSession,
     playlist_id: UUID,
     body: PlaylistPlayOnDeviceRequest,
@@ -1034,6 +1035,7 @@ async def play_playlist_on_device(
 ):
     """Build a playlist queue and send it to one of the user's device sessions."""
     from streamarr.modules.devices.services.commands import (
+        CommandOrigin,
         send_device_session_play_queue,
     )
 
@@ -1054,6 +1056,7 @@ async def play_playlist_on_device(
         queue.for_device(body),
         current_user,
         db,
+        origin=CommandOrigin.from_request(request),
     )
 
 

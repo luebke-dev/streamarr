@@ -254,6 +254,8 @@ async def send_device_session_play_command(
     body: DeviceSessionPlayCommandCreate,
     current_user: User,
     session: AsyncSession,
+    *,
+    origin: commands.CommandOrigin = commands.CommandOrigin(),
 ):
     if body.start_index is not None and body.start_index >= len(body.item_ids):
         raise HTTPException(
@@ -305,4 +307,5 @@ async def send_device_session_play_command(
         ),
         current_user,
         session,
+        origin=origin,
     )

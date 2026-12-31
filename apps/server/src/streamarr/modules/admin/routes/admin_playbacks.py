@@ -160,6 +160,7 @@ async def message_game(
 
 @router.delete("/active/{kind}/{session_id}")
 async def stop_playback(
+    request: Request,
     kind: Literal["direct", "transcode", "game", "pip"],
     session_id: str,
     db: DatabaseSession,
@@ -200,7 +201,11 @@ async def stop_playback(
         if kind == "direct":
             device = next(d for d, _ in players if direct_id(d) == session_id)
             await commands.send_device_command(
-                device.guid, DeviceCommandCreate(command="stop"), admin, db
+                device.guid,
+                DeviceCommandCreate(command="stop"),
+                admin,
+                db,
+                origin=commands.CommandOrigin.from_request(request, admin=True),
             )
         else:
             # Never send a device command based on the title-only legacy match.
@@ -217,7 +222,11 @@ async def stop_playback(
             if len(matches) == 1:
                 try:
                     await commands.send_device_command(
-                        matches[0].guid, DeviceCommandCreate(command="stop"), admin, db
+                        matches[0].guid,
+                        DeviceCommandCreate(command="stop"),
+                        admin,
+                        db,
+                        origin=commands.CommandOrigin.from_request(request, admin=True),
                     )
                 except HTTPException as error:
                     if error.status_code != 409:
@@ -248,7 +257,11 @@ async def _player(db, player_id, *, paused=False):
 
 @router.post("/active/player/{player_id}")
 async def control_player(
-    player_id: UUID, action: PlayerAction, db: DatabaseSession, admin: CurrentSuperuser
+    request: Request,
+    player_id: UUID,
+    action: PlayerAction,
+    db: DatabaseSession,
+    admin: CurrentSuperuser,
 ):
     device = await _player(db, str(player_id), paused=action.command == "resume")
     payload = {}
@@ -261,6 +274,7 @@ async def control_player(
         DeviceCommandCreate(command=action.command, payload=payload),
         admin,
         db,
+        origin=commands.CommandOrigin.from_request(request, admin=True),
     )
     return {"success": True}
 
