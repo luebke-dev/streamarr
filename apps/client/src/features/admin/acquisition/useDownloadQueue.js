@@ -6,6 +6,7 @@ import {
   pauseDownloadQueue,
   resumeDownloadQueue,
   setDownloadPaused,
+  retrySubmission,
   deleteDownload,
 } from './acquisitionAdminService'
 import { downloadRows, queueChanged } from './downloadRows'
@@ -52,7 +53,7 @@ export function useDownloadQueue() {
     enabled: () => !busy.value,
   })
 
-  async function change(key, run) {
+  async function change(key, run, errorLabel) {
     if (busy.value) return
     ++revision
     busy.value = key
@@ -61,11 +62,12 @@ export function useDownloadQueue() {
       await run()
     } catch (e) {
       error.value =
-        key === 'delete'
+        errorLabel ??
+        (key === 'delete'
           ? 'adminDownloads.deleteError'
           : e.response?.status === 409
             ? 'adminDownloaders.activity.storage'
-            : 'adminDownloaders.activity.controlFailed'
+            : 'adminDownloaders.activity.controlFailed')
     } finally {
       nextHistoryRead = 0
       await refresh(true)
@@ -83,6 +85,13 @@ export function useDownloadQueue() {
     })
   }
   function toggle(row) {
+    if (row.can_retry_submission) {
+      return change(
+        row.guid,
+        () => retrySubmission(row.guid),
+        'adminDownloads.submission.retryFailed',
+      )
+    }
     return change(row.guid, () => setDownloadPaused(row.guid, row.status !== 'paused'))
   }
   function remove(guids) {

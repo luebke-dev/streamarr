@@ -313,6 +313,20 @@ export default {
       inactive: 'Downloader removed',
     },
 
+    submission: {
+      denied: 'Indexer access denied (HTTP {code}). Check API access.',
+      retry: 'Retry after restoring access',
+      retryFailed: 'Could not resubmit the job. Check indexer access and the queue.',
+      unconfirmed: 'The downloader has not acknowledged the job yet.',
+      indexer: 'The indexer could not provide the download data (HTTP {code}).',
+      downloader: 'The downloader could not accept the job (HTTP {code}).',
+      vpn: 'Waiting for the downloader to connect to the VPN.',
+      timeout: 'The indexer did not respond in time.',
+      connection: 'The downloader could not reach the indexer.',
+      incomplete: 'The indexer response was incomplete.',
+      url: 'The downloader rejected the URL.',
+      size: 'The download data from the indexer is too large.',
+    },
     statusDetails: {
       preparing: 'Preparing release',
       searching: 'Searching for releases',

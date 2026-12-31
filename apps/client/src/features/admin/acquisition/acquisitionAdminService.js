@@ -27,6 +27,11 @@ export async function setDownloadPaused(guid, pause) {
   return response.data
 }
 
+export async function retrySubmission(guid) {
+  const response = await api.post('/api/downloads/' + guid + '/retry-submission')
+  return response.data
+}
+
 export async function deleteDownload(guid) {
   const response = await api.delete(`/api/downloads/${guid}`)
   return response.data

@@ -1,3 +1,5 @@
+import { processingIcons } from 'src/features/downloads/downloadPhase'
+
 /**
  * Shared download-status presentation maps for the admin area.
  *
@@ -9,15 +11,6 @@
 // The backend stores mixed-case statuses ("Downloading", "Imported"), so every
 // lookup normalises first - the previous maps were keyed lowercase only and a
 // capitalised status silently fell through to grey + "?".
-const processingIcons = {
-  verifying: 'mdi-file-check-outline',
-  recovering: 'mdi-download-network-outline',
-  repairing: 'mdi-wrench-outline',
-  waiting: 'mdi-timer-sand',
-  extracting: 'mdi-archive-arrow-down-outline',
-  finalizing: 'mdi-folder-move-outline',
-}
-
 export const DOWNLOAD_STATUS_KEYS = [
   ...Object.keys(processingIcons),
   'pending',
@@ -98,9 +91,39 @@ const phases = {
   importing: 'importing',
 }
 
+const pendingIssues = {
+  HTTPStatusError: 'unconfirmed',
+  ReadTimeout: 'unconfirmed',
+  ConnectTimeout: 'unconfirmed',
+  PoolTimeout: 'unconfirmed',
+  ConnectError: 'unconfirmed',
+  'VPN offline': 'vpn',
+  'Indexer timeout': 'timeout',
+  'Indexer connection failed': 'connection',
+  'Indexer response incomplete': 'incomplete',
+  'Download URL rejected': 'url',
+  'Download descriptor too large': 'size',
+}
+
+function submissionDetail(detail, t) {
+  const match = /^(Indexer|Downloader) HTTP ([3-5]\d{2})$/.exec(detail)
+  if (match) {
+    const [, service, code] = match
+    if (service === 'Indexer' && ['401', '403'].includes(code))
+      return t('adminDownloads.submission.denied', { code })
+    const key = service === 'Downloader' ? 'downloader' : 'indexer'
+    return t('adminDownloads.submission.' + key, { code })
+  }
+  const key = Object.hasOwn(pendingIssues, detail) ? pendingIssues[detail] : 'unconfirmed'
+  return t('adminDownloads.submission.' + key)
+}
+
 export function downloadDetail(row, t) {
   if (row.phase) return ''
   const state = normalize(row.status)
+  if (state === 'pending' && (row.status_detail || row.error_reason)) {
+    return submissionDetail(row.status_detail || row.error_reason, t)
+  }
   if (state === 'failed' && row.retry_action === 'audio_review') {
     return t('adminDownloads.trackMismatch')
   }

@@ -90,7 +90,9 @@ Back up the complete `/data` directory of each downloader, including its SQLite 
 
 ### Archive limits
 
-The Usenet downloader checks RAR and ZIP contents before importing them, including direct unpack. Each job allows up to 4,096 entries, 512 GiB of extracted data and a 200-fold expansion. The most restrictive limit applies. Archive listings have an 8 MiB limit and a one-minute timeout. Extraction stops after one hour. Leave room for both the original volumes and the extracted files.
+The Usenet downloader checks RAR, ZIP and split 7z archives before importing their contents. For split 7z, the NZB must list a single set starting with `.7z.001`, followed by `.7z.002` and so on without gaps. Extraction runs after any necessary repairs. A generic `.001` suffix alone does not identify a 7z volume.
+
+The same limits apply to direct unpack and extraction after a transfer. Each job allows up to 4,096 entries, 512 GiB of extracted data and a 200-fold expansion. The most restrictive limit applies. Archive listings have an 8 MiB limit and a one-minute timeout. Extraction stops after one hour. Leave room for both the original volumes and the extracted files.
 
 An incomplete direct unpack can be retried after download and repair. If a valid archive exceeds these limits, use a smaller release. A failed job never publishes a partially verified archive.
 
@@ -103,6 +105,7 @@ An incomplete direct unpack can be retried after download and repair. If a valid
 | `GET /api/downloaders/{downloader_id}/status` | Read queue state, counters, connections or peers, and WireGuard status including the cached public IP. Use the downloader UUID, or `usenet`, `torrent` or `ytdlp` for discovery. The response excludes keys and profile data. |
 | `PUT /api/downloaders/internal/{service}/wireguard` | Supply `enabled` and the profile text in `profile` on first use. Disabling an active VPN requires `confirm_direct: true`. Set `remove: true` as well to forget the saved profile. |
 | `POST /api/downloads/control/{downloader_id}/{action}` | Use a registered downloader UUID and either `pause` or `resume`. The server checks storage before resuming. |
+| `POST /api/downloads/{download_id}/retry-submission` | Retry one pending job after restoring indexer access. A 409 means the server could not confirm a new submission. |
 
 Use an authenticated, protected connection. A provider directory error means the API cannot access its configuration mount. In Compose, the API writes to `/run/streamarr-nntp` and the Usenet service reads that directory. Protect the backing directory when taking backups.
 
@@ -151,14 +154,22 @@ If a Usenet provider temporarily stops responding, the downloader keeps the same
 **Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** refreshes automatically. The cards show active transfers first, ordered by progress. Filter by state or search by title, release, downloader or user. The link under the total rate opens **Downloaders**.
 
 - **Pause all** and **Resume all** affect the configured queue across clients.
-- Use the pause or resume action on a card to control a single transfer.
+- Use the pause or resume action on a card to control a single transfer. Pausing a torrent frees its download slot. When you resume it, the client checks the pieces already on disk before requesting missing data.
 - The **Failed** filter includes cancelled jobs. Review the error details before removing entries. The confirmation shows how many jobs will be removed. Clearing the history leaves imported files in the library.
+
+## Restoring indexer access
+
+If an indexer returns HTTP 401 or 403, Streamarr stops automatic submission attempts for that job. Check your API key and account status with the indexer. Repeated requests for the same release can trigger a lock.
+
+After restoring access, open **Administration → Downloads** and select **Retry after restoring access** on the pending job. Streamarr checks the original downloader first. It sends the job again only if the downloader confirms that the ID is missing. The job keeps its ID and priority. If the check fails, verify that the downloader is reachable before trying again.
 
 ## Recovering an interrupted import
 
 If a service accepts a job but the response is lost, Streamarr retries on the same instance with the same job ID. This prevents a second transfer of the same release.
 
 After a transfer finishes, Streamarr saves the import path and file list. If the library mount is temporarily unavailable, restore the mount and let the worker retry. A missing mount does not blacklist the release. The worker stops after seven deliveries. Check storage and worker logs before reimporting.
+
+For a video with a hexadecimal filename, the Usenet downloader can identify a single archive by matching the file identifier across its volumes and the extracted video. The server checks the signed file list, file size, NZB title, selected release and expected movie or episode. If the identity check fails, Streamarr skips that source for the title, even if it appears under a second listing. Check the existing files before selecting a different release.
 
 ## A completed download still will not play
 

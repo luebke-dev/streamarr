@@ -315,6 +315,20 @@ export default {
       inactive: 'Downloader entfernt',
     },
 
+    submission: {
+      denied: 'Indexer-Zugriff verweigert (HTTP {code}). Prüfe den API-Zugang.',
+      retry: 'Nach Freigabe erneut versuchen',
+      retryFailed: 'Auftrag nicht erneut gesendet. Prüfe den Indexer-Zugang und die Warteschlange.',
+      unconfirmed: 'Der Downloader hat den Auftrag noch nicht bestätigt.',
+      indexer: 'Der Indexer konnte die Download-Daten nicht liefern (HTTP {code}).',
+      downloader: 'Der Downloader konnte den Auftrag nicht annehmen (HTTP {code}).',
+      vpn: 'Der Downloader wartet auf die VPN-Verbindung.',
+      timeout: 'Der Indexer hat nicht rechtzeitig geantwortet.',
+      connection: 'Der Downloader konnte den Indexer nicht erreichen.',
+      incomplete: 'Die Antwort des Indexers war unvollständig.',
+      url: 'Der Downloader hat den Link abgelehnt.',
+      size: 'Die Download-Daten des Indexers sind zu groß.',
+    },
     statusDetails: {
       preparing: 'Release wird vorbereitet',
       searching: 'Suche nach Releases',

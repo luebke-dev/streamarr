@@ -24,3 +24,21 @@ it('hides misleading estimates', () => {
     expect(downloadEta({ ...active, ...change })).toBeNull()
   }
 })
+
+it.each([
+  ['HTTPStatusError', 'unconfirmed', null],
+  ['VPN offline', 'vpn', null],
+  ['Indexer HTTP 401', 'denied', '401'],
+  ['Indexer HTTP 403', 'denied', '403'],
+  ['Downloader HTTP 403', 'downloader', '403'],
+  ['Indexer HTTP 429', 'indexer', '429'],
+  ['Downloader HTTP 503', 'downloader', '503'],
+  ['Indexer connection failed', 'connection', null],
+  ['Indexer HTTP 403 https://example.test/secret', 'unconfirmed', null],
+])('explains a pending job without rendering the raw failure %s', (detail, issue, code) => {
+  const row = { status: 'pending', status_detail: detail }
+  expect(downloadDetail(row, (key, values) => [key, values?.code ?? null])).toEqual([
+    'adminDownloads.submission.' + issue,
+    code,
+  ])
+})

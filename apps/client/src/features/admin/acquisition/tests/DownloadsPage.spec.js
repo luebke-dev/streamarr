@@ -11,6 +11,7 @@ const svc = vi.hoisted(() => ({
   pauseDownloadQueue: vi.fn(),
   resumeDownloadQueue: vi.fn(),
   setDownloadPaused: vi.fn(),
+  retrySubmission: vi.fn(),
   deleteDownload: vi.fn(),
 }))
 vi.mock('../acquisitionAdminService', () => svc)
@@ -235,4 +236,58 @@ it('shows real verification and repair values or an indeterminate bar when unava
   await vi.advanceTimersByTimeAsync(5000)
   expect(page.text()).toContain('Abschließen')
   expect(page.find('.progress-data').exists()).toBe(false)
+})
+
+it('resumes only a manually paused torrent, leaving the global pause to the queue controls', async () => {
+  const torrent = (id) => row(id, 'Downloading', { downloader_name: 'Torrent' })
+  svc.listDownloads.mockResolvedValue([torrent('1'), torrent('2')])
+  svc.getDownloadOverview.mockResolvedValue({
+    ...overview,
+    paused: true,
+    jobs: [
+      { ...live('1', 42, 'Torrent'), status: 'paused', paused_by_queue: true },
+      { ...live('2', 75, 'Torrent'), status: 'paused' },
+    ],
+  })
+  await render()
+  expect(page.text()).toContain('42 %')
+  expect(page.find('[aria-label="Fortsetzen · Film 1"]').exists()).toBe(false)
+  await page.get('[aria-label="Fortsetzen · Film 2"]').trigger('click')
+  await flushPromises()
+  expect(svc.setDownloadPaused).toHaveBeenCalledWith('2', false)
+  expect(svc.resumeDownloadQueue).not.toHaveBeenCalled()
+})
+
+it('retries one refused job only on request, and hides the action on live jobs', async () => {
+  const denied = { status_detail: 'Indexer HTTP 403', can_retry_submission: true }
+  svc.listDownloads.mockResolvedValue([
+    row('1', 'pending', denied),
+    row('3', 'pending', denied),
+    row('4', 'pending', { error_reason: 'Indexer HTTP 429' }),
+  ])
+  await render()
+  const retry = '[aria-label^="Nach Freigabe erneut versuchen"]'
+  expect(page.findAll(retry)).toHaveLength(1)
+  expect(page.text()).toContain('Indexer-Zugriff verweigert (HTTP 403)')
+  expect(svc.retrySubmission).not.toHaveBeenCalled()
+  svc.listDownloads.mockResolvedValue([row('3', 'queued')])
+  await page.get(retry).trigger('click')
+  await flushPromises()
+  expect(svc.retrySubmission).toHaveBeenCalledExactlyOnceWith('3')
+  expect(svc.setDownloadPaused).not.toHaveBeenCalled()
+  expect(page.find(retry).exists()).toBe(false)
+})
+
+it('retains the denial and never retries on a timer after another refusal', async () => {
+  svc.listDownloads.mockResolvedValue([
+    row('3', 'pending', { can_retry_submission: true, error_reason: 'Indexer HTTP 401' }),
+  ])
+  svc.retrySubmission.mockRejectedValue({ response: { status: 409 } })
+  vi.useFakeTimers()
+  await render()
+  await page.get('[aria-label^="Nach Freigabe erneut versuchen"]').trigger('click')
+  await flushPromises()
+  expect(page.text()).toContain('Indexer-Zugang')
+  await vi.advanceTimersByTimeAsync(35000)
+  expect(svc.retrySubmission).toHaveBeenCalledTimes(1)
 })

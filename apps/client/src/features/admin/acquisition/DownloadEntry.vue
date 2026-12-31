@@ -22,10 +22,10 @@
       <q-item-section side>
         <div class="row no-wrap">
           <q-btn
-            v-if="canToggle"
+            v-if="row.can_retry_submission || (isTransfer && !row.paused_by_queue)"
             round
             flat
-            :icon="paused ? 'mdi-play' : 'mdi-pause'"
+            :icon="row.can_retry_submission ? 'mdi-refresh' : paused ? 'mdi-play' : 'mdi-pause'"
             :aria-label="toggleLabel + ' · ' + row.label"
             :disable="!!busy"
             :loading="busy === row.guid"
@@ -83,7 +83,16 @@
           </div>
         </div>
       </template>
-      <div v-if="detail" class="ellipsis note" :class="{ 'text-red-4': failed }" :title="detail">
+      <div
+        v-if="detail"
+        class="note"
+        :class="{
+          ellipsis: !row.can_retry_submission,
+          'text-red-4': failed,
+          'text-warning': row.can_retry_submission,
+        }"
+        :title="detail"
+      >
         {{ detail }}
       </div>
     </div>
@@ -112,10 +121,13 @@ defineEmits(['toggle', 'remove'])
 const { t, locale } = useI18n()
 const paused = computed(() => props.row.status === 'paused')
 const failed = computed(() => props.row.group === 'failed')
-const canToggle = computed(() =>
+const isTransfer = computed(() =>
   ['paused', 'downloading', 'queued', 'in_progress'].includes(props.row.status),
 )
-const toggleLabel = computed(() => t(paused.value ? 'common.resume' : 'common.pause'))
+const toggleLabel = computed(() => {
+  if (props.row.can_retry_submission) return t('adminDownloads.submission.retry')
+  return t(paused.value ? 'common.resume' : 'common.pause')
+})
 const color = computed(() => downloadStatusColor(props.row.phase || props.row.status))
 const statusLabel = computed(() =>
   t('adminDownloads.statuses.' + (props.row.phase || props.row.status), props.row.status),
@@ -124,7 +136,7 @@ const age = computed(
   () => props.row.created_at && formatRelativeTime(props.row.created_at, locale.value, 'short'),
 )
 const showProgress = computed(
-  () => canToggle.value && (props.row.status !== 'queued' || props.row.progress > 0),
+  () => isTransfer.value && (props.row.status !== 'queued' || props.row.progress > 0),
 )
 const bytes = (value) => formatFileSize(value, { maxDecimals: value >= 1024 ** 3 ? 2 : 0 })
 const detail = computed(() => downloadDetail(props.row, t))

@@ -64,7 +64,12 @@ export function downloadRows(downloads, jobs) {
     const total = live?.total_bytes || row.size_bytes || null
     const job = presentDownload({
       ...row,
+      ...(live && saved === 'pending' && status !== 'pending'
+        ? { status_detail: null, error_reason: null }
+        : {}),
       status,
+      can_retry_submission: !live && status === 'pending' && row.can_retry_submission === true,
+      paused_by_queue: live?.paused_by_queue === true,
       group,
       label: row.display_title || row.title,
       searchTerms: [row.title, row.downloader_name, row.started_by_name, row.show_title].join(' '),
