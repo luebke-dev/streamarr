@@ -217,9 +217,9 @@ async def test_badges_batch_assignment_and_language_checks_without_per_poster_qu
         show = MediaItem(title=f"Selected {i}", media_type=MediaType.SHOWS)
         season = MediaItem(title="Season", media_type=MediaType.SEASONS, parent=show)
         episode = MediaItem(title="First", media_type=MediaType.EPISODES, parent=season)
-        offers(episode, "DE", resolution="720p", languages=["de"])
-        offers(episode, "EN", resolution="1080p", languages=["en"])
-        offers(episode, "DE UHD", resolution="2160p", languages=["de"])
+        offers(episode, "DE.WEB-DL", resolution="720p", languages=["de"])
+        offers(episode, "EN.WEB-DL", resolution="1080p", languages=["en"])
+        offers(episode, "DE.UHD.WEB-DL", resolution="2160p", languages=["de"])
         shows.append(show)
     await SettingsService(db_session).set_many(
         {
@@ -259,6 +259,27 @@ async def test_badges_batch_assignment_and_language_checks_without_per_poster_qu
     assert len(data) == 32
     assert data[guids[0]] == single[guids[0]]
     assert {row["resolution"] for row in data.values()} == {"720p"}
+
+
+async def test_badges_require_a_known_source_for_a_webdl_only_profile(
+    db_session, test_superuser, offers
+):
+    await SettingsService(db_session).set(
+        "quality.profile.movies", {"items": [{"id": "webdl-1080p"}]}
+    )
+    unknown = MediaItem(title="Unknown", media_type=MediaType.MOVIES)
+    known = MediaItem(title="Known", media_type=MediaType.MOVIES)
+    offers(unknown, "Unknown.1080p", resolution="1080p")
+    offers(known, "Known.1080p", resolution="1080p", source="web-dl")
+    await db_session.commit()
+
+    data = await poster_badges(
+        db_session, test_superuser, None, [unknown.guid, known.guid]
+    )
+    assert "resolution" not in data[unknown.guid]
+    assert "downloadable" not in data[unknown.guid]
+    assert data[known.guid]["resolution"] == "1080p"
+    assert data[known.guid]["downloadable"] is True
 
 
 async def test_badges_batch_history_is_private_and_series_selects_best_file(
