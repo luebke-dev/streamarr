@@ -14,9 +14,11 @@ The guides also show [book search results](reader.jpg) and [recent games](games.
 
 ## Web player
 
-The [player](player.jpg), [scene preview](player-intro.jpg) and [closing credits](player-outro.jpg) show *Sintel* playing in Streamarr. We marked the first and last chapters as the intro and outro for these captures. The white ticks come from the film’s chapter list.
+The [player](player.jpg), [scene preview](player-intro.jpg) and [closing credits](player-outro.jpg) show Streamarr’s controls over four [frames from *Sintel*](https://media.xiph.org/sintel/sintel-1080-png/). We used a silent test video and added example chapters, an intro and an outro.
 
 *Sintel* © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/sharing/). The film frames appear with Streamarr’s playback controls under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+The [controller legend](player-gamepad.jpg) uses a test video and fictional episode details.
 
 ## Music
 

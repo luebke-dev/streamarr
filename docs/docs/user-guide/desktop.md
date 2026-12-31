@@ -105,6 +105,8 @@ The desktop app stores its connection and playback preferences on this computer.
 
 The [player controls](streaming.md#player-controls) include seeking, track selection, playback speed where available and per-episode navigation. A gray previous button at the start of a series is expected. On the embedded player, move the pointer over the timeline to see a preview if the server has generated one.
 
+With the player focused, press **A** to play or pause. Use **LT** and **RT** for the previous and next episode or playlist item. The [gamepad legend](streaming.md#gamepad-shortcuts) shows which actions are available.
+
 With download permission, you can [save movies, TV episodes, music and supported books](devices.md#offline-downloads) on this computer for offline use.
 
 To control playback from a phone, use [Remote Control](devices.md#remote-control). To listen while browsing, open the [audio player](music.md#the-audio-player).
@@ -161,7 +163,7 @@ Connect a controller and focus Streamarr. The desktop client uses SDL2 controlle
 | **Y** | Open the on-screen search keyboard. |
 | **Menu** | Open [My Lists](lists.md). |
 
-For movies and episodes, see [gamepad shortcuts](streaming.md#gamepad-shortcuts). During a game, the controller belongs to the game, including the Menu button. Use the game toolbar to switch mouse mode.
+During a game, the controller belongs to the game, including the Menu button. Use the game toolbar to switch mouse mode.
 
 ### Couch mode
 

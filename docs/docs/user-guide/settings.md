@@ -31,7 +31,7 @@ Choose **Home** or a library to [manage its sections](dashboard.md#customise-a-p
 
 ## Appearance
 
-On desktop and larger screens, switch on **Couch mode** for bigger text, posters and controls. The app or browser remembers this setting on the current device. You can use a controller at either size.
+On desktop and larger screens, switch on **Couch mode** for bigger text, posters and controls. The app or browser remembers this setting on the current device. Controller navigation and [video shortcuts](streaming.md#gamepad-shortcuts) work at either size.
 
 Open **Settings → Appearance** to change the colors for your account. Choose a color scheme or use the palette icons to adjust **Primary**, **Secondary** and **Accent**. You can also enter a hex color such as `#29D3BB`.
 
@@ -43,9 +43,11 @@ The preview changes as you edit. Select **Save** to use your colors on the web, 
 
 ## Languages
 
+Under **Settings → Languages**, choose the interface language independently of your audio and subtitle preferences. Those lists include additional languages.
+
 | Preference | Effect |
 | --- | --- |
-| Interface language | Changes the language of menus and labels. |
+| Interface language | Choose **English** or **Deutsch** for menus and labels. |
 | Preferred audio languages | Use the arrows to put your first choice at the top. Streamarr uses your preferences when choosing a track and ranking releases for downloads. |
 | Preferred subtitle language | Preselects a matching subtitle track when one is available. |
 

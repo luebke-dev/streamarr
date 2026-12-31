@@ -34,16 +34,17 @@ The embedded Linux desktop player tone-maps HDR to SDR. If a film looks washed o
 
 ## Player controls
 
-[![Sintel playing with a gold intro, white chapter ticks and a purple outro on the timeline](../assets/screenshots/previews/player-800.webp)](../assets/screenshots/player.jpg)
+[![Sintel playing with pause and ten-second jumps in the center and chapter markers on the timeline](../assets/screenshots/previews/player-800.webp)](../assets/screenshots/player.jpg)
 
 In the browser and the [desktop app](desktop.md#playing-media), move the pointer or tap the video to show the controls. Play, pause and ten-second jumps sit in the center. The header shows the title and clock. Hover over the clock for the estimated end time. Episodes also show the series, season and episode. [Android](android.md) has its own native player.
 
-- Use **Play** or **Pause**, or skip ten seconds in either direction. On a phone, use the hardware volume buttons.
-- Use **Previous Episode** or **Next Episode** to move through a series or playlist. An unavailable direction can appear disabled.
+- Use the center buttons to control playback, or use [gamepad shortcuts](#gamepad-shortcuts). On a phone, use the hardware volume buttons.
+- Use the previous and next buttons to move through a series or playlist. An unavailable direction can appear disabled.
 - Select a time on the progress bar or drag to seek. Hover for the target time and a thumbnail when available.
-- Use the heart to save a favorite. Smaller screens group secondary actions such as [Identify Song](music.md#whats-that-song) and **Report Problem** in the **⋮** menu.
-- Choose **Fullscreen** to fill the screen. **Mini player** keeps the video in Streamarr as you browse. **Picture-in-Picture** opens a floating window in compatible browsers.
-- Use **Transfer playback** to continue on another signed-in device. Transfers and the mini player are unavailable during a [party](watch-parties.md).
+- Choose **Fullscreen** to fill the screen. Use **Transfer playback** to continue on another signed-in device outside a [party](watch-parties.md).
+- In a browser, use the heart to save a favorite. Smaller screens group actions such as [Identify Song](music.md#whats-that-song) and **Report Problem** in the **⋮** menu.
+- In a browser, **Mini player** keeps the video in Streamarr as you browse outside a party. **Picture-in-Picture** opens a floating window in compatible browsers.
+- On desktop, use the lock to prevent accidental input. Press **B** on your controller or **Esc** on your keyboard to unlock the controls.
 
 ### Quality
 
@@ -73,31 +74,38 @@ For episodes, the previous/next buttons walk through the show, and when an episo
 
 ## Gamepad shortcuts
 
-The web and desktop players use the same controller shortcuts at either interface size. Press a button to see a legend for the current screen. The labels below use the Xbox layout.
+Focus the browser tab or desktop window. Press **A** to pause or resume, even with the controls hidden. The legend shows the available shortcuts and fades after three seconds. You can use them at either interface size.
+
+[![Controller legend over a paused episode showing LT for Previous Episode and RT for Next Episode](../assets/screenshots/previews/player-gamepad-800.webp)](../assets/screenshots/player-gamepad.jpg)
+
+The table uses Xbox button names. To browse the on-screen controls, press **Menu**. Press **B** to return to the shortcuts.
 
 | Button | During playback |
 | --- | --- |
 | **A** | Play or pause, even when the controls are hidden. |
-| **B** | Cancel a preview, close the current menu or go back. |
+| **B** | Cancel a preview, close a menu, leave fullscreen or go back. |
 | **X** | Choose audio and subtitles. Move up or down between fields and left or right to change the value. |
 | **Y** | Pick a chapter or a time interval if the video has no chapters. |
 | **LB / RB** | Jump back or forward ten seconds. |
-| **LT / RT** | Go to the previous or next episode or playlist item, when available. Release the trigger before pressing it again. |
+| **LT** | Previous episode or playlist item, when available. |
+| **RT** | Next episode or playlist item, when available. |
 | D-pad or left stick, left or right | Preview a position. Hold to move farther. During preview, **LB / RB** move by one minute. Press **A** to seek or **B** to cancel. |
-| Right stick, up or down | Adjust the volume. |
+| Right stick, D-pad or left stick, up or down | Adjust the volume. |
 | **View** | Toggle fullscreen. |
-| **Menu** | Navigate the on-screen controls. Select with **A** and return to shortcuts with **B**. |
+| **Menu** | Navigate the controls with the D-pad or left stick. Press **A** to select. |
+
+Each trigger press moves one item. Release it before pressing again. The triggers stay inactive while you preview a position, browse controls or have a menu open.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
-| ++space++ / ++k++ | Play / pause |
+| ++space++ | Play or pause. In a browser, ++k++ also works. |
 | ++arrow-left++ / ++arrow-right++ | Back / forward 10 seconds |
 | ++arrow-up++ / ++arrow-down++ | Volume up / down |
 | ++m++ | Mute |
 | ++f++ | Fullscreen |
-| ++esc++ | Exit fullscreen |
+| ++esc++ | Close the current panel. In a browser, press again to exit fullscreen. |
 
 !!! tip
     Scrolling the mouse wheel over the player also adjusts the volume.
