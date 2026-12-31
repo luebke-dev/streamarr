@@ -147,8 +147,10 @@ class LibraryScanner:
         *,
         root_path: str | Path | None = None,
         scan_id: uuid.UUID | None = None,
+        discovery_started_at: datetime | None = None,
     ) -> LibraryReconcileResult:
         result = LibraryReconcileResult()
+        discovery_started_at = discovery_started_at or datetime.now(UTC)
         scan_id = scan_id or uuid.uuid4()
         root, safe_entries = await asyncio.to_thread(
             self._discover, Path(root_path or library.path), discovered, result
@@ -165,7 +167,13 @@ class LibraryScanner:
             # Prefer an existing claim to an unassigned import of the same file.
             if path not in by_path or existing.library_guid == library.guid:
                 by_path[path] = existing
-        by_identity = self._rename_candidates(existing_files, current_paths)
+        omitted = {
+            row.guid: row.file_path
+            for row, resolved in zip(existing_files, resolved_paths, strict=True)
+            if row.file_path not in current_paths and str(resolved) not in current_paths
+        }
+        missing = await self._missing_files(root, omitted, discovery_started_at)
+        by_identity = self._rename_candidates(existing_files, missing)
         music = library.type.upper() == "MUSIC"
         if music:
             self.music = MusicCollection(self.db)
@@ -183,10 +191,12 @@ class LibraryScanner:
                 await self._refresh_file(library, root, scan_id, result, entry, file, resolved, row, item)
         if music:
             await self.music.media.set_catalog_genres(self.music.genres)
-        for row, original in zip(existing_files, resolved_paths, strict=True):
-            if row.file_path in current_paths or str(original) in current_paths:
-                continue
-            if original == root or root in original.parents:
+        # A rename consumes the old path. An import can also finish while a
+        # large scan is processing the other entries.
+        remaining = {guid: row.file_path for guid, row in missing.items() if row.file_path == omitted[guid]}
+        if remaining:
+            for guid in await asyncio.to_thread(self._absent_paths, root, remaining):
+                row = missing[guid]
                 record_file(self.db, row.media_item_guid, "missing", row.file_path)
                 await self.forget_file(row, result)
                 result.removed += 1
@@ -276,7 +286,7 @@ class LibraryScanner:
         return list((await self.db.execute(query)).scalars())
 
     @staticmethod
-    def _rename_candidates(existing_files, current_paths):
+    def _rename_candidates(existing_files, missing):
         # A hard link with a still-visible name is not a rename.
         by_identity: dict[str, MediaFile] = {}
         duplicate_identities: set[str] = set()
@@ -289,7 +299,45 @@ class LibraryScanner:
                 by_identity[existing.identity_key] = existing
         for duplicate in duplicate_identities:
             by_identity.pop(duplicate, None)
-        return {key: row for key, row in by_identity.items() if row.file_path not in current_paths}
+        return {key: row for key, row in by_identity.items() if row.guid in missing}
+
+    @staticmethod
+    def _absent_paths(root: Path, paths: dict[uuid.UUID, str]) -> list[uuid.UUID]:
+        """Only a confirmed missing path under an available root can be retired."""
+        absent = []
+        for guid, name in paths.items():
+            try:
+                path = Path(name).resolve(strict=False)
+                if root in path.parents:
+                    path.stat()
+            except FileNotFoundError:
+                absent.append(guid)
+            except OSError:
+                # Permission failures and transient network I/O are inconclusive.
+                continue
+        if absent and not root.is_dir():
+            raise LibraryScanIncompleteError(f"Library path is unavailable: {root}")
+        return absent
+
+    async def _missing_files(self, root, omitted, discovery_started_at):
+        # Discovery can run for minutes. An omitted file might have been imported
+        # after its directory was listed. Avoid locking the entire library.
+        if not omitted:
+            return {}
+        missing = {}
+        absent = await asyncio.to_thread(self._absent_paths, root, omitted)
+        for batch in batched(sorted(absent), 256, strict=False):
+            query = (
+                select(MediaFile)
+                .where(MediaFile.guid.in_(batch), MediaFile.updated_at < discovery_started_at)
+                .order_by(MediaFile.guid)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            for row in await self.db.scalars(query):
+                if row.file_path == omitted[row.guid]:
+                    missing[row.guid] = row
+        return missing
 
     @staticmethod
     def _check_discovery(root, paths, has_entries):

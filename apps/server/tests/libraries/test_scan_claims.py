@@ -84,6 +84,83 @@ async def test_repeat_scan_batches_item_lookups_and_ignores_duplicate_discovery(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason", ["present", "recent", "unreadable", "reappeared", "deleted"]
+)
+async def test_partial_snapshot_retires_only_confirmed_missing_files(
+    db_session, physical_library, tmp_path, monkeypatch, reason
+):
+    scanner = LibraryScanner(db_session)
+    original = tmp_path / "Existing.mkv"
+    original.write_bytes(b"existing")
+    snapshot = [{"path": str(original), "title": original.stem}]
+    start = datetime.now(UTC)
+    imported = tmp_path / "New.mkv"
+    imported.write_bytes(b"import")
+    await scanner.reconcile(
+        physical_library, [*snapshot, {"path": str(imported), "title": imported.stem}]
+    )
+    await db_session.commit()
+    row = await db_session.scalar(select(MediaFile).filter_by(file_path=str(imported)))
+    guid = row.guid
+    identity = row.identity_key
+    if reason in {"recent", "reappeared", "deleted"}:
+        imported.unlink()
+    if reason == "unreadable":
+        stat = type(imported).stat
+
+        def temporary_failure(path, **kwargs):
+            if path == imported:
+                raise PermissionError
+            return stat(path, **kwargs)
+
+        monkeypatch.setattr(type(imported), "stat", temporary_failure)
+    if reason == "reappeared":
+        refresh = scanner._refresh_file
+
+        async def restore_during_scan(*args):
+            imported.write_bytes(b"import")
+            return await refresh(*args)
+
+        monkeypatch.setattr(scanner, "_refresh_file", restore_during_scan)
+
+    result = await scanner.reconcile(
+        physical_library,
+        snapshot,
+        discovery_started_at=start if reason == "recent" else None,
+    )
+    assert result.removed == int(reason == "deleted")
+    stored = await db_session.get(MediaFile, guid)
+    if reason == "deleted":
+        assert stored is None
+    else:
+        assert stored.identity_key == identity
+        assert stored.file_path == str(imported)
+
+
+@pytest.mark.asyncio
+async def test_partial_snapshot_of_hardlink_does_not_steal_existing_claim(
+    db_session, physical_library, tmp_path
+):
+    scanner = LibraryScanner(db_session)
+    original = tmp_path / "First.mkv"
+    original.write_bytes(b"movie")
+    await scanner.reconcile(
+        physical_library, [{"path": str(original), "title": "First"}]
+    )
+    await db_session.commit()
+    first = await db_session.scalar(select(MediaFile))
+    alias = tmp_path / "Second.mkv"
+    alias.hardlink_to(original)
+    result = await scanner.reconcile(
+        physical_library, [{"path": str(alias), "title": "Second"}]
+    )
+    assert (result.added, result.removed) == (1, 0)
+    assert first.file_path == str(original)
+    assert await db_session.scalar(select(func.count(MediaFile.guid))) == 2
+
+
+@pytest.mark.asyncio
 async def test_only_duplicate_claims_are_blocked(
     db_session, physical_library, tmp_path
 ):

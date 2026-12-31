@@ -1028,12 +1028,14 @@ class LibraryService:
         scanner = LibraryScanner(self.db)
         for root in await library_root_paths(library):
             logger.info("Scanning library: %s at %s", library.name, root)
+            discovery_started_at = datetime.now(UTC)
             root_files = await plugin.scan_library(root)
             root_result = await scanner.reconcile(
                 library,
                 root_files,
                 root_path=root,
                 scan_id=scan_id,
+                discovery_started_at=discovery_started_at,
             )
             discovered_files.extend(root_files)
             for field_name in ("discovered", "added", "updated", "removed", "skipped"):
