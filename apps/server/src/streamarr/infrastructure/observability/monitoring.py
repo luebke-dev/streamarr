@@ -245,9 +245,6 @@ async def enqueue_backfill(leaf_guids: list, user_guid: str | None) -> int:
     for i in range(0, len(leaf_guids), _BATCH):
         batch = leaf_guids[i : i + _BATCH]
         for guid in batch:
-            await worker_task("search_media_item_releases").kiq(
-                str(guid), user_guid, force=True
-            )
             await worker_task("auto_download_media_item").kiq(
                 str(guid), None, user_guid, backfill=True
             )

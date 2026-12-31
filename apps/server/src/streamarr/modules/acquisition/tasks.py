@@ -60,6 +60,34 @@ async def search_media_item_releases(
             await search_dispatch.finished(media_item_guid, song_ticket)
 
 
+async def _backfill_pending(db, media_item_guid: str, user_guid: str | None) -> bool:
+    """Recheck the live monitor and its owner, including favorites of ancestors."""
+    from streamarr.infrastructure.observability.monitoring import (
+        MonitoringService,
+        favorite_autodownload_enabled,
+    )
+    from streamarr.modules.collections.services.favorite_scope import (
+        favorite_ids,
+        lineage,
+    )
+
+    guid = UUID(media_item_guid)
+    item = await db.scalar(
+        MonitoringService(db).missing_query().where(MediaItem.guid == guid)
+    )
+    if item is None:
+        return False
+    if item.monitored_source != "favorite":
+        return user_guid is None
+    if not await favorite_autodownload_enabled(db):
+        return False
+    tree = lineage({guid})
+    owners = favorite_ids(UUID(user_guid) if user_guid else None)
+    return bool(
+        await db.scalar(select(tree.c.node).where(tree.c.node.in_(owners)).limit(1))
+    )
+
+
 @broker.task(task_name="streamarr.worker:auto_download_media_item")
 async def auto_download_media_item(
     media_item_guid: str,
@@ -88,7 +116,17 @@ async def auto_download_media_item(
     from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 
     try:
+        if backfill:
+            # Independent broker messages can run concurrently. Wait for the
+            # search to commit, then select in a fresh session so a cached
+            # relationship cannot hide the new releases.
+            async with sessionmanager.session() as db:
+                if not await _backfill_pending(db, media_item_guid, user_guid):
+                    return
+            await search_media_item_releases(media_item_guid, user_guid, force=True)
         async with sessionmanager.session() as db:
+            if backfill and not await _backfill_pending(db, media_item_guid, user_guid):
+                return
             service = AutoDownloadService(db)
             await service.auto_download(
                 media_item_guid,
@@ -97,6 +135,7 @@ async def auto_download_media_item(
                 upgrade=upgrade,
                 replace_media_file_guid=replace_media_file_guid,
                 backfill=backfill,
+                search_missing=not backfill,
                 platform=platform,
                 priority=priority,
             )
@@ -258,9 +297,6 @@ async def deferred_media():
                 if on_disk:
                     await run_upgrade_search.kiq(str(item.guid))
                 else:
-                    await search_media_item_releases.kiq(
-                        str(item.guid), None, force=True
-                    )
                     await auto_download_media_item.kiq(
                         str(item.guid), None, None, backfill=True
                     )

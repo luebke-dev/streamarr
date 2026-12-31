@@ -49,13 +49,12 @@ async def test_deferred_jobs_batch_and_route(
         broker.formatter.loads(call.args[0].message)
         for call in task_outbox.await_args_list
     ]
-    assert len(messages) == 1 + 23 * 2
+    assert len(messages) == 1 + 23
     assert messages[0].task_name == tasks.run_upgrade_search.task_name
     assert messages[0].args[0] == str(items[0].guid)
-    assert messages[1].task_name == tasks.search_media_item_releases.task_name
-    assert messages[1].kwargs["force"] is True
-    assert messages[2].task_name == tasks.auto_download_media_item.task_name
-    assert messages[2].kwargs["backfill"] is True
+    for message in messages[1:]:
+        assert message.task_name == tasks.auto_download_media_item.task_name
+        assert message.kwargs["backfill"] is True
     assert all(
         m.args[0] not in {str(items[2].guid), str(items[-1].guid)} for m in messages
     )
