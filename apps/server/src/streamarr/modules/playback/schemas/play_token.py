@@ -93,6 +93,7 @@ class PlayTokenRead(BaseModel):
     device_guid: str | None = None
     playback_method: str | None = None
     direct_stream: bool = False
+    stream_info: dict | None = None
 
     @classmethod
     def from_token(cls, token: PlayToken, **kwargs) -> "PlayTokenRead":

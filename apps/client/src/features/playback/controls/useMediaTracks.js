@@ -1,3 +1,4 @@
+import { browserQuality } from './browserQuality'
 import { getMediaStreams } from 'src/features/playback/usePlay'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -17,7 +18,7 @@ const TRACKS_RETRY_FALLBACK_MS = 1000
  *   - On mount: load tracks immediately for the current contentId, retry once
  *     after TRACKS_RETRY_DELAY_MS if no tracks turn up.
  *   - Watches the supplied `player` getter so we can reload after the player
- *     instance changes and subscribe to its `qualityLevels` change events.
+ *     instance changes. Video.js rendition indices are unrelated to API choices.
  *   - Watches the `contentId` getter so a late-arriving id triggers a load.
  *
  * Audio-track and quality-level selections that need to be handled by the
@@ -28,6 +29,7 @@ const TRACKS_RETRY_FALLBACK_MS = 1000
  * @param {() => (number|string|null)} options.getContentId
  * @param {() => (string|null)} options.getContentType
  * @param {() => any} options.getPlayer - Returns the Video.js player instance.
+ * @param {() => Object | null} options.getStreamInfo - Confirmed playback output.
  * @param {(streamIndex: number) => void} options.onChangeAudioTrack
  * @param {(level: Object) => void} options.onSelectQuality
  */
@@ -35,6 +37,7 @@ export function useMediaTracks({
   getContentId,
   getContentType,
   getPlayer,
+  getStreamInfo,
   onChangeAudioTrack,
   onSelectQuality,
 }) {
@@ -42,9 +45,14 @@ export function useMediaTracks({
   // player state); the selected audio track is derived from the store's
   // currentAudioStreamIndex rather than kept as a second copy here.
   const videoPlayerStore = useVideoPlayerStore()
-  const { audioTracks, subtitleTracks, qualityLevels } = storeToRefs(videoPlayerStore)
+  const { audioTracks, subtitleTracks, qualityLevels: options } = storeToRefs(videoPlayerStore)
   const currentSubtitle = ref(null)
-  const currentQuality = ref(null)
+  const streamInfo = computed(getStreamInfo)
+  const quality = computed(() =>
+    browserQuality(options.value, streamInfo.value, videoPlayerStore.currentMediaSourceId),
+  )
+  const qualityLevels = computed(() => quality.value.levels)
+  const currentQuality = computed(() => quality.value.index)
   const currentAudioTrack = computed(() => {
     const tracks = audioTracks.value
     if (!tracks.length) return null
@@ -115,9 +123,8 @@ export function useMediaTracks({
     releaseManagedSubtitleTracks()
     audioTracks.value = []
     subtitleTracks.value = []
-    qualityLevels.value = []
+    options.value = []
     currentSubtitle.value = null
-    currentQuality.value = null
     loadedTracksContentId = contentId
   }
 
@@ -220,35 +227,7 @@ export function useMediaTracks({
         logger.debug('[useMediaTracks] No subtitle streams in API response')
       }
 
-      // Map quality options from available releases
-      if (data.quality_options && data.quality_options.length > 0) {
-        qualityLevels.value = data.quality_options.map((option, index) => ({
-          label: option.label,
-          height: option.height,
-          quality: option.quality,
-          release_guid: option.release_guid,
-          file_guid: option.file_guid,
-          is_downloaded: option.is_downloaded,
-          is_available: option.is_available,
-          is_current: option.is_current,
-          source: option.source || 'file',
-          index: index,
-        }))
-        logger.debug(
-          '[useMediaTracks] Loaded quality options from API:',
-          qualityLevels.value.length,
-          'options',
-        )
-        // Set current quality based on is_current flag
-        const currentIndex = qualityLevels.value.findIndex((q) => q.is_current)
-        if (currentIndex !== -1) {
-          currentQuality.value = currentIndex
-        } else if (qualityLevels.value.length > 0) {
-          currentQuality.value = 0
-        }
-      } else {
-        logger.debug('[useMediaTracks] No quality options in API response')
-      }
+      options.value = data.quality_options || []
     } catch (error) {
       logger.error('[useMediaTracks] Error loading tracks from API:', error.message)
       if (error.response) {
@@ -399,51 +378,11 @@ export function useMediaTracks({
     onChangeAudioTrack(streamIndex)
   }
 
-  // Select quality level
+  // Keep the check mark on the playing stream until the replacement is ready.
   const selectQuality = (index) => {
     const level = qualityLevels.value[index]
-    if (!level) return
-
-    // Release options are disabled — do nothing
-    if (level.source === 'release') return
-
-    // Transcode option — delegate so PlayPage can restart playback with resolution
-    if (level.source === 'transcode') {
-      currentQuality.value = index
-      onSelectQuality(level)
-      logger.debug('Quality transcode selected:', level.label, `${level.height}p`)
-      return
-    }
-
-    // File option — delegate so PlayPage can switch to the file
-    if (level.file_guid) {
-      currentQuality.value = index
-      onSelectQuality(level)
-      logger.debug('Quality file selected:', level.label)
-      return
-    }
-
-    // Fallback: try Video.js quality levels plugin
-    const player = getPlayer()
-    if (!player || !player.qualityLevels) return
-
-    try {
-      const qualityList = player.qualityLevels()
-      if (!qualityList) return
-
-      for (let i = 0; i < qualityList.length; i++) {
-        qualityList[i].enabled = false
-      }
-
-      const levelIndex = level.index
-      if (qualityList[levelIndex]) {
-        qualityList[levelIndex].enabled = true
-        currentQuality.value = index
-        logger.debug('Quality level set to:', level.label)
-      }
-    } catch (e) {
-      logger.error('Error selecting quality:', e)
-    }
+    if (!level || level.is_available === false || level.source === 'release') return
+    if (level.source === 'transcode' || level.file_guid) onSelectQuality(level)
   }
 
   const onPlayerSourceChange = () => {
@@ -454,25 +393,10 @@ export function useMediaTracks({
     }
   }
 
-  const onQualityLevelsChange = () => {
-    if (!listenerPlayer?.qualityLevels) return
-    const qualityList = listenerPlayer.qualityLevels()
-    for (let i = 0; i < qualityList.length; i++) {
-      if (qualityList[i].enabled) {
-        currentQuality.value = i
-        logger.debug('[useMediaTracks] Quality changed to:', qualityLevels.value[i])
-        break
-      }
-    }
-  }
-
   const detachPlayerListeners = () => {
     if (!listenerPlayer) return
     try {
       listenerPlayer.off('loadstart', onPlayerSourceChange)
-      if (listenerPlayer.qualityLevels) {
-        listenerPlayer.qualityLevels().off('change', onQualityLevelsChange)
-      }
     } catch (e) {
       logger.debug('[useMediaTracks] Could not detach player listeners:', e)
     }
@@ -533,11 +457,6 @@ export function useMediaTracks({
       detachPlayerListeners()
       listenerPlayer = newPlayer
       newPlayer.on('loadstart', onPlayerSourceChange)
-
-      // Listen for quality changes (if using HLS quality selector)
-      if (newPlayer.qualityLevels) {
-        newPlayer.qualityLevels().on('change', onQualityLevelsChange)
-      }
     },
     { immediate: true },
   )

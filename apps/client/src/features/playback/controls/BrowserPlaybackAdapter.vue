@@ -89,6 +89,7 @@ const {
   getContentId: () => props.itemGuid,
   getContentType: () => props.mediaState.contentType || 'movie',
   getPlayer: () => player.value,
+  getStreamInfo: () => props.playerState.streamInfo,
   onChangeAudioTrack: (streamIndex) => emit('change-audio-track', streamIndex),
   onSelectQuality: (level) => emit('select-quality', level),
 })

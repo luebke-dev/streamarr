@@ -39,7 +39,7 @@ class MediaStreamOptionsService:
         audio_streams, subtitle_streams = self._embedded_streams(primary_file)
         subtitle_streams.extend(self._managed_subtitle_streams(media_item))
 
-        quality_options = self._quality_options(media_item)
+        quality_options = self._quality_options(media_item, primary_file)
         return {
             "audio_streams": audio_streams,
             "subtitle_streams": subtitle_streams,
@@ -131,10 +131,12 @@ class MediaStreamOptionsService:
         except (ValueError, TypeError):
             return None
 
-    def _quality_options(self, media_item: MediaItem) -> list[dict]:
+    def _quality_options(
+        self, media_item: MediaItem, selected: MediaFile | None
+    ) -> list[dict]:
         quality_options = [
-            self._file_quality_option(file, idx)
-            for idx, file in enumerate(media_item.files or [])
+            self._file_quality_option(file, selected is not None and file.guid == selected.guid)
+            for file in media_item.files or []
         ]
         max_file_height = max((opt["height"] for opt in quality_options), default=0)
         existing_heights = {opt["height"] for opt in quality_options}
@@ -157,7 +159,7 @@ class MediaStreamOptionsService:
         return max(media_item.files or [], key=_file_height, default=None)
 
     @staticmethod
-    def _file_quality_option(file, idx: int) -> dict:
+    def _file_quality_option(file, is_current: bool) -> dict:
         height = _file_height(file)
         return {
             "label": resolution_label(height) or file.quality or "Unknown",
@@ -167,7 +169,7 @@ class MediaStreamOptionsService:
             "release_guid": None,
             "is_downloaded": True,
             "is_available": True,
-            "is_current": idx == 0,
+            "is_current": is_current,
             "source": "file",
         }
 

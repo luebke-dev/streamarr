@@ -101,12 +101,31 @@ def fits(size: tuple[int, int] | None, limit: str) -> bool:
     return max(size) <= width and min(size) <= height
 
 
-def capped_resolution(requested: str | None, limit: str | None) -> str | None:
-    """Keep smaller custom sizes on both initial playback and seek."""
-    if (
-        requested
-        and limit in VIDEO_SIZES
-        and not fits(output_dimensions(requested), limit)
-    ):
-        return ffmpeg_size(limit)
-    return requested
+def exceeds_resolution(
+    width: int | None, height: int | None, limit: str | None
+) -> bool:
+    """Check the measured frame against the output limit, including cropped widescreen."""
+    if not limit or limit not in VIDEO_SIZES:
+        return False
+    if width and height:
+        return not fits((width, height), limit)
+    return bool(height and height > RESOLUTION_HEIGHTS[limit])
+
+
+def capped_resolution(
+    requested: str | None,
+    limit: str | None,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+) -> str | None:
+    """Limit explicit sizes and unscaled sources alike on initial playback and seek."""
+    if not limit or limit not in VIDEO_SIZES:
+        return requested
+    if requested:
+        return (
+            requested
+            if fits(output_dimensions(requested), limit)
+            else ffmpeg_size(limit)
+        )
+    return ffmpeg_size(limit) if exceeds_resolution(width, height, limit) else None

@@ -107,3 +107,29 @@ def test_overlay_uses_nominal_class_and_real_dimensions_of_the_same_episode():
     ctx = build_render_context(SimpleNamespace(files=[], genres=[]), descendants=files)
     assert ctx["resolution.label"] == "1080p"
     assert (ctx["resolution.width"], ctx["resolution.height"]) == (1920, 800)
+
+
+async def test_streams_mark_requested_file_instead_of_first_row(
+    db_session, client, user_headers
+):
+    item = MediaItem(title="Two sources", media_type=MediaType.MOVIES)
+    files = [
+        MediaFile(
+            file_path=f"/videos/{width}.mkv",
+            width=width,
+            height=height,
+            media_item=item,
+        )
+        for width, height in [(3840, 1740), (1920, 960)]
+    ]
+    db_session.add_all(files)
+    await db_session.commit()
+    for file in files:
+        response = await client.get(
+            f"/api/media/{item.guid}/streams",
+            params={"media_source_id": str(file.guid)},
+            headers=user_headers,
+        )
+        assert response.status_code == 200
+        options = response.json()["quality_options"]
+        assert [o["file_guid"] for o in options if o["is_current"]] == [str(file.guid)]

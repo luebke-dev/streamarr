@@ -377,3 +377,71 @@ it.each(['desktop', 'web', 'android'])(
     }
   },
 )
+
+it('checks the delivered quality instead of the active 4K source and follows confirmed swaps', async () => {
+  const events = {}
+  const player = {
+    on: vi.fn(),
+    off: vi.fn(),
+    qualityLevels: () => ({
+      0: { enabled: true },
+      length: 1,
+      on: (name, fn) => {
+        events[name] = fn
+      },
+      off: vi.fn(),
+    }),
+  }
+  const state = (resolution) => ({
+    player,
+    streamInfo: {
+      source_file: { file_guid: 'wide', width: 3840, height: 1740 },
+      transcoding: { resolution, max_height: 1080 },
+    },
+  })
+  render(BrowserPlaybackAdapter, { playerState: state('1920x1080') })
+  const store = useVideoPlayerStore()
+  store.qualityLevels = [
+    { label: '4K', height: 2160, source: 'file', is_current: true, file_guid: 'wide' },
+    { label: '1080p', height: 1080, source: 'transcode' },
+    { label: '720p', height: 720, source: 'transcode' },
+  ]
+  const toggle = () => view.get('[aria-label="player.quality"]').trigger('click')
+  const selected = () => view.get('.panel button[aria-current="true"]').attributes('label')
+  await toggle()
+  events.change?.()
+  await view.vm.$nextTick()
+  expect(selected()).toBe('1080p')
+  expect(view.get('.panel button[label="4K"]').attributes('disable')).toBe('true')
+  await view.get('.panel button[label="720p"]').trigger('click')
+  expect(view.emitted('select-quality')).toEqual([[store.qualityLevels[2]]])
+  await toggle()
+  expect(selected()).toBe('1080p')
+  await view.setProps({ playerState: state('1280x720') })
+  expect(selected()).toBe('720p')
+  // An unrelated track reload must not put the check mark back on the source.
+  store.qualityLevels = [...store.qualityLevels]
+  await view.vm.$nextTick()
+  expect(selected()).toBe('720p')
+})
+
+it('distinguishes a transcode from another local file at the same height', async () => {
+  const state = (id, resolution) => ({
+    streamInfo: { source_file: { file_guid: id }, transcoding: { resolution } },
+  })
+  render(BrowserPlaybackAdapter, { playerState: state('wide', '1920x1080') })
+  const store = useVideoPlayerStore()
+  store.qualityLevels = [
+    { label: '4K', height: 2160, file_guid: 'wide', source: 'file', is_current: true },
+    { label: '1080p', height: 1080, file_guid: 'second', source: 'file' },
+  ]
+  await view.get('[aria-label="player.quality"]').trigger('click')
+  const active = () => view.get('.panel button[aria-current="true"]')
+  expect(active().attributes('label')).toBe('1080p')
+  expect(active().text()).toContain('player.transcode')
+  await view.setProps({ playerState: state('second', null) })
+  expect(active().attributes('label')).toBe('1080p')
+  expect(active().text()).not.toContain('player.transcode')
+  await view.setProps({ playerState: state('wide', null) })
+  expect(active().attributes('label')).toBe('4K')
+})

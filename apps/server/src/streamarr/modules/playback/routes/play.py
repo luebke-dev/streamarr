@@ -323,6 +323,9 @@ async def seek_media(
     video_bitrate: str | None = Query(None, description="Video bitrate"),
     audio_bitrate: str = Query("128k", description="Audio bitrate"),
     resolution: str | None = Query(None, description="Target resolution"),
+    client_max_resolution: str | None = Query(
+        None, max_length=20, description="Maximum resolution the client can handle"
+    ),
     audio_track: int | None = Query(
         None,
         description="Audio stream index (0-based among audio streams) to use. Overrides automatic language-based selection.",
@@ -380,6 +383,7 @@ async def seek_media(
                 video_bitrate=video_bitrate,
                 audio_bitrate=audio_bitrate,
                 resolution=resolution,
+                client_max_resolution=client_max_resolution,
                 audio_track=audio_track,
                 requested_subtitle_stream_index=requested_subtitle_stream_index,
                 device_guid=device_guid,

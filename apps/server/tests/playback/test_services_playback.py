@@ -313,10 +313,14 @@ class TestNegotiateCodecs:
 
         assert result.resolution is None
 
-    def test_copy_skips_resolution_limit(self):
-        """When video is copy (source fits in client max), resolution limit is not applied."""
+    @pytest.mark.parametrize(
+        ("width", "codec", "resolution"),
+        [(1280, "copy", None), (1920, "h264", "1280x720")],
+    )
+    def test_copy_requires_both_edges_to_fit(self, width, codec, resolution):
+        """A cropped 1920-wide frame still needs scaling to fit a 720p limit."""
         source_info = {"video_codec": "h264", "audio_codec": "aac", "height": 720}
-        file = _make_file(height=720)
+        file = _make_file(width=width, height=720)
 
         result = negotiate_codecs(
             source_info=source_info,
@@ -327,9 +331,8 @@ class TestNegotiateCodecs:
             client_max_resolution="720p",
         )
 
-        # Source 720p fits in 720p max, so copy is used; no resolution applied
-        assert result.video_codec == "copy"
-        assert result.resolution is None
+        assert result.video_codec == codec
+        assert result.resolution == resolution
 
     def test_source_height_from_file_when_not_in_source_info(self):
         """Uses file.height when source_info height is missing for resolution check."""

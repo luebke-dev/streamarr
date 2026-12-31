@@ -185,7 +185,7 @@
         :mini="mini"
         :player-state="playerControlState"
         :trickplay="trickplayManifest"
-        :transcoding="!!streamInfo?.transcoding"
+        :transcoding="playbackMethod === 'transcode'"
         @skip="skipToPosition"
         @seek="handleSeek"
         @change-audio-track="handleAudioTrackChange"
@@ -474,7 +474,7 @@ watch(uuid, () => {
 })
 
 // Download status
-const streamInfo = ref(null) // Stream info for admin debug panel
+const streamInfo = ref(null)
 const playbackMethod = ref(null)
 const downloadKey = ref(null)
 const playingDownload = computed(() => Boolean(downloadKey.value))
@@ -665,6 +665,7 @@ const { contentTitle, contentSubtitle } = usePlaybackTitles(contentInfo, content
 const playerControlState = computed(() => ({
   videoElement: videoElement.value,
   player: videoJsPlayer.value,
+  streamInfo: streamInfo.value,
   totalDuration: videoDuration.value,
   transcodeStartPosition: transcodeStartPosition.value,
   streamPosition: streamPosition.value,
@@ -1777,6 +1778,8 @@ const { isPositionBuffered, setupXhrAuth, swapStreamSource } = useStreamSwap({
   currentAudioTrackIndex,
   currentMediaSourceId,
   playbackTargetOptions,
+  streamInfo,
+  playbackMethod,
   directStreamUrl,
   isSeeking,
   onSwapError: () => {
@@ -2098,6 +2101,7 @@ const {
   transcodeStartPosition,
   currentAudioTrackIndex,
   currentMediaSourceId,
+  streamInfo,
   directStreamUrl,
   sessionId,
   playToken,

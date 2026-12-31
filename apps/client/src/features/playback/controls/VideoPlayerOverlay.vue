@@ -145,6 +145,9 @@
             <q-badge v-if="level.source === 'release'" color="grey" class="q-ml-sm">
               {{ $t('player.downloadRequired') }}
             </q-badge>
+            <q-badge v-else-if="level.sourceOnly" color="grey" class="q-ml-sm">
+              {{ $t('player.sourceFile') }}
+            </q-badge>
             <q-badge v-else-if="level.source === 'transcode'" color="info" class="q-ml-sm">
               {{ $t('player.transcode') }}
             </q-badge>

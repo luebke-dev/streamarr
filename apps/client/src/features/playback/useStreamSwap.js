@@ -1,8 +1,5 @@
 import { logger } from 'src/shared/utils/logger'
-import {
-  seekPlayback as seekUnifiedPlayback,
-  getPlaylistUrl,
-} from 'src/features/playback/usePlay'
+import { seekPlayback as seekUnifiedPlayback, getPlaylistUrl } from 'src/features/playback/usePlay'
 import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 
@@ -28,7 +25,7 @@ import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
  *   - transcodeStartPosition
  *   - streamPosition
  *   - currentAudioTrackIndex
- *   - playbackTargetOptions
+ *   - playbackTargetOptions, streamInfo, playbackMethod
  *   - isSeeking
  *   - onSwapError(label)  optional callback invoked when a swap fails
  */
@@ -42,6 +39,8 @@ export function useStreamSwap({
   currentAudioTrackIndex,
   currentMediaSourceId,
   playbackTargetOptions,
+  streamInfo,
+  playbackMethod,
   directStreamUrl,
   isSeeking,
   onSwapError,
@@ -104,19 +103,22 @@ export function useStreamSwap({
   async function swapStreamSource({ position, options, label, persistAudioTrack = true }) {
     isSeeking.value = true
     const oldSessionId = sessionId.value
+    const item = uuid.value
+    const stale = () => item !== uuid.value || oldSessionId !== sessionId.value
 
     try {
       const seekOptions = {
-        ...(playbackTargetOptions?.value || {}),
-        ...(options || {}),
+        ...playbackTargetOptions.value,
+        ...options,
       }
-      const seekResponse = await seekUnifiedPlayback(uuid.value, position, oldSessionId, seekOptions)
-
-      logger.debug(`[${label}] Seek response:`, seekResponse)
+      const clientLimit = streamInfo.value?.client_capabilities?.max_resolution
+      if (clientLimit) seekOptions.client_max_resolution = clientLimit
+      const seekResponse = await seekUnifiedPlayback(item, position, oldSessionId, seekOptions)
+      if (stale()) return false
 
       const newPlayToken = seekResponse.token
       const newSessionId = seekResponse.session_id
-      const newStartPosition = seekResponse.start_position || position
+      const newStartPosition = seekResponse.start_position ?? position
 
       // Stop old playback immediately (BEFORE waiting for new playlist)
       if (videoJsPlayer.value) {
@@ -129,6 +131,7 @@ export function useStreamSwap({
       // the new playlist is confirmed servable.
       const playlistReady = await waitForHlsStreamReady(newSessionId, newPlayToken)
 
+      if (stale()) return false
       if (!playlistReady) {
         logger.warn(`[${label}] Stream not ready, aborting swap`)
         onSwapError?.(label)
@@ -138,6 +141,8 @@ export function useStreamSwap({
       // NOW update refs
       playToken.value = newPlayToken
       sessionId.value = newSessionId
+      streamInfo.value = seekResponse.stream_info || null
+      playbackMethod.value = seekResponse.playback_method || null
       directStreamUrl.value = seekResponse.direct_file_url || ''
       transcodeStartPosition.value = newStartPosition
       streamPosition.value = 0

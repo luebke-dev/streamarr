@@ -1857,3 +1857,61 @@ class TestPlayMediaCodecParams:
         data = resp.json()
         assert data["status"] == "ready"
         assert "stream_info" in data
+
+
+@pytest.mark.parametrize(
+    ("requested", "device_limit", "server_limit", "expected", "ceiling"),
+    [
+        (None, "4k", "1080p", "1920x1080", 1080),
+        ("3840x2160", "4k", "1080p", "1920x1080", 1080),
+        ("1280x720", "4k", "1080p", "1280x720", 1080),
+        (None, "720p", "1080p", "1280x720", 720),
+        (None, "4k", "4k", None, 2160),
+        ("1280x720", "4k", "4k", "1280x720", 2160),
+    ],
+)
+async def test_play_and_seek_report_the_dispatched_resolution(
+    client, db_session, user_headers, tmp_path, requested, device_limit, server_limit, expected, ceiling
+):
+    """The selected file, output size and allowed ceiling are different values."""
+    from streamarr.modules.playback.services import session
+
+    await SettingsService(db_session).set("transcoding.max_resolution", server_limit)
+    path = tmp_path / "wide.mkv"
+    path.write_bytes(b"fixture")
+    item = await _create_media_item(db_session)
+    probe = {
+        "video_streams": [{"codec_name": "hevc", "width": 3840, "height": 1740}],
+        "audio_streams": [{"codec_name": "aac"}],
+    }
+    file = await _create_media_file(
+        db_session, item.guid, width=3840, height=1740, codec="hevc",
+        file_path=str(path), probe_data=json.dumps(probe),
+    )
+    params = {"media_source_id": str(file.guid), "client_max_resolution": device_limit}
+    if requested:
+        params["resolution"] = requested
+    with (
+        patch.object(session, "start_transcode_container", new_callable=AsyncMock) as launch,
+        patch.object(session.PlaybackSessionService, "_start_playback_background_tasks"),
+        patch.object(session, "resolve_play_action", return_value=PlayAction(
+            status="ready", message="Ready", file=file, file_path=str(path), probe_data=probe,
+        )),
+    ):
+        for suffix, extra in [
+            ("", {"supported_video_codecs": "h264"}),
+            ("/seek", {"position": 60}),
+        ]:
+            response = await client.post(
+                f"/api/play/{item.guid}{suffix}", headers=user_headers, params=params | extra
+            )
+            assert response.status_code == 200, response.text
+            launch.assert_awaited_once()
+            assert launch.await_args.kwargs["resolution"] == expected
+            launch.reset_mock()
+            info = response.json()["stream_info"]
+            assert info["source_file"]["file_guid"] == str(file.guid)
+            assert info["source_file"]["width"] == 3840
+            assert info["transcoding"]["resolution"] == expected
+            assert info["transcoding"]["max_height"] == ceiling
+            assert info["client_capabilities"]["max_resolution"] == device_limit

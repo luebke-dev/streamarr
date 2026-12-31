@@ -15,6 +15,7 @@ from streamarr.modules.transcoding.formats import (
     TranscodingDisallowedError,
     capped_resolution,
     display_quality,
+    exceeds_resolution,
     ffmpeg_size,
     resolution_name,
     validate_codecs,
@@ -273,19 +274,14 @@ def _negotiate_audio(source_info, supported_audio_codecs, requested_audio_codec)
 _VIDEO_PRIORITY = ("h265", "h264", "vp9", "av1")
 
 
-def _negotiate_video(source, supported, limit, height, requested, resolution):
-    resolution = capped_resolution(resolution, limit)
+def _negotiate_video(source, supported, limit, width, height, requested, resolution):
+    resolution = capped_resolution(resolution, limit, width=width, height=height)
+    if resolution and requested == "copy":
+        requested = "h264"
     if supported:
         codecs = _video_codec_names(supported)
         codec = _video_name(source)
         if codec in _VIDEO_PRIORITY and codec in codecs:
-            if (
-                not resolution
-                and limit
-                and height
-                and height > RESOLUTION_HEIGHTS.get(limit, 9999)
-            ):
-                return codec, ffmpeg_size(limit)
             return (codec if resolution else "copy"), resolution
         requested = next((name for name in _VIDEO_PRIORITY if name in codecs), "h264")
 
@@ -343,9 +339,13 @@ def negotiate_codecs(
 
     effective_video_codec, effective_resolution = _negotiate_video(
         source, supported_video_codecs, client_max_resolution,
+        source_info.get("width") or getattr(file, "width", None),
         source_info.get("height") or getattr(file, "height", None),
         requested_video_codec, requested_resolution,
     )
+
+    if effective_resolution:
+        validate_codecs(transcoding_settings or {}, effective_video_codec, None)
 
     logger.info(
         "Final codec selection: video=%s, audio=%s, resolution=%s",
@@ -459,9 +459,10 @@ def build_stream_info(
     supported_audio_codecs: str | None,
     client_max_resolution: str | None,
     *,
+    max_height: int | None = None,
     source_info: dict | None = None,
 ) -> dict:
-    """Build stream info dict for admin debug panel.
+    """Report the selected source, actual output and allowed quality ceiling.
 
     Args:
         file: MediaFile object
@@ -474,6 +475,7 @@ def build_stream_info(
         supported_video_codecs: Client's supported video codecs (comma-separated)
         supported_audio_codecs: Client's supported audio codecs (comma-separated)
         client_max_resolution: Client's max resolution capability
+        max_height: Highest output tier allowed by device, server and account.
         source_info: Previously parsed source data, if available
 
     Returns:
@@ -506,6 +508,7 @@ def build_stream_info(
             "video_codec": effective_video_codec,
             "audio_codec": effective_audio_codec,
             "resolution": effective_resolution,
+            "max_height": max_height,
             "hw_accel": hw_accel,
             "requested_video_codec": video_codec,
             "requested_audio_codec": audio_codec,
@@ -579,6 +582,7 @@ class PlaybackSourceDecision:
     effective_audio_bitrate: str | None
     effective_resolution: str | None
     copy_allowed: bool = False
+    max_height: int | None = None
 
     def media_source_payload(
         self,
@@ -947,13 +951,15 @@ class PlaybackDecisionService:
 
         source_height = source_info.get("height") or media_file.height
         limit = RESOLUTION_HEIGHTS.get(effective_client_max_resolution) if effective_client_max_resolution else None
-        exceeds_height = bool(limit and source_height and source_height > limit)
+        above_limit = exceeds_resolution(
+            source_info.get("width") or media_file.width, source_height, effective_client_max_resolution
+        )
         (
             direct_reasons, direct_stream_reasons, codec_compatible, client_bitrate_exceeded, can_direct_play
         ) = _direct_play_constraints(context, source_info, media_file, audio_quality_result.requires_lossy_encode)
 
         copy_allowed = (
-            codec_compatible and not exceeds_height and not client_bitrate_exceeded
+            codec_compatible and not above_limit and not client_bitrate_exceeded
             and not audio_quality_result.requires_lossy_encode
         )
         file_eligible = direct_file_eligible(context, media_file, client_bitrate_exceeded, start_position)
@@ -1031,7 +1037,8 @@ class PlaybackDecisionService:
                 audio_codec=effective_audio_codec,
                 supported_video_codecs=context.supported_video_codecs,
                 supported_audio_codecs=context.supported_audio_codecs,
-                client_max_resolution=effective_client_max_resolution,
+                client_max_resolution=context.client_max_resolution,
+                max_height=limit,
             )
         else:
             stream_info = None
@@ -1056,6 +1063,7 @@ class PlaybackDecisionService:
             needs_transcode=should_transcode,
             client_bitrate_exceeded=client_bitrate_exceeded,
             copy_allowed=copy_allowed,
+            max_height=limit,
             can_direct_file_play=can_direct_file_play,
             can_direct_play=can_direct_play,
             can_direct_stream=can_direct_stream,

@@ -56,6 +56,7 @@ from streamarr.modules.playback.services.tokens import get_play_token_service
 from streamarr.modules.playback.services.video_preparation import video_jobs
 from streamarr.modules.settings.services.sections import SettingsSections
 from streamarr.modules.transcoding.formats import (
+    RESOLUTION_HEIGHTS,
     TranscodingDisallowedError,
     capped_resolution,
     output_dimensions,
@@ -119,6 +120,7 @@ class SeekMediaRequest:
     device_guid: UUID | None
     profile_id: str | None
     media_source_id: UUID | None
+    client_max_resolution: str | None = None
 
 
 @dataclass(frozen=True)
@@ -675,14 +677,12 @@ class PlaybackSessionService:
             request.video_bitrate,
             request.audio_bitrate,
         )
-        resolution, audio_codec, audio_bitrate = self._apply_seek_quality_restrictions(
+        request, max_height = self._apply_seek_quality_restrictions(
             file=file,
             permissions=permissions,
-            request=request,
-            transcoding_settings=context.transcoding_settings,
-            audio_bitrate=audio_bitrate,
+            request=replace(request, audio_bitrate=audio_bitrate),
+            context=context,
         )
-        request = replace(request, resolution=resolution, audio_codec=audio_codec)
         needs_transcode = await self._enforce_seek_policy(media_id, request, context)
 
         await _enforce_playback_rate_limit(current_user, permissions)
@@ -706,9 +706,10 @@ class PlaybackSessionService:
             request=request,
             selection=selection,
             video_bitrate=video_bitrate,
-            audio_bitrate=audio_bitrate,
+            audio_bitrate=request.audio_bitrate,
         )
         return self._seek_token_response(
+            max_height=max_height,
             play_token=play_token,
             session_id=session_id,
             file=file,
@@ -1224,6 +1225,7 @@ class PlaybackSessionService:
             supported_video_codecs=request.client_context.supported_video_codecs,
             supported_audio_codecs=request.client_context.supported_audio_codecs,
             client_max_resolution=request.client_context.client_max_resolution,
+            max_height=request.decision.max_height,
         )
 
     async def _load_seek_media(
@@ -1268,7 +1270,7 @@ class PlaybackSessionService:
             supported_video_codecs=None,
             supported_audio_codecs=None,
             supported_containers=None,
-            client_max_resolution=None,
+            client_max_resolution=request.client_max_resolution,
             client_max_bitrate=None,
         )
         return PlaybackContext(
@@ -1286,16 +1288,17 @@ class PlaybackSessionService:
         file: MediaFile,
         permissions,
         request: SeekMediaRequest,
-        transcoding_settings: dict,
-        audio_bitrate: str | None,
-    ) -> tuple[str | None, str, str | None]:
+        context: PlaybackContext,
+    ) -> tuple[SeekMediaRequest, int | None]:
         if permissions is None:
-            return request.resolution, request.audio_codec, audio_bitrate
+            return request, None
         source_info = extract_source_info(parse_probe_data(file.probe_data), file)
         quality_result = apply_quality_restrictions(
             max_video_quality=permissions.max_video_quality,
-            client_max_resolution=request.resolution,
-            transcoding_max_resolution=transcoding_settings.get("max_resolution"),
+            client_max_resolution=context.client_context.client_max_resolution,
+            transcoding_max_resolution=context.transcoding_settings.get(
+                "max_resolution"
+            ),
         )
         if not quality_result.video_permitted and source_info.get("video_codec"):
             raise HTTPException(status_code=403, detail=quality_result.denial_reason)
@@ -1303,20 +1306,28 @@ class PlaybackSessionService:
             max_audio_quality=permissions.max_audio_quality,
             requested_audio_codec=request.audio_codec,
             source_audio_codec=source_info.get("audio_codec"),
-            requested_audio_bitrate=audio_bitrate,
+            requested_audio_bitrate=request.audio_bitrate,
         )
         if not audio_quality_result.audio_permitted:
             raise HTTPException(
                 status_code=403, detail=audio_quality_result.denial_reason
             )
+        limit = quality_result.client_max_resolution
         resolution = capped_resolution(
-            request.resolution, quality_result.client_max_resolution
+            request.resolution,
+            limit,
+            width=source_info.get("width"),
+            height=source_info.get("height"),
         )
-        return (
-            resolution,
-            audio_quality_result.audio_codec or request.audio_codec,
-            audio_quality_result.audio_bitrate,
-        )
+        return replace(
+            request,
+            resolution=resolution,
+            video_codec="h264"
+            if resolution and request.video_codec == "copy"
+            else request.video_codec,
+            audio_codec=audio_quality_result.audio_codec or request.audio_codec,
+            audio_bitrate=audio_quality_result.audio_bitrate,
+        ), RESOLUTION_HEIGHTS.get(limit) if limit else None
 
     async def _enforce_seek_policy(
         self,
@@ -1444,7 +1455,9 @@ class PlaybackSessionService:
         context: PlaybackContext,
         needs_transcode: bool,
         selection: StreamSelection,
+        max_height: int | None,
     ) -> PlayTokenRead:
+        client = context.client_context
         return PlayTokenRead.from_token(
             play_token,
             session_id=session_id,
@@ -1462,4 +1475,17 @@ class PlaybackSessionService:
             device_guid=str(context.device.guid) if context.device else None,
             playback_method="transcode" if needs_transcode else "direct_stream",
             direct_stream=not needs_transcode,
+            stream_info=build_stream_info(
+                file=file,
+                probe_data=parse_probe_data(file.probe_data),
+                effective_video_codec=request.video_codec,
+                effective_audio_codec=request.audio_codec,
+                effective_resolution=request.resolution,
+                video_codec=request.video_codec,
+                audio_codec=request.audio_codec,
+                supported_video_codecs=client.supported_video_codecs,
+                supported_audio_codecs=client.supported_audio_codecs,
+                client_max_resolution=client.client_max_resolution,
+                max_height=max_height,
+            ),
         )

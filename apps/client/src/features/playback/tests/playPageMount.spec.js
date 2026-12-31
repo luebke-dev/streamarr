@@ -533,3 +533,56 @@ it('asks before opening an offline CAM copy without going online on confirmation
     localPlaybackUrl.mockReset()
   }
 })
+
+it('keeps the confirmed browser output on track changes and seeks, then allows full source quality', async () => {
+  const { view } = await mountEpisode()
+  const page = view.vm
+  const get = vi.spyOn(api, 'get').mockResolvedValue({ status: 200, data: {} })
+  const post = vi.spyOn(api, 'post')
+  const respond = (id, resolution) =>
+    post.mockResolvedValueOnce({
+      data: {
+        session_id: id,
+        token: 'test-play',
+        media_source_id: 'wide',
+        playback_method: 'transcode',
+        stream_info: {
+          client_capabilities: { max_resolution: '4k' },
+          source_file: { file_guid: 'wide' },
+          transcoding: { resolution, max_height: 2160 },
+        },
+      },
+    })
+  try {
+    page.currentMediaSourceId = 'wide'
+    page.transcodeStartPosition = 100
+    respond('one', '1280x720')
+    await page.handleQualityChange({ source: 'transcode', height: 720 })
+    expect(page.playerControlState.streamInfo.transcoding.resolution).toBe('1280x720')
+    expect(page.playbackMethod).toBe('transcode')
+    respond('two', '1280x720')
+    await page.handleAudioTrackChange(1)
+    respond('three', '1280x720')
+    await page.handleSeek(10)
+    expect(post).toHaveBeenCalledTimes(3)
+    expect(post.mock.calls.at(-1)[2].params.client_max_resolution).toBe('4k')
+    for (const [, , config] of post.mock.calls) {
+      expect(config.params).toMatchObject({ resolution: '1280x720', media_source_id: 'wide' })
+    }
+    respond('four', null)
+    await page.handleQualityChange({ source: 'file', file_guid: 'wide', height: 2160 })
+    expect(post.mock.calls.at(-1)[2].params).not.toHaveProperty('resolution')
+    expect(page.playerControlState.streamInfo.transcoding.resolution).toBeNull()
+    // A replacement session without a ready playlist cannot become the active quality.
+    respond(null, '854x480')
+    await page.handleQualityChange({ source: 'transcode', height: 480 })
+    expect(page.sessionId).toBe('four')
+    expect(page.playerControlState.streamInfo.transcoding.resolution).toBeNull()
+  } finally {
+    page.sessionId = null
+    page.playToken = null
+    view.unmount()
+    post.mockRestore()
+    get.mockRestore()
+  }
+})

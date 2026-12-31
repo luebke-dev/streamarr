@@ -49,12 +49,27 @@ export function usePlayerControls({
   transcodeStartPosition,
   currentAudioTrackIndex,
   currentMediaSourceId,
+  streamInfo,
   directStreamUrl,
   sessionId,
   playToken,
   swapStreamSource,
   isPositionBuffered,
 }) {
+  // Keep the accepted output on a new seek/audio session. Choosing a source
+  // explicitly releases that pin so the server can negotiate its full size.
+  function restartOptions(level) {
+    const options = { ...DEFAULT_TRANSCODE_OPTIONS }
+    const source = level?.file_guid || currentMediaSourceId.value
+    if (source) options.media_source_id = source
+    if (currentAudioTrackIndex.value != null) options.audio_track = currentAudioTrackIndex.value
+    const resolution = level
+      ? level.source === 'transcode' && transcodeResolution(level.height)
+      : streamInfo.value?.transcoding?.resolution
+    if (resolution) options.resolution = resolution
+    return options
+  }
+
   async function handleSeek(position) {
     if (isSeeking.value) return
 
@@ -109,17 +124,7 @@ export function usePlayerControls({
       // --- Tier 3: Start new transcode ---
       logger.debug(`[Seek] Tier 3 — starting new transcode at ${position}s`)
 
-      const options = { ...DEFAULT_TRANSCODE_OPTIONS }
-
-      // Preserve current audio track selection during seek
-      if (currentAudioTrackIndex.value !== null) {
-        options.audio_track = currentAudioTrackIndex.value
-      }
-      if (currentMediaSourceId.value) {
-        options.media_source_id = currentMediaSourceId.value
-      }
-
-      await swapStreamSource({ position, options, label: 'Seek' })
+      await swapStreamSource({ position, options: restartOptions(), label: 'Seek' })
     } finally {
       isSeeking.value = false
     }
@@ -143,17 +148,9 @@ export function usePlayerControls({
       `[AudioTrack] Switching to audio track ${audioTrackIndex} at position ${absolutePosition}s`,
     )
 
-    const options = {
-      ...DEFAULT_TRANSCODE_OPTIONS,
-      audio_track: audioTrackIndex,
-    }
-    if (currentMediaSourceId.value) {
-      options.media_source_id = currentMediaSourceId.value
-    }
-
     await swapStreamSource({
       position: absolutePosition,
-      options,
+      options: restartOptions(),
       label: 'AudioTrack',
       persistAudioTrack: false,
     })
@@ -161,37 +158,12 @@ export function usePlayerControls({
 
   // Quality change from BrowserPlaybackAdapter
   async function handleQualityChange(level) {
-    if (isSeeking.value) return
-    if (level.source !== 'transcode' && !level.file_guid) return
-
-    const currentStreamPos = videoJsPlayer.value ? videoJsPlayer.value.currentTime() : 0
-    const absolutePosition = transcodeStartPosition.value + currentStreamPos
-
-    const options = { ...DEFAULT_TRANSCODE_OPTIONS }
-    if (level.source === 'transcode' && level.height) {
-      logger.debug(
-        `[Quality] Switching to ${level.label} (${level.height}p) transcode at position ${absolutePosition}s`,
-      )
-      options.resolution = transcodeResolution(level.height)
-    } else {
-      logger.debug(
-        `[Quality] Switching to media source ${level.file_guid} at position ${absolutePosition}s`,
-      )
-    }
-
-    if (currentAudioTrackIndex.value !== null) {
-      options.audio_track = currentAudioTrackIndex.value
-    }
-
-    if (level.file_guid) {
-      options.media_source_id = level.file_guid
-    } else if (currentMediaSourceId.value) {
-      options.media_source_id = currentMediaSourceId.value
-    }
+    if (isSeeking.value || level.is_available === false) return
+    if (level.source === 'transcode' ? !level.height : !level.file_guid) return
 
     await swapStreamSource({
-      position: absolutePosition,
-      options,
+      position: transcodeStartPosition.value + (videoJsPlayer.value?.currentTime() || 0),
+      options: restartOptions(level),
       label: level.file_guid ? 'MediaSource' : 'Quality',
     })
   }
