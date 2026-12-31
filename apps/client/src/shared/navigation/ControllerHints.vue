@@ -1,8 +1,12 @@
 <template>
-  <Teleport to="body">
-    <div class="controller-hints" :class="{ 'at-top': hints.top }" aria-hidden="true">
+  <Teleport :to="hints.target || 'body'">
+    <div
+      class="controller-hints"
+      :class="{ 'at-top': hints.top, 'player-legend': hints.player }"
+      aria-hidden="true"
+    >
       <span v-for="[key, label] in hints.keys" :key="key">
-        <kbd>{{ key }}</kbd>{{ $t(label) }}
+        <kbd :data-key="key">{{ key }}</kbd>{{ $t(label) }}
       </span>
     </div>
   </Teleport>
@@ -66,9 +70,45 @@ defineProps({ hints: { type: Object, required: true } })
   .controller-hints {
     font-size: 0.8rem;
     padding: 6px 10px;
-    span:nth-child(n + 4) {
+    &:not(.player-legend) span:nth-child(n + 4) {
       display: none;
     }
+  }
+}
+
+.controller-hints.player-legend {
+  position: absolute;
+  top: clamp(88px, 14vh, 156px);
+  bottom: auto;
+  background: #07101ef2;
+  max-width: min(94vw, 54em);
+  font-size: clamp(0.82rem, 1.08vw, 1.05rem);
+  gap: 7px 16px;
+  padding: 10px 16px;
+  span {
+    white-space: nowrap;
+  }
+  kbd {
+    font-variant-numeric: tabular-nums;
+    &[data-key='A'] {
+      background: #98e39f;
+    }
+    &[data-key='B'] {
+      background: #ff9a94;
+    }
+    &[data-key='X'] {
+      background: #92cdff;
+    }
+    &[data-key='Y'] {
+      background: #ffda7a;
+    }
+  }
+  @media (max-width: 720px), (max-height: 480px) {
+    top: 66px;
+    padding: 7px 10px;
+    gap: 4px 10px;
+    max-width: 96vw;
+    font-size: 0.75rem;
   }
 }
 </style>

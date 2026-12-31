@@ -13,11 +13,22 @@ const isEditableTarget = (target) => {
   return false
 }
 
-export function useKeyboardShortcuts(bindings, { preventDefault = true } = {}) {
+export function useKeyboardShortcuts(bindings, { preventDefault = true, enabled, onAction } = {}) {
   const onKeydown = (e) => {
-    if (isEditableTarget(e.target)) return
+    if (
+      e.defaultPrevented ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.metaKey ||
+      (enabled && !enabled()) ||
+      isEditableTarget(e.target) ||
+      (e.key === ' ' && e.target.closest?.('button:focus-visible')) ||
+      document.querySelector('.q-menu,.q-dialog__inner')
+    )
+      return
     const handler = bindings[e.key]
-    if (!handler) return
+    if (!Object.hasOwn(bindings, e.key)) return
+    onAction?.()
     if (preventDefault) e.preventDefault()
     handler(e)
   }

@@ -109,3 +109,46 @@ it('includes an inline admin sidebar without trapping focus and isolates tempora
     view.remove()
   }
 })
+
+describe('video gamepad buttons', () => {
+  it.each(['browser', 'SDL'])('switches once per deliberate %s trigger press', (source) => {
+    const read = padReader()
+    const sample = (left, right, active = true) => {
+      const pad = { index: 0, mapping: 'standard', axes: [], buttons: [] }
+      if (source === 'SDL') pad.triggers = [left, right]
+      else {
+        pad.buttons[6] = { value: left, pressed: left > 0.5 }
+        pad.buttons[7] = { value: right, pressed: right > 0.5 }
+      }
+      return read([pad], performance.now(), active)
+    }
+    expect(sample(0, 0.6)).toEqual([])
+    expect(sample(0, 0.8)).toEqual(['rightTrigger'])
+    expect(sample(0, 0.45)).toEqual([])
+    expect(sample(0, 1)).toEqual([])
+    expect(sample(0.8, 0)).toEqual(['leftTrigger'])
+    expect(sample(1, 1)).toEqual([])
+    expect(sample(0, 0)).toEqual([])
+    expect(sample(1, 1)).toEqual([])
+    expect(sample(0, 1)).toEqual([])
+    expect(sample(0, 0)).toEqual([])
+    expect(sample(0, 1, false)).toEqual([])
+    expect(sample(0, 1)).toEqual([])
+    expect(sample(0, 0.1)).toEqual([])
+    expect(sample(0, 0.95)).toEqual(['rightTrigger'])
+  })
+  it('only repeats volume adjustments, and leaves the rest of the app alone', () => {
+    const read = padReader()
+    const pad = { index: 1, mapping: 'standard', axes: [0, 0, 0, -0.9], buttons: [] }
+    pad.buttons[8] = true
+    expect(read([pad], 0)).toEqual([])
+    read([], 10)
+    expect(read([pad], 20, true)).toEqual(['volumeUp', 'view'])
+    expect(read([pad], 100, true)).toEqual([])
+    expect(read([pad], 400, true)).toEqual(['volumeUp'])
+    pad.axes[3] = 0.28
+    expect(read([pad], 720, true)).toEqual([])
+    pad.axes[3] = 0.78
+    expect(read([pad], 740, true)).toEqual(['volumeDown'])
+  })
+})

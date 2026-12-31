@@ -1,0 +1,283 @@
+import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, expect, it, vi } from 'vitest'
+import { useVideoPlayerStore } from 'src/features/playback/videoPlayer'
+import NativePlaybackView from 'src/features/playback/native/NativePlaybackView.vue'
+import CustomPlayerControls from '../CustomPlayerControls.vue'
+import PlayerControls from '../PlayerControls.vue'
+
+let view
+afterEach(() => {
+  view?.unmount()
+  vi.useRealTimers()
+})
+
+function render(component, props, attachTo) {
+  view = mount(component, {
+    attachTo,
+    props,
+    global: {
+      plugins: [createPinia()],
+      mocks: { $t: (key) => key },
+      stubs: {
+        StreamInfoDialog: true,
+        EpisodeNavTooltip: true,
+        PlayerPickerMenu: true,
+        PlayerSecondaryActions: true,
+        'q-btn': { template: '<button><slot /></button>' },
+        'q-icon': true,
+        'q-tooltip': true,
+      },
+    },
+  })
+  return view
+}
+
+const pad = (detail) =>
+  document.dispatchEvent(new CustomEvent('streamarr-tv', { detail, cancelable: true }))
+
+it.each(['desktop', 'web'])('uses the same controls for %s playback', async (platform) => {
+  const title = 'Series · S01E02'
+  const subtitle = 'The Second Episode'
+  const desktop = platform === 'desktop'
+  const props = desktop
+    ? { desktop, title, subtitle, duration: 100, position: 87, hasNext: true }
+    : {
+        mediaState: { title, subtitle },
+        playerState: { totalDuration: 100, streamPosition: 87, isPlaying: true },
+        navigationState: { hasNextEpisode: true },
+      }
+  render(desktop ? NativePlaybackView : CustomPlayerControls, {
+    ...props,
+    canParty: false,
+    nextUp: { nextTitle: 'The Third Episode' },
+  })
+
+  expect(view.findComponent(PlayerControls).exists()).toBe(true)
+  expect(view.get('header h2').text()).toBe(title)
+  expect(view.get('header').text()).toContain(subtitle)
+  expect(view.get('.transport [data-tv-default]').attributes('aria-label')).toBe('common.pause')
+  await view.get('.transport [data-tv-default]').trigger('click')
+  expect(view.emitted(desktop ? 'toggle-pause' : 'toggle-play')).toHaveLength(1)
+  await view.get('.transport [aria-label="player.nextEpisode"]').trigger('click')
+  expect(view.emitted(desktop ? 'next' : 'next-episode')).toHaveLength(1)
+  expect(view.get('footer .elapsed').text()).toContain('1:27')
+  expect(view.get('.up-next').text()).toContain('13 s')
+  await view.get('.up-next [aria-label="common.cancel"]').trigger('click')
+  expect(view.emitted('cancel-next')).toHaveLength(1)
+  expect(view.find('[aria-label="party.title"]').exists()).toBe(false)
+  await view.setProps({ canParty: true })
+  await view.get('[aria-label="party.title"]').trigger('click')
+  expect(view.emitted('party')).toHaveLength(1)
+})
+
+it('maps browser list positions to audio streams and distinguishes subtitle zero from off', async () => {
+  const subtitle = { kind: 'subtitles', label: 'Deutsch', mode: 'disabled' }
+  const player = { textTracks: () => [subtitle], on: vi.fn(), off: vi.fn() }
+  render(CustomPlayerControls, { playerState: { player } })
+  const store = useVideoPlayerStore()
+  store.audioTracks = [
+    { streamIndex: 4, label: 'Deutsch' },
+    { streamIndex: 7, label: 'English' },
+  ]
+  store.currentAudioStreamIndex = 7
+  store.subtitleTracks = [{ source: 'embedded', label: 'Deutsch', index: 0 }]
+  await view.get('[data-test="player-track-menu"]').trigger('click')
+  const audio = view.get('#player-audio-track')
+  expect(audio.element.value).toBe('1')
+  await audio.setValue('0')
+  expect(view.emitted('change-audio-track')).toEqual([[4]])
+  const subtitles = view.get('#player-subtitle-track')
+  await subtitles.setValue('0')
+  expect(subtitle.mode).toBe('showing')
+  await subtitles.setValue('')
+  expect(subtitle.mode).toBe('disabled')
+})
+
+it('keeps the web track selector visible and leaves navigation to the page in mini mode', async () => {
+  vi.useFakeTimers()
+  render(CustomPlayerControls, {
+    playerState: { isPlaying: true, streamPosition: 5, totalDuration: 12 },
+  })
+  await view.get('[data-test="player-track-menu"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(view.classes()).not.toContain('controls-hidden')
+  expect(pad('back')).toBe(false)
+  await view.vm.$nextTick()
+  expect(view.get('[data-test="player-track-menu"]').attributes('aria-expanded')).toBe('false')
+  expect(view.emitted('back')).toBeUndefined()
+  pad('rewind')
+  pad('forward')
+  expect(view.emitted('seek')).toEqual([[0], [12]])
+  await view.setProps({ mini: true })
+  expect(pad('forward')).toBe(true)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }))
+  expect(view.emitted('toggle-play')).toBeUndefined()
+})
+
+it('focuses the selected quality and backs out of the panel before desktop fullscreen', async () => {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 80, 40))
+  try {
+    render(
+      NativePlaybackView,
+      {
+        desktop: true,
+        fullscreen: true,
+        quality: 1,
+        qualities: [{ label: '1080p' }, { label: '720p' }],
+      },
+      document.body,
+    )
+    view.get('[aria-label="player.quality"]').element.focus()
+    pad('activate')
+    await view.vm.$nextTick()
+    expect(document.activeElement).toBe(view.get('.panel button[aria-current="true"]').element)
+    pad('back')
+    await view.vm.$nextTick()
+    expect(view.emitted('toggle-fullscreen')).toBeUndefined()
+    pad('back')
+    expect(view.emitted('toggle-fullscreen')).toHaveLength(1)
+    expect(view.emitted('close')).toBeUndefined()
+  } finally {
+    rect.mockRestore()
+  }
+})
+
+// Exercise the actual single reader, from standard button positions through
+// the two adapters. Never dispatch a synthetic player command for these tests.
+it.each(['desktop', 'web'])('maps gamepads directly during %s playback', async (platform) => {
+  const { useCouchMode } = await import('src/shared/navigation/useCouchMode')
+  const runtime = await import('src/platform/runtime')
+  const shell = await import('src/platform/desktop/shell')
+  const desktop = platform === 'desktop'
+  const sample = {
+    index: 0,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: [],
+    triggers: desktop ? [0, 0] : undefined,
+  }
+  const browser = vi.fn(() => [sample])
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.spyOn(runtime, 'isDesktopApp').mockReturnValue(desktop)
+  const sdl = vi.spyOn(shell, 'desktopPads').mockResolvedValue([sample])
+  vi.stubGlobal('navigator', { getGamepads: browser, maxTouchPoints: 0 })
+  let couch
+  const reader = mount(
+    {
+      setup() {
+        couch = useCouchMode()
+      },
+      template: '<div data-tv-shell></div>',
+    },
+    { attachTo: document.body },
+  )
+  const press = async (index, hold = 50) => {
+    const set = (down) => {
+      if (desktop && [6, 7].includes(index)) sample.triggers[index - 6] = Number(down)
+      else sample.buttons[index] = { pressed: down, value: Number(down) }
+    }
+    set(true)
+    await vi.advanceTimersByTimeAsync(hold)
+    set(false)
+    await vi.advanceTimersByTimeAsync(55)
+  }
+  try {
+    render(
+      desktop ? NativePlaybackView : CustomPlayerControls,
+      desktop
+        ? {
+            desktop: true,
+            position: 80,
+            duration: 300,
+            hasNext: true,
+            tracks: { audio: [], subtitles: [] },
+          }
+        : {
+            playerState: {
+              totalDuration: 300,
+              transcodeStartPosition: 60,
+              streamPosition: 20,
+              isPlaying: true,
+            },
+            navigationState: { hasNextEpisode: true },
+          },
+    )
+    const seeks = () => view.emitted(desktop ? 'seek-to' : 'seek')
+    const toggles = () => view.emitted(desktop ? 'toggle-pause' : 'toggle-play')
+    const next = () => view.emitted(desktop ? 'next' : 'next-episode')
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(view.classes()).toContain('controls-hidden')
+    await press(0)
+    expect(toggles()).toHaveLength(1)
+    expect(view.classes()).not.toContain('controls-hidden')
+    expect(couch.hints.value.keys).toContainEqual(['RT', 'player.nextEpisode'])
+    expect(couch.hints.value.keys.some(([key]) => key.includes('LT'))).toBe(false)
+    await press(15)
+    await press(5)
+    expect(seeks()).toBeUndefined()
+    expect(view.get('.thumbnail').text()).toContain('2:30')
+    expect(couch.hints.value.keys).toContainEqual(['B', 'common.cancel'])
+    await press(1)
+    expect(view.find('.thumbnail').exists()).toBe(false)
+    expect(view.emitted('close')).toBeUndefined()
+    expect(view.emitted('back')).toBeUndefined()
+    await press(14)
+    await press(14)
+    expect(seeks()).toBeUndefined()
+    await press(0)
+    expect(seeks()).toEqual([[60]])
+    expect(toggles()).toHaveLength(1)
+    await press(2)
+    expect(view.get('[data-test="player-track-menu"]').attributes('aria-expanded')).toBe('true')
+    await press(7)
+    expect(next()).toBeUndefined()
+    await press(1)
+    await press(3)
+    expect(view.get('.chapter-list').text()).toContain('1:00')
+    await press(1)
+    expect(view.find('.chapter-list').exists()).toBe(false)
+    await press(6)
+    expect(view.emitted(desktop ? 'previous' : 'previous-episode')).toBeUndefined()
+    const popup = document.body.appendChild(document.createElement('div'))
+    popup.className = 'q-menu'
+    popup.getClientRects = () => [{ width: 100, height: 100 }]
+    try {
+      await press(7)
+      await press(0)
+      expect(next()).toBeUndefined()
+      expect(toggles()).toHaveLength(1)
+    } finally {
+      popup.remove()
+    }
+    await press(7, 900)
+    expect(next()).toHaveLength(1)
+    await view.setProps(
+      desktop
+        ? { playlist: true, hasPrevious: true }
+        : { navigationState: { playlist: true, hasPreviousEpisode: true, hasNextEpisode: true } },
+    )
+    await press(6, 750)
+    expect(view.emitted(desktop ? 'previous' : 'previous-episode')).toHaveLength(1)
+    expect(couch.hints.value.keys).toContainEqual(['LT', 'player.previousItem'])
+    expect(couch.hints.value.keys).toContainEqual(['RT', 'player.nextItem'])
+    expect(view.find('[aria-label="player.nextItem"]').exists()).toBe(true)
+    await press(15)
+    expect(view.get('.thumbnail').text()).toContain('1:30')
+    browser.mockReturnValue([])
+    sdl.mockResolvedValue([])
+    await vi.advanceTimersByTimeAsync(150)
+    expect(view.find('.thumbnail').exists()).toBe(false)
+    expect(couch.hints.value).toBeNull()
+    expect(seeks()).toEqual([[60]])
+    expect(desktop ? sdl : browser).toHaveBeenCalled()
+    expect(desktop ? browser : sdl).not.toHaveBeenCalled()
+  } finally {
+    reader.unmount()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  }
+})

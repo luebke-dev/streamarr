@@ -174,7 +174,7 @@ export default defineConfig((ctx) => {
       // directives: [],
 
       // Quasar plugins
-      plugins: ['Dialog', 'Notify'],
+      plugins: ['AppFullscreen', 'Dialog', 'Notify'],
     },
 
     // animations: 'all', // --- includes all animations

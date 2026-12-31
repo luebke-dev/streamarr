@@ -161,7 +161,7 @@ Connect a controller and focus Streamarr. The desktop client uses SDL2 controlle
 | **Y** | Open the on-screen search keyboard. |
 | **Menu** | Open [My Lists](lists.md). |
 
-During a game, the controller belongs to the game, including the Menu button. Use the game toolbar to switch mouse mode.
+For movies and episodes, see [gamepad shortcuts](streaming.md#gamepad-shortcuts). During a game, the controller belongs to the game, including the Menu button. Use the game toolbar to switch mouse mode.
 
 ### Couch mode
 

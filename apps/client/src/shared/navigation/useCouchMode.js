@@ -50,6 +50,26 @@ const blocked = () =>
 const emit = (action) =>
   !document.dispatchEvent(new CustomEvent('streamarr-tv', { detail: action, cancelable: true }))
 
+// Shortcut layers reuse this reader. Dialogs, text input and games keep priority.
+let shortcuts = null
+export function useGamepadShortcuts(binding) {
+  onMounted(() => {
+    shortcuts = binding
+    hints.hide()
+  })
+  watch(binding.enabled, () => hints.hide())
+  onBeforeUnmount(() => {
+    if (shortcuts === binding) {
+      shortcuts = null
+      hints.hide()
+    }
+  })
+}
+
+function activeShortcuts() {
+  return shortcuts?.enabled() ? shortcuts : null
+}
+
 function clearFocus() {
   slider.finish()
   current?.removeAttribute?.('data-tv-focus')
@@ -120,9 +140,7 @@ function discover() {
     if (desired || waitingForContent || !selected) {
       const preferred =
         valid.find((item) =>
-          elements
-            .get(item.id)
-            .matches?.('[data-tv-default], .hero-btn-primary, [data-test="native-toggle-pause"]'),
+          elements.get(item.id).matches?.('[data-tv-default], .hero-btn-primary'),
         ) ||
         valid.find((item) => elements.get(item.id).matches?.('[data-couch-item]')) ||
         valid.find((item) => elements.get(item.id).closest?.('.q-page-container'))
@@ -155,7 +173,7 @@ function refresh() {
   resizeTimer = setTimeout(() => {
     if (navigating.value && !blocked()) {
       discover()
-      hints.update(current)
+      hints.update(current, activeShortcuts())
     }
   }, 60)
 }
@@ -235,7 +253,7 @@ async function setActive(value) {
   refresh()
 }
 
-async function dispatch(action, steps = 1) {
+async function dispatch(action, gamepad) {
   if (blocked() || !count) return
   const portal = navigationRoot()
   const exit = action === 'escape' || action === 'back'
@@ -250,6 +268,12 @@ async function dispatch(action, steps = 1) {
       keys.querySelector(`[data-tv-action="${action}"]`)?.click()
       return
     }
+  }
+  const binding = gamepad && portal === document && activeShortcuts()
+  if (binding) {
+    clearFocus()
+    navigating.value = false
+    return binding.handle(action)
   }
   if (action !== 'activate' && slider.handle(action, current, portal)) return
   if (action === 'leftBumper' || action === 'rightBumper') {
@@ -288,17 +312,17 @@ async function dispatch(action, steps = 1) {
     if (current?.matches?.('.hero-btn-primary')) return activate()
     return current?.dispatchEvent?.(new CustomEvent('tv-play'))
   }
-  if (directions.includes(action)) return move(action, steps)
+  if (directions.includes(action)) return move(action)
   if (action === 'activate') return activate()
   if (exit) releaseNavigation()
 }
-function queue(action, steps) {
+function queue(action, gamepad = false) {
   const token = generation
   work = work
     .then(async () => {
       if (token !== generation) return
-      await dispatch(action, steps)
-      if (token === generation && !blocked()) hints.update(current)
+      await dispatch(action, gamepad)
+      if (token === generation && !blocked()) hints.update(current, activeShortcuts())
     })
     .catch(() => {})
 }
@@ -331,6 +355,7 @@ function keydown(event) {
 async function poll() {
   if (busy) return
   if (!shell() || blocked() || !document.hasFocus()) {
+    if (!discardInput) activeShortcuts()?.reset()
     hints.hide()
     discardInput = true
     return
@@ -358,13 +383,14 @@ async function poll() {
     if (Boolean(pads.value) !== Boolean(connected.length)) startPolling(connected.length)
     if (pads.value && !connected.length) {
       slider.finish()
+      activeShortcuts()?.reset()
       hints.hide()
     }
     pads.value = connected.length
-    const actions = readPad(connected, performance.now())
+    const actions = readPad(connected, performance.now(), !!activeShortcuts())
     if (!skip && actions.length) {
-      hints.wake()
-      for (const action of actions) queue(action)
+      hints.wake(activeShortcuts() ? 3000 : undefined)
+      for (const action of actions) queue(action, true)
     }
   } finally {
     busy = false

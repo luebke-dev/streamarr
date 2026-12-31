@@ -150,29 +150,32 @@
       :offline="localOnly()"
       :retry="desktopRetry"
       :trickplay="desktopSprites"
-      :next-up="desktopNext"
+      :next-up="nextUp"
       :markers="markers"
       :skip="nativeSkip"
       :qualities="qualityChoices"
       :quality="selectedQuality"
       :transcoding="nativePlayer.summary.value?.is_transcode"
       @change-quality="changeDesktopQuality"
-      @cancel-next="cancelDesktopNext"
+      @cancel-next="cancelNext"
       @skip="seekNativeMarker"
       @property="nativePlayer.setTrackProperty"
       :rate="nativePlayer.state.value.rate || 1"
       :in-party="partyStore.isInParty"
       :show-navigation="showPlaybackNavigation"
+      :playlist="!!playlistId"
       :has-previous="hasPreviousPlaybackItem"
       :has-next="hasNextPlaybackItem"
       @previous="playPreviousPlaybackItem"
       @next="playNextPlaybackItem"
-      @party="openNativeParty"
+      :can-party="canUseParty"
+      @party="openPlayerDialog(false)"
       @speed="nativePlayer.setTrackProperty('speed', $event)"
       :is-paused="nativePlayer.state.value.paused"
       @close="goBack"
       @toggle-pause="onNativeTogglePause"
       @seek="onNativeSeek"
+      :fullscreen="nativePlayer.fullscreen.value"
       @toggle-fullscreen="nativePlayer.toggleFullscreen"
       @restart="restartNativePlayback"
       @select-audio="onSelectAudioTrack"
@@ -224,6 +227,15 @@
       <CustomPlayerControls
         ref="webControls"
         v-show="!mini"
+        :mini="mini"
+        :in-party="partyStore.isInParty"
+        :can-party="canUseParty"
+        @party="openPlayerDialog(false)"
+        :next-up="!partyStore.isInParty ? nextUp : null"
+        :skip-action="activeSkip"
+        @skip="skipToPosition"
+        :offline="localOnly()"
+        @cancel-next="cancelNext"
         :item-guid="uuid"
         :markers="markers"
         :player-state="playerControlState"
@@ -269,7 +281,8 @@
             flat
             round
             dense
-            icon="mdi-picture-in-picture-bottom-right"
+            icon="mdi-arrow-collapse"
+            :title="t('settings.miniVideo')"
             :aria-label="t('settings.miniVideo')"
             @click="emit('minimize')"
           />
@@ -278,18 +291,6 @@
 
       <!-- Report Problem Dialog -->
       <ReportProblemDialog v-model="showReportDialog" :media-uuid="uuid" @submitted="goBack" />
-
-      <!-- Skip Intro/Outro Overlays -->
-      <SkipOverlay
-        :visible="!mini && showSkipIntro"
-        :label="$t('player.skipIntro')"
-        @skip="skipToPosition(activeIntroMarker?.end)"
-      />
-      <SkipOverlay
-        :visible="!mini && creditsTarget != null"
-        :label="$t('player.skipCredits')"
-        @skip="skipToPosition(creditsTarget)"
-      />
 
       <!-- Song Identification Result -->
       <IdentifySongDialog v-model="showSongDialog" :song="identifiedSong" :error="songError" />
@@ -383,7 +384,6 @@ import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
 import * as mediaService from 'src/features/library/mediaService'
 import { getServerUrl } from 'src/platform/authStorage'
-import SkipOverlay from './markers/SkipOverlay.vue'
 import 'video.js/dist/video-js.css'
 
 const VideoPlayer = defineAsyncComponent(() =>
@@ -516,18 +516,17 @@ const {
 const markers = ref(null)
 const playbackPrefs = ref(null) // { skip_intro_mode, skip_outro_mode, skip_credits_mode }
 
-const { activeIntroMarker, showSkipIntro, creditsTarget, skipAction, skipToPosition } =
-  useSkipMarkers({
-    markers,
-    playbackPrefs,
-    transcodeStartPosition,
-    streamPosition,
-    videoDuration,
-    onSkip: (seconds) => {
-      if (usingNativePlayer.value) return seekNativeMarker(seconds)
-      videoPlayerStore.seek(seconds)
-    },
-  })
+const { skipAction, skipToPosition } = useSkipMarkers({
+  markers,
+  playbackPrefs,
+  transcodeStartPosition,
+  streamPosition,
+  videoDuration,
+  onSkip: (seconds) => {
+    if (usingNativePlayer.value) return seekNativeMarker(seconds)
+    videoPlayerStore.seek(seconds)
+  },
+})
 const playerWrapperRef = ref(null)
 
 // Report problem
@@ -733,6 +732,7 @@ const mediaControlState = computed(() => ({
 
 const navigationControlState = computed(() => ({
   showEpisodeControls: showPlaybackNavigation.value,
+  playlist: !!playlistId.value,
   hasPreviousEpisode: hasPreviousPlaybackItem.value,
   hasNextEpisode: hasNextPlaybackItem.value,
   previousEpisodeData: previousPlaybackItemData.value,
@@ -765,6 +765,9 @@ const { prefersOfflinePlayback, localOnly, tryOfflinePlayback, releaseOfflineSou
     offlineStore,
     nativeSurfaceRequested,
   })
+const canUseParty = computed(
+  () => !localOnly() && (authStore.user?.party_join !== false || partyStore.isInParty),
+)
 const usingNativePlayer = computed(
   () => nativeSurfaceRequested.value || status.value === 'native-streaming',
 )
@@ -1124,7 +1127,7 @@ watch(
     if (id) void playbackMetadata(id, true).catch(() => {})
   },
 )
-function cancelDesktopNext() {
+function cancelNext() {
   cancelAdvance.value = true
   discardNext()
 }
@@ -1377,9 +1380,10 @@ watch(
   },
 )
 
+const activeSkip = computed(() => skipAction(t))
 const nativeSkip = computed(() => {
   if (!usingNativePlayer.value || !nativePlayer.state.value.loaded) return null
-  return skipAction(t) ?? ['', 0]
+  return activeSkip.value ?? ['', 0]
 })
 watch(nativeSkip, (action) => {
   if (nativeSurfaceRequested.value && action)
@@ -1889,7 +1893,7 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, trickplayMan
     playNextEpisode: playNextPlaybackItem,
   })
 
-const { desktopSprites, desktopNext } = useNativePlaybackExtras({
+const { desktopSprites, desktopNext: nextUp } = useNativePlaybackExtras({
   trickplayManifest,
   previewSession,
   cancelAdvance,
@@ -2309,11 +2313,15 @@ onUnmounted(() => {
   min-height: inherit;
 }
 
+.play-page:not(.mini-video) .player-wrapper {
+  position: fixed;
+  inset: 0;
+  z-index: 2001;
+}
+
 .player-wrapper {
   position: relative;
   width: 100%;
-  max-width: 100%;
-  height: calc(100vh - 50px);
   overflow: hidden;
   background: #000;
 

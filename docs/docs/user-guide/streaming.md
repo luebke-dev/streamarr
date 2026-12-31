@@ -36,7 +36,7 @@ The embedded Linux desktop player tone-maps HDR to SDR. If a film looks washed o
 
 [![Sintel playing with a gold intro, white chapter ticks and a purple outro on the timeline](../assets/screenshots/previews/player-800.webp)](../assets/screenshots/player.jpg)
 
-In the web player, move the pointer or tap the video to show the controls. The top bar shows the back button, title and estimated end time. Episodes also show the series, season and episode. [Android](android.md) and [desktop](desktop.md#playing-media) use native players with slightly different controls.
+In the browser and the [desktop app](desktop.md#playing-media), move the pointer or tap the video to show the controls. Play, pause and ten-second jumps sit in the center. The header shows the title and clock. Hover over the clock for the estimated end time. Episodes also show the series, season and episode. [Android](android.md) has its own native player.
 
 - Use **Play** or **Pause**, or skip ten seconds in either direction. On a phone, use the hardware volume buttons.
 - Use **Previous Episode** or **Next Episode** to move through a series or playlist. An unavailable direction can appear disabled.
@@ -70,6 +70,23 @@ The **Skip Credits** button covers both outros and closing credits. In [Playback
 ## Next episode & playlists
 
 For episodes, the previous/next buttons walk through the show, and when an episode ends the next one starts automatically. Playing from a playlist works the same way, following the playlist order.
+
+## Gamepad shortcuts
+
+The web and desktop players use the same controller shortcuts at either interface size. Press a button to see a legend for the current screen. The labels below use the Xbox layout.
+
+| Button | During playback |
+| --- | --- |
+| **A** | Play or pause, even when the controls are hidden. |
+| **B** | Cancel a preview, close the current menu or go back. |
+| **X** | Choose audio and subtitles. Move up or down between fields and left or right to change the value. |
+| **Y** | Pick a chapter or a time interval if the video has no chapters. |
+| **LB / RB** | Jump back or forward ten seconds. |
+| **LT / RT** | Go to the previous or next episode or playlist item, when available. Release the trigger before pressing it again. |
+| D-pad or left stick, left or right | Preview a position. Hold to move farther. During preview, **LB / RB** move by one minute. Press **A** to seek or **B** to cancel. |
+| Right stick, up or down | Adjust the volume. |
+| **View** | Toggle fullscreen. |
+| **Menu** | Navigate the on-screen controls. Select with **A** and return to shortcuts with **B**. |
 
 ## Keyboard shortcuts
 

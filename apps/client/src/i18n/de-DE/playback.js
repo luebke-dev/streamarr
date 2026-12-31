@@ -83,6 +83,8 @@ export default {
   // Player Controls
   player: {
     seeking: 'Wird gesucht...',
+    previousItem: 'Vorheriger Titel',
+    nextItem: 'Nächster Titel',
     previousEpisode: 'Vorherige Episode',
     nextEpisode: 'Nächste Episode',
     play: 'Abspielen',

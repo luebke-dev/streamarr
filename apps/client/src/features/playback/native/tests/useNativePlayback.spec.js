@@ -33,6 +33,22 @@ beforeEach(() => {
   invoke.mockReset()
 })
 
+it('tracks fullscreen changes confirmed by the desktop window', async () => {
+  const scope = effectScope()
+  const playback = scope.run(() => useNativePlayback())
+  try {
+    invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    expect(playback.fullscreen.value).toBe(false)
+    await playback.toggleFullscreen()
+    expect(invoke).toHaveBeenCalledWith('player_toggle_fullscreen')
+    expect(playback.fullscreen.value).toBe(true)
+    await playback.toggleFullscreen()
+    expect(playback.fullscreen.value).toBe(false)
+  } finally {
+    scope.stop()
+  }
+})
+
 describe('usesNativePlayback', () => {
   it('never uses native playback outside the desktop app', () => {
     // The web build must keep its existing player; the plan excludes changing it.

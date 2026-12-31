@@ -7,6 +7,7 @@
       round
       dense
       :color="isFavorited ? 'red' : 'white'"
+      :aria-label="$t(isFavorited ? 'common.removeFromFavorites' : 'common.addToFavorites')"
       @click="$emit('toggle-favorite')"
     >
       <q-icon :name="isFavorited ? 'mdi-heart' : 'mdi-heart-outline'" :size="iconSize" />
@@ -22,6 +23,7 @@
       dense
       color="white"
       :loading="identifyingLoading"
+      :aria-label="$t('player.identifySong')"
       @click="$emit('identify-song')"
     >
       <q-icon name="mdi-waveform" :size="iconSize" />
@@ -29,20 +31,35 @@
     </q-btn>
 
     <!-- Report Problem Button -->
-    <q-btn flat round dense color="white" @click="$emit('report-problem')">
+    <q-btn
+      flat
+      round
+      dense
+      color="white"
+      :aria-label="$t('player.reportProblem')"
+      @click="$emit('report-problem')"
+    >
       <q-icon name="mdi-flag" :size="iconSize" />
       <q-tooltip>{{ $t('player.reportProblem') }}</q-tooltip>
     </q-btn>
 
     <!-- Stream Info Button (Admin only) -->
-    <q-btn v-if="isSuperuser" flat round dense color="white" @click="$emit('show-info')">
+    <q-btn
+      v-if="isSuperuser"
+      flat
+      round
+      dense
+      color="white"
+      :aria-label="$t('player.streamInfo')"
+      @click="$emit('show-info')"
+    >
       <q-icon name="mdi-information-outline" :size="iconSize" />
       <q-tooltip>{{ $t('player.streamInfo') }}</q-tooltip>
     </q-btn>
   </template>
 
   <!-- Mobile overflow menu for secondary actions -->
-  <q-btn v-else flat round dense color="white">
+  <q-btn v-else flat round dense color="white" :aria-label="$t('common.actions')">
     <q-icon name="mdi-dots-vertical" :size="iconSize" />
     <q-menu anchor="top right" self="bottom right" :offset="[0, 8]">
       <q-list style="min-width: 220px">

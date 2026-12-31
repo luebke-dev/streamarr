@@ -164,10 +164,18 @@ export function remoteAction(event) {
   )
 }
 
-// Standard Gamepad API. Only directions repeat. Release resets the initial delay.
+// A trigger has to be released before it can switch episodes again. The desktop
+// reader exposes SDL axes, browsers report the value on standard buttons 6/7.
+function trigger(pad, side, held) {
+  const button = pad.buttons[6 + side]
+  const value = pad.triggers?.[side] ?? button?.value ?? Number(button === true || button?.pressed)
+  return value >= (held ? 0.25 : 0.65)
+}
+
+// Only continuous adjustments repeat. Keep button state across focus changes.
 export function padReader() {
   const previous = new Map()
-  return (pads, now) => {
+  return (pads, now, shortcuts = false) => {
     const actions = []
     const live = new Set()
     for (const pad of pads) {
@@ -191,6 +199,11 @@ export function padReader() {
         menu: pressed(9),
         leftBumper: pressed(4),
         rightBumper: pressed(5),
+        leftTrigger: trigger(pad, 0, held.has('leftTrigger')),
+        rightTrigger: trigger(pad, 1, held.has('rightTrigger')),
+        volumeUp: pad.axes[3] < -0.55,
+        volumeDown: pad.axes[3] > 0.55,
+        view: pressed(8),
       }
       for (const [key, down] of Object.entries(inputs)) {
         if (!down) {
@@ -198,8 +211,12 @@ export function padReader() {
           continue
         }
         if (held.has(key) && now < held.get(key)) continue
-        const repeat = ['up', 'down', 'right', 'left'].includes(key)
+        const volume = key === 'volumeUp' || key === 'volumeDown'
+        const repeat = volume || ['up', 'down', 'right', 'left'].includes(key)
         held.set(key, repeat ? now + (held.has(key) ? 120 : 370) : Infinity)
+        if (key === 'leftTrigger' || key === 'rightTrigger') {
+          if (!shortcuts || (inputs.leftTrigger && inputs.rightTrigger)) continue
+        } else if (!shortcuts && (volume || key === 'view')) continue
         actions.push(key)
       }
     }

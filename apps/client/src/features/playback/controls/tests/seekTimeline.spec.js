@@ -63,7 +63,7 @@ it('displays chapters before opening any panel and drops old results across epis
   expect(view.get('.intro').element.style.width).toBe('5%')
   expect(view.get('.outro').element.style.width).toBe('20%')
   expect(view.get('.credits').element.style.width).toBe('10%')
-  expect(view.get('[data-test="native-progress"]').attributes('aria-valuetext')).toContain(
+  expect(view.get('[data-test="player-progress"]').attributes('aria-valuetext')).toContain(
     'markers.types.credits · Paris',
   )
   await view.setProps({ offline: true, markers: null, itemGuid: 'third' })
@@ -101,10 +101,17 @@ it('uses the entire movie timeline for web seeks even after a transcode offset',
   })
   await vi.waitFor(() => expect(view.get('.chapter').element.style.left).toBe('12.5%'))
   expect(view.get('.intro').element.style.left).toBe('5%')
-  const track = view.get('.progress-container')
-  track.element.getBoundingClientRect = () => ({ left: 0, width: 400 })
-  await track.trigger('click', { clientX: 240 })
-  expect(view.emitted('seek')[0]).toEqual([120])
+  const track = view.get('footer [data-test="player-progress"]')
+  expect(track.element.value).toBe('60')
+  await view.get('.transport [data-test="player-forward-10"]').trigger('click')
+  await view.get('.transport [data-test="player-back-10"]').trigger('click')
+  expect(view.emitted('seek')).toEqual([[70], [50]])
+  track.element.value = '120'
+  await track.trigger('input')
+  expect(view.get('.elapsed').text()).toContain('2:00')
+  expect(view.emitted('seek')).toHaveLength(2)
+  await track.trigger('change')
+  expect(view.emitted('seek')).toEqual([[70], [50], [120]])
   view.unmount()
 })
 
@@ -120,7 +127,7 @@ it('shows only the real forward buffer on the full timeline, including after a s
     },
     global: { stubs: { 'q-btn': true }, mocks: { $t: (key) => key } },
   })
-  const slider = view.get('[data-test="native-progress"]').element
+  const slider = view.get('[data-test="player-progress"]').element
   expect(slider.style.getPropertyValue('--buffered')).toBe('65%')
   await view.setProps({ position: 198 })
   expect(slider.style.getPropertyValue('--buffered')).toBe('100%')

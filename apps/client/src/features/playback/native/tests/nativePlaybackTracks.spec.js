@@ -51,7 +51,7 @@ const tracks = {
 describe('NativePlaybackView track selection', () => {
   it("lists mpv's own tracks, not a browser list", async () => {
     const wrapper = await mountView({ tracks })
-    const audio = wrapper.find('[data-test="native-audio-select"]')
+    const audio = wrapper.find('[data-test="player-audio-select"]')
     expect(audio.exists()).toBe(true)
     // Both tracks from the shell's answer.
     expect(audio.findAll('option')).toHaveLength(2)
@@ -63,24 +63,24 @@ describe('NativePlaybackView track selection', () => {
     // Worth surfacing: an external track can vanish when the file is re-encoded,
     // unlike one embedded in the container.
     const wrapper = await mountView({ tracks })
-    expect(wrapper.find('[data-test="native-subtitle-select"]').text()).toContain(
+    expect(wrapper.find('[data-test="player-subtitle-select"]').text()).toContain(
       'playPage.nativePlayback.external',
     )
   })
 
   it('offers an explicit "off" for subtitles', async () => {
     const wrapper = await mountView({ tracks })
-    const options = wrapper.find('[data-test="native-subtitle-select"]').findAll('option')
+    const options = wrapper.find('[data-test="player-subtitle-select"]').findAll('option')
     // One "off" plus the one real track.
     expect(options).toHaveLength(2)
-    expect(options[0].text()).toBe('playPage.nativePlayback.subtitlesOff')
+    expect(options[0].text()).toBe('player.subtitlesOff')
   })
 
   it('shows nothing before a track list has arrived', async () => {
     // `null` means "not read yet"; an empty list would claim the file has no
     // tracks, which is a different statement.
     const wrapper = await mountView({ tracks: null })
-    expect(wrapper.find('[data-test="native-tracks"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="player-tracks"]').exists()).toBe(false)
   })
 
   /**
@@ -100,7 +100,7 @@ describe('NativePlaybackView track selection', () => {
 
   it('reports the selection as a number', async () => {
     const wrapper = await mountView({ tracks })
-    await choose(wrapper, 'native-audio-select', '2')
+    await choose(wrapper, 'player-audio-select', '2')
     expect(wrapper.emitted('select-audio')).toBeTruthy()
     // A number, not the string the DOM carries: the shell expects `aid` as an
     // integer and a string would be a silent type error at the mpv boundary.
@@ -111,13 +111,13 @@ describe('NativePlaybackView track selection', () => {
     // mpv spells off as `no` and "choose for me" as `auto`; passing the wrong one
     // lets mpv re-select what the user just turned off.
     const wrapper = await mountView({ tracks })
-    await choose(wrapper, 'native-subtitle-select', '')
+    await choose(wrapper, 'player-subtitle-select', '')
     expect(wrapper.emitted('select-subtitle')[0]).toEqual([null])
   })
 
   it('reports a subtitle track as a number too', async () => {
     const wrapper = await mountView({ tracks })
-    await choose(wrapper, 'native-subtitle-select', '3')
+    await choose(wrapper, 'player-subtitle-select', '3')
     expect(wrapper.emitted('select-subtitle')[0]).toEqual([3])
   })
 })
@@ -127,7 +127,7 @@ describe('the transport controls', () => {
     // The button must reflect what the shell reports, not what the last click believed — the
     // two differ as soon as a command fails, and then a stateful button would lie.
     const wrapper = await mountView()
-    await wrapper.get('[data-test="native-toggle-pause"]').trigger('click')
+    await wrapper.get('[data-test="player-toggle-pause"]').trigger('click')
 
     expect(wrapper.emitted('toggle-pause')).toHaveLength(1)
   })
@@ -135,8 +135,8 @@ describe('the transport controls', () => {
   it('seeks relatively in both directions', async () => {
     const wrapper = await mountView()
 
-    await wrapper.get('[data-test="native-back-10"]').trigger('click')
-    await wrapper.get('[data-test="native-forward-10"]').trigger('click')
+    await wrapper.get('[data-test="player-back-10"]').trigger('click')
+    await wrapper.get('[data-test="player-forward-10"]').trigger('click')
 
     // The panel shows no position, so an absolute seek would ask the user to guess a number.
     expect(wrapper.emitted('seek')).toEqual([[-10], [10]])
@@ -145,7 +145,7 @@ describe('the transport controls', () => {
   it('offers fullscreen as an event rather than doing it itself', async () => {
     const wrapper = await mountView()
 
-    await wrapper.get('[data-test="native-fullscreen"]').trigger('click')
+    await wrapper.get('[data-test="player-fullscreen"]').trigger('click')
 
     // The page already has a fullscreen handler for the window; a second implementation here
     // would be two ways to do one thing.
@@ -176,7 +176,7 @@ describe('native playback controls', () => {
 describe('NativePlaybackView progress', () => {
   it('previews a drag across position updates and sends one absolute seek on release', async () => {
     const view = await mountView({ position: 75, duration: 3700 })
-    const slider = view.get('[data-test="native-progress"]')
+    const slider = view.get('[data-test="player-progress"]')
     expect(slider.element.value).toBe('75')
     expect(view.text()).toContain('1:15')
     expect(view.text()).toContain('1:01:40')
@@ -209,9 +209,9 @@ describe('desktop player layout', () => {
     const view = await mountView({ desktop: true, tracks, subtitle: 'Episode 1', hasNext: true })
     expect(view.get('header').text()).toContain('Episode 1')
     expect(view.get('header time').text()).toMatch(/\d+:\d+/)
-    expect(view.get('.transport [data-test="native-toggle-pause"]').exists()).toBe(true)
-    expect(view.get('footer [data-test="native-progress"]').exists()).toBe(true)
-    await view.get('[data-test="native-back"]').trigger('click')
+    expect(view.get('.transport [data-test="player-toggle-pause"]').exists()).toBe(true)
+    expect(view.get('footer [data-test="player-progress"]').exists()).toBe(true)
+    await view.get('[data-test="player-back"]').trigger('click')
     expect(view.emitted('close')).toHaveLength(1)
     await view.get('[aria-label="player.nextEpisode"]').trigger('click')
     expect(view.emitted('next')).toHaveLength(1)
@@ -224,7 +224,7 @@ describe('desktop player layout', () => {
     vi.useFakeTimers()
     const view = await mountView({ desktop: true, tracks })
     try {
-      const menu = view.get('[data-test="native-track-menu"]')
+      const menu = view.get('[data-test="player-track-menu"]')
       expect(menu.attributes('aria-expanded')).toBe('false')
       await menu.trigger('click')
       await vi.advanceTimersByTimeAsync(4000)
@@ -234,7 +234,7 @@ describe('desktop player layout', () => {
       expect(menu.attributes('aria-expanded')).toBe('false')
       await view.get('label select').setValue('1.5')
       expect(view.emitted('speed')).toEqual([[1.5]])
-      await view.get('.native-playback__inner').trigger('keydown', { key: 'Escape' })
+      await view.get('.player-controls__inner').trigger('keydown', { key: 'Escape' })
       await vi.advanceTimersByTimeAsync(3100)
       expect(view.classes()).toContain('controls-hidden')
     } finally {
@@ -287,20 +287,24 @@ describe('desktop player interaction', () => {
   it('loads direct previews through the shell once per hovered sheet', async () => {
     const url = '/api/stream/direct/trickplay/sprite_001.webp?token=test'
     const fetchSheet = vi.fn(async () => ({
-      ok: true, blob: async () => new Blob(['frame'], { type: 'image/webp' }),
+      ok: true,
+      blob: async () => new Blob(['frame'], { type: 'image/webp' }),
     }))
     vi.stubGlobal('fetch', fetchSheet)
     const view = await mountView({
-      desktop: true, duration: 100,
+      desktop: true,
+      duration: 100,
       trickplay: { ready: true, viaShell: true, sprites: [{ url }] },
     })
     try {
-      const bar = view.get('[data-test="native-progress"]')
+      const bar = view.get('[data-test="player-progress"]')
       bar.element.getBoundingClientRect = () => ({ left: 0, width: 100 })
-      const hover = x => bar.element.dispatchEvent(new MouseEvent('pointermove', { clientX: x }))
+      const hover = (x) => bar.element.dispatchEvent(new MouseEvent('pointermove', { clientX: x }))
       expect(fetchSheet).not.toHaveBeenCalled()
       hover(50)
-      await vi.waitFor(() => expect(view.get('.thumbnail div').attributes('style')).toContain('data:image/webp'))
+      await vi.waitFor(() =>
+        expect(view.get('.thumbnail div').attributes('style')).toContain('data:image/webp'),
+      )
       expect(fetchSheet).toHaveBeenCalledWith(url, expect.anything())
       hover(70)
       await view.vm.$nextTick()
@@ -325,7 +329,7 @@ describe('desktop player interaction', () => {
     await view.get('[aria-label="player.quality"]').trigger('click')
     await view.findAll('.panel button').at(-1).trigger('click')
     expect(view.emitted('change-quality')).toEqual([[1]])
-    const bar = view.get('[data-test="native-progress"]')
+    const bar = view.get('[data-test="player-progress"]')
     bar.element.getBoundingClientRect = () => ({ left: 0, width: 100 })
     const event = new MouseEvent('pointermove', { clientX: 50 })
     bar.element.dispatchEvent(event)
@@ -367,11 +371,14 @@ describe('episode navigation boundaries', () => {
 })
 
 describe('desktop player extensions', () => {
-  it('handles controller shortcuts and seeks using the chapter list', async () => {
+  it('respects explicit remote play commands and seeks using the chapter list', async () => {
     const view = await mountView({ desktop: true, duration: 1200 })
     const send = (detail) =>
       document.dispatchEvent(new CustomEvent('streamarr-tv', { detail, cancelable: true }))
     try {
+      expect(send('play')).toBe(false)
+      expect(view.emitted('toggle-pause')).toBeUndefined()
+      await view.setProps({ isPaused: true })
       expect(send('play')).toBe(false)
       expect(view.emitted('toggle-pause')).toHaveLength(1)
       send('forward')
@@ -385,6 +392,7 @@ describe('desktop player extensions', () => {
       expect(view.find('.panel select').exists()).toBe(true)
       send('back')
       expect(view.emitted('close')).toBeUndefined()
+      await view.vm.$nextTick()
       send('back')
       expect(view.emitted('close')).toHaveLength(1)
     } finally {

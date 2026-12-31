@@ -19,19 +19,6 @@ function bindings(scope, target) {
     ]
   }
   const main = scope === document ? document.querySelector('.stream-toolbar') : null
-  if (
-    scope === document &&
-    document.querySelector(
-      '.play-page:not(.mini-video) .native-playback, .play-page:not(.mini-video) .player-wrapper',
-    )
-  ) {
-    return [
-      ['A', 'common.select'],
-      ['B', 'couch.back'],
-      ['X', 'couch.togglePlay'],
-      ['LB / RB', 'couch.seek'],
-    ]
-  }
   const action = target?.matches?.('[role="slider"]')
     ? 'couch.adjust'
     : textField(target)
@@ -65,17 +52,25 @@ export function controllerHints() {
     timer = null
     state.value = null
   }
-  function wake() {
+  function wake(delay = 4000) {
     clearTimeout(timer)
-    timer = setTimeout(hide, 4000)
+    timer = setTimeout(hide, delay)
   }
-  function update(current) {
+  function update(current, shortcuts) {
     if (!timer) return
     const scope = navigationRoot()
     const target =
       current?.isConnected && scope.contains(current) ? current : document.activeElement
     const top = target?.getBoundingClientRect?.().bottom > window.innerHeight - 80
-    state.value = { top, keys: bindings(scope, target) }
+    const player = scope === document && shortcuts?.target()
+    state.value = {
+      top,
+      get keys() {
+        return player ? shortcuts.legend() : bindings(scope, target)
+      },
+      player: Boolean(player),
+      target: player || document.fullscreenElement || document.body,
+    }
   }
   return { state, wake, update, hide }
 }

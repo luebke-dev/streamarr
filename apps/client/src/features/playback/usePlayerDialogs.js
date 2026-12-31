@@ -36,7 +36,8 @@ export function usePlayerDialogs({
     nativeDialog?.hide()
   })
   async function openPlayerDialog(transfer) {
-    if (status.value !== 'native-streaming') return
+    if (status.value !== 'native-streaming' && (transfer || status.value !== 'streamable')) return
+    if (!transfer && localOnly()) return
     if (transfer && (localOnly() || partyStore.isInParty)) {
       const key = localOnly() ? 'transferOffline' : 'transferParty'
       Notify.create({ message: t('playPage.nativePlayback.' + key) })

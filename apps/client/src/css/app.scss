@@ -73,7 +73,8 @@ body.game-system-pip {
   }
 }
 
-body.streamarr-native-video:has(.native-playback) :is(.q-header, .q-drawer, .q-footer) {
+body.streamarr-native-video:has(.native-playback) :is(.q-header, .q-drawer, .q-footer),
+.main-shell:has(.play-page:not(.mini-video) .player-wrapper) :is(.q-header, .q-footer) {
   visibility: hidden;
 }
 
@@ -139,8 +140,7 @@ body.tv-mode {
     }
     .media-actions .q-btn,
     .carousel-actions .q-btn,
-    .custom-controls-overlay .controls-row .q-btn,
-    .native-playback__transport .q-btn {
+    .player-controls :is(.transport, .tools) .q-btn {
       min-height: 50px;
       min-width: 50px;
     }

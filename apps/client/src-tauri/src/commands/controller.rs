@@ -151,6 +151,11 @@ pub struct Sample {
     index: u32,
     buttons: [bool; 16],
     axes: [f64; 4],
+    triggers: [f64; 2],
+}
+
+fn trigger_value(axis: i16) -> f64 {
+    f64::from(axis.max(0)) / f64::from(i16::MAX)
 }
 
 impl Menu {
@@ -194,6 +199,9 @@ impl Menu {
                     index,
                     buttons,
                     axes: AXES.map(|axis| f64::from(pad.axis(axis)) / 32768.),
+                    // SDL reports these as unipolar axes. Keep the game input path separate.
+                    triggers: [Axis::TriggerLeft, Axis::TriggerRight]
+                        .map(|axis| trigger_value(pad.axis(axis))),
                 })
             })
             .collect()
@@ -237,4 +245,12 @@ fn transfer_menu_to_game_and_back() {
     .unwrap();
     couch_pads().unwrap();
     assert!(MENU.with(|m| m.replace(None).is_some()));
+}
+
+#[test]
+fn normalize_menu_triggers() {
+    assert_eq!(trigger_value(i16::MIN), 0.);
+    assert_eq!(trigger_value(0), 0.);
+    assert!((trigger_value(16384) - 0.5).abs() < 0.0001);
+    assert_eq!(trigger_value(i16::MAX), 1.);
 }

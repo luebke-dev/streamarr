@@ -83,6 +83,8 @@ export default {
   // Player Controls
   player: {
     seeking: 'Seeking...',
+    previousItem: 'Previous item',
+    nextItem: 'Next item',
     previousEpisode: 'Previous Episode',
     nextEpisode: 'Next Episode',
     play: 'Play',

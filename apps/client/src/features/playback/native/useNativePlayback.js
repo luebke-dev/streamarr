@@ -387,8 +387,12 @@ export function useNativePlayback({
     return stopping
   }
 
+  // The desktop window owns fullscreen, independently of document.fullscreenElement.
+  const fullscreen = ref(false)
   async function toggleFullscreen() {
-    return requirePlayer().toggleFullscreen?.()
+    const active = await requirePlayer().toggleFullscreen?.()
+    if (typeof active === 'boolean') fullscreen.value = active
+    return active
   }
 
   async function setPaused(paused) {
@@ -486,6 +490,7 @@ export function useNativePlayback({
     open,
     stop,
     setPaused,
+    fullscreen,
     toggleFullscreen,
     seek,
     restartAt,
