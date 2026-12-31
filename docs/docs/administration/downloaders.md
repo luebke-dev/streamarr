@@ -157,6 +157,8 @@ If a Usenet provider temporarily stops responding, the downloader keeps the same
 - Use the pause or resume action on a card to control a single transfer. Pausing a torrent frees its download slot. When you resume it, the client checks the pieces already on disk before requesting missing data.
 - The **Failed** filter includes cancelled jobs. Review the error details before removing entries. The confirmation shows how many jobs will be removed. Clearing the history leaves imported files in the library.
 
+**Download complete. Import unconfirmed.** means the downloader has finished, but Streamarr has no record of a successful import. Check the [import status](#recovering-an-interrupted-import) before requesting the same release again. Streamarr hides pause and resume controls for finished transfers.
+
 ## Restoring indexer access
 
 If an indexer returns HTTP 401 or 403, Streamarr stops automatic submission attempts for that job. Check your API key and account status with the indexer. Repeated requests for the same release can trigger a lock.

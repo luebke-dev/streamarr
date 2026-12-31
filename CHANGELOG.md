@@ -5,6 +5,69 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
+## [2026.12.0-rc.2] - 2026-12-31
+
+RC2 brings the same video controls to Android, desktop and the web. It also
+adjusts transcoding quality to the video and connection, and makes it easier
+to see what happens between pressing Play and importing a file.
+
+### Upgrade notes
+
+- **Server operators** should [back up](docs/docs/administration/maintenance.md#backups)
+  and let games, transcodes and downloads finish. Update the server,
+  Coordinator, downloaders and clients together. RC2 adds no server database
+  migrations over RC1. See the [upgrade guide](docs/docs/administration/updates.md#upgrading-from-rc1).
+- **Check your bitrate limit.** A saved 6 Mbit/s ceiling stays in effect.
+  For [automatic video bitrate](docs/docs/administration/transcoding.md#automatic-video-bitrate),
+  open **Administration → Coordinator → Transcoding defaults** and set
+  **Maximum video bitrate** to **Automatic**. The resolution limit still applies.
+- **Desktop users** on RC1 can use the **Beta / RC** channel. Update a
+  standalone Flatpak with Flatpak. If you are still on Beta 6, follow the
+  [manual upgrade steps](docs/docs/administration/updates.md#upgrading-from-beta-6).
+
+### Added
+
+- The video player shows [gamepad shortcuts](docs/docs/user-guide/streaming.md#gamepad-shortcuts).
+  Press **A** to pause or resume and **LT** or **RT** to switch episodes or
+  playlist items. Android also gets favorites and song identification.
+- The queue and dashboard show progress during verification, repair and
+  extraction. You can pause an individual torrent to free a download slot
+  and resume it later with the pieces already on disk.
+- If an indexer refuses access, automatic retries stop. After restoring
+  access, an admin can [retry the same job](docs/docs/administration/downloaders.md#restoring-indexer-access)
+  without changing its ID or priority.
+- Playback command history records the sending device and control method
+  when available.
+
+### Changed
+
+- Automatic transcoding budgets account for resolution, frame rate, codec
+  and recent transfers from the same server. Video quality stays within
+  server and device limits. The player shows the resolution actually delivered.
+- On-demand video and game launches share a preparation screen. When
+  Streamarr selects a CAM or similar low-quality copy, it asks once per
+  start before downloading or playing the file.
+- Usenet can use multiple connections for a single file, keep verified
+  parts across gaps and start the next transfer while extracting an archive.
+- Interface settings offer English and German. Audio and subtitle language
+  preferences remain independent.
+
+### Fixed
+
+- Seeking and switching audio tracks preserve playback limits. Cropped
+  widescreen sources show their nominal resolution, and track menus stay
+  readable on desktops using a light theme.
+- Remote episode starts and desktop recovery avoid unnecessary repeat
+  downloads. On-demand searches no longer leave the player waiting for a
+  download that could not start.
+- Imports handle split 7z archives, nested paths and extra PAR2 repair
+  copies. Retried jobs avoid duplicate copies and duplicate library entries.
+- The queue distinguishes a completed transfer from a confirmed import
+  and hides pause and resume actions for jobs that have already ended.
+- Favoriting a title waits for release search results before queuing it.
+  Cleanup protects shared files and favorites added after playback. Partial
+  scans preserve new imports.
+
 ## [2026.12.0-rc.1] - 2026-12-30
 
 Streamarr’s first release candidate brings two more Linux packages, a shared

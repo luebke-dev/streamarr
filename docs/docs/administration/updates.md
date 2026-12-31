@@ -47,11 +47,18 @@ The version numbers are examples. Check [published releases](https://github.com/
 
 Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you keep the original version for rollback. Review the new file and preserve the matching overrides, then run `sudo bash streamarr.sh update`.
 
+### Upgrading from RC1
+
+RC2 adds no server database migrations. [Back up](maintenance.md#backups) and let active games, transcodes and downloads finish. Use the same release for the server, Coordinator, downloaders and clients. If you already reindexed the shared Elasticsearch catalog on RC1, you can skip that step.
+
+- **Desktop users** on RC1 can select the **Beta / RC** update channel. Use Flatpak to update a standalone Flatpak installation.
+- **Administrators** can enable [automatic video bitrate](transcoding.md#automatic-video-bitrate) under **Administration → Coordinator → Transcoding defaults**. Set **Maximum video bitrate** to **Automatic** to replace a saved limit such as 6 Mbit/s. The maximum output resolution is a separate setting.
+
 ### Upgrading from Beta 6
 
 RC1 adds no database migrations. Back up your installation and let active games and conversions finish. Update the server, Coordinator and web client together using the files from the same release.
 
-- **Desktop users** need to [install RC1 manually](../user-guide/desktop.md#installation) once. The updater in Beta 6 cannot read a release candidate tag. In RC1, the **Beta / RC** channel accepts both kinds of prerelease. Update standalone Flatpak bundles with Flatpak.
+- **Desktop users** need to [install a release candidate manually](../user-guide/desktop.md#installation) once. The updater in Beta 6 cannot read a release candidate tag. From RC1 onward, the **Beta / RC** channel accepts both kinds of prerelease. Update standalone Flatpak bundles with Flatpak.
 - **Elasticsearch users** should run **Reindex All Media (Elasticsearch)** once under **Administration → Tasks**. RC1 creates a shared catalog for all media types. It leaves the old indices intact. PostgreSQL-only servers need no reindex.
 - **Administrators** should retire any integrations that call the mass operations API. Scheduled mass edits stop running. Their stored rules and history remain in the database. Smart collections and individual metadata edits still work.
 
