@@ -5,13 +5,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
+from streamarr.modules.acquisition.services.release_rules import ready_at
 from streamarr.modules.libraries.types.base import LibraryBase
 from streamarr.modules.libraries.types.games import GameLibraryPlugin
 from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
 from streamarr.modules.libraries.types.quality import parse_quality
 from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
-from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
-from streamarr.modules.acquisition.services.release_rules import ready_at
 from streamarr.shared.dates import publication_time
 
 
@@ -81,12 +81,26 @@ async def test_user_language_cannot_override_allowed_languages(plugin):
         ("remux", "720p", "bluray-720p"),
         ("remux", "4320p", "remux-2160p"),
         ("web", "", "sdtv"),
-        ("", "1080p", "webdl-1080p"),
+        ("", "1080p", "unknown"),
+        ("unclassified", "2160p", "unknown"),
+        ("web-dl", "1080p", "webdl-1080p"),
         ("cam", "1080p", "cam"),
     ],
 )
 def test_video_rungs(source, resolution, expected):
     assert parse_quality({"source": source, "resolution": resolution}).id == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Feature.2026.1080p.NLSubs", "unknown"),
+        ("Feature.2026.1080p.WEB-DL.AAC", "webdl-1080p"),
+        ("Feature.2026.1080p.HDCAM", "cam"),
+    ],
+)
+def test_video_rungs_for_partial_indexer_metadata(title, expected):
+    assert parse_quality({"resolution": "1080p"}, title=title).id == expected
 
 
 @pytest.mark.asyncio

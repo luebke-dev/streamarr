@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+
 
 class QualityKind(StrEnum):
     VIDEO = "video"
@@ -228,6 +230,8 @@ def _info(kind: QualityKind, quality_id: str, revision: int = 0) -> QualityInfo:
 def _parse_video(metadata: dict[str, Any], title: str) -> QualityInfo:
     rev = _revision(metadata, title)
     source = str(metadata.get("source") or "").lower().strip()
+    if not source and title:
+        source = ReleaseParser.extract_source(title) or ""
     resolution = str(
         metadata.get("resolution") or metadata.get("quality") or ""
     ).lower().strip()
@@ -252,10 +256,12 @@ def _video_rung(source: str, resolution: str, is_remux: bool) -> str:
     if (is_remux or source == "remux") and resolution != "720p":
         return f"remux-{resolution}"
 
-    prefix = _VIDEO_SOURCE_TO_PREFIX.get(source, "webdl")
-    rung = f"{prefix}-{resolution}"
+    # Resolution alone is not evidence that a release is a WEB-DL.
+    prefix = _VIDEO_SOURCE_TO_PREFIX.get(source)
+    if prefix is None:
+        return "unknown"
     # A 720p remux has no dedicated rung.
-    return rung if rung in _RANK_BY_ID[QualityKind.VIDEO] else f"bluray-{resolution}"
+    return f"bluray-{resolution}" if prefix == "remux" else f"{prefix}-{resolution}"
 
 
 def _parse_audio(metadata: dict[str, Any], title: str) -> QualityInfo:

@@ -258,6 +258,10 @@ class QualityProfileService:
                     md["source"] = src
                     md["is_remux"] = src == "remux"
                     break
+            # Keep the existing comparison baseline for a measured local file.
+            # Unknown indexer releases must never inherit this approximation.
+            if h > 0:
+                md.setdefault("source", "web-dl")
         return parse_quality(md, media_type=media_type, title="")
 
     # ----- profile ranking ---------------------------------------------- #
