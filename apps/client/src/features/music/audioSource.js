@@ -7,7 +7,11 @@ import {
   getAudioFileUrl,
   getPlaylistUrl,
 } from 'src/features/playback/usePlay'
-import { readDownloadPhase, readDownloadProgress } from 'src/features/downloads/downloadPhase'
+import {
+  afterSearch,
+  readDownloadPhase,
+  readDownloadProgress,
+} from 'src/features/downloads/downloadPhase'
 import { logger } from 'src/shared/utils/logger'
 import { playerTrack } from './musicTracks'
 
@@ -22,12 +26,8 @@ export async function resolveAudioUrl(player, track, loadId, prefetch) {
     if (url || loadId !== player._loadId || track.deviceOnly) return url
   }
   if (track.needsTitle) {
-    const { getMediaItem } = await import('src/features/library/mediaApi')
-    const item = await getMediaItem(track.guid, {
-      load_files: false,
-      load_releases: false,
-      load_external_ids: false,
-    })
+    const { getMediaSummary } = await import('src/features/library/mediaApi')
+    const item = await getMediaSummary(track.guid)
     if (loadId !== player._loadId || item?.media_type !== 'SONGS') return null
     Object.assign(track, playerTrack({ ...item, guid: track.guid }), { needsTitle: false })
   }
@@ -57,7 +57,9 @@ export async function resolveAudioUrl(player, track, loadId, prefetch) {
         return null
       }
       if (
-        ['unavailable', 'failed', 'error'].includes(playback.status) ||
+        ['unavailable', 'no-release', 'failed', 'error', 'downloadable'].includes(
+          playback.status,
+        ) ||
         ['failed', 'error', 'cancelled', 'canceled', 'probe_failed'].includes(phase)
       ) {
         player.error = 'unavailable'
@@ -81,11 +83,7 @@ export async function resolveAudioUrl(player, track, loadId, prefetch) {
         throw error
       }
       if (loadId !== player._loadId) return null
-      const readyToAcquire =
-        awaitingRelease &&
-        (state?.status === 'downloadable' ||
-          (state?.status === 'downloading' && readDownloadPhase(state) === 'preparing'))
-      if (readyToAcquire || state?.status === 'available') {
+      if (afterSearch(state, awaitingRelease) || state?.status === 'available') {
         awaitingRelease = false
         playback = await requestPlayback()
         if (loadId !== player._loadId) return null

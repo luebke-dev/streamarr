@@ -13,9 +13,7 @@
  * then pointed past the end, resume sought there, the file ended immediately and
  * the episode looked like it was playing again.
  *
- * Both the Party sync path (usePartySync) and the remote-control receiver
- * (useRemoteControlReceiver) must compute this identically, so the logic lives
- * here to keep them from drifting.
+ * Party sync, progress reporting and remote seeking use the same timeline.
  */
 
 /** A stream whose own duration is within this many seconds of the media duration
@@ -41,8 +39,7 @@ export function timelineOffset(playerDuration, mediaDuration, transcodeStartPosi
   // Unknown durations: keep the historical behaviour rather than inventing one.
   if (!playerDuration || !mediaDuration) return offset
 
-  const coversWholeMedia =
-    playerDuration >= mediaDuration - FULL_TIMELINE_TOLERANCE_SECONDS
+  const coversWholeMedia = playerDuration >= mediaDuration - FULL_TIMELINE_TOLERANCE_SECONDS
   return coversWholeMedia ? 0 : offset
 }
 
@@ -60,7 +57,8 @@ export function timelineOffset(playerDuration, mediaDuration, transcodeStartPosi
 export function realPlayerTime(player, transcodeStartPosition, mediaDuration = 0) {
   const currentTime = player?.currentTime?.() || 0
   const playerDuration = player?.duration?.() || 0
-  const position = currentTime + timelineOffset(playerDuration, mediaDuration, transcodeStartPosition)
+  const position =
+    currentTime + timelineOffset(playerDuration, mediaDuration, transcodeStartPosition)
 
   // Never report a position beyond the media: a wrong value here poisons the
   // resume point of the next playback.

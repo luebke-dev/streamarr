@@ -15,19 +15,28 @@
     />
     <!-- Status screens: loading, downloading, error, no-release -->
     <PlayStatusScreen
-      v-if="loading || status === 'downloading' || status === 'error' || status === 'no-release'"
-      :loading="loading"
+      v-if="
+        loading ||
+        ['downloading', 'error', 'no-release', 'confirm_quality', 'game-platform-select'].includes(
+          status,
+        )
+      "
+      v-bind="preparation"
       :preparing-runner="preparingRunner"
-      :status="status"
       :content-info="contentInfo"
       :content-type="contentType"
-      :download-progress="downloadProgress"
-      :download-phase="downloadPhase"
-      :error-message="errorMessage"
       @back="goBack"
-      @retry="checkContent"
-      @search-releases="searchReleases"
-    />
+      @retry="retryStart"
+      @accept-quality="acceptQuality"
+    >
+      <template v-if="!loading && status === 'game-platform-select'" #default>
+        <GameLaunchOptions
+          v-model="selectedResolution"
+          :platforms="gamePlatforms"
+          @select="onSelectPlatform"
+        />
+      </template>
+    </PlayStatusScreen>
 
     <!-- Book Reader -->
     <BookReader
@@ -40,42 +49,6 @@
       :file-name="bookFileName"
       :media-guid="uuid"
     />
-
-    <div
-      v-else-if="status === 'game-platform-select'"
-      class="game-platform-select column flex-center q-pa-lg"
-    >
-      <div class="game-launch-panel">
-        <h1 class="text-h5 q-my-none">{{ contentInfo?.title || t('common.playGame') }}</h1>
-        <q-select
-          v-if="launchOptions.some((p) => p.can_launch)"
-          v-model="selectedResolution"
-          outlined
-          dark
-          emit-value
-          map-options
-          :label="t('playPage.gameResolution')"
-          :options="launchResolutions"
-        />
-        <div v-if="gamePlatforms.length > 1" class="text-subtitle2">
-          {{ t('playPage.choosePlatform') }}
-        </div>
-        <q-btn
-          v-for="p in launchOptions"
-          :key="p.platform || 'default'"
-          color="primary"
-          :icon="p.downloaded ? 'mdi-play' : 'mdi-download'"
-          no-caps
-          :disable="loading || (p.downloaded && !p.can_launch)"
-          :label="platformLabel(p)"
-          @click="onSelectPlatform(p)"
-        />
-        <p v-if="launchOptions.some((p) => !p.can_launch)" class="text-body2 text-grey-4 q-ma-none">
-          {{ t('playPage.gameDownloadOnly') }}
-        </p>
-        <q-btn flat no-caps icon="mdi-arrow-left" :label="t('common.back')" @click="goBack" />
-      </div>
-    </div>
 
     <!-- The native player shares the game controls and overlays. -->
     <GameStreamView
@@ -295,7 +268,7 @@ import {
 import { logger } from 'src/shared/utils/logger'
 import { realPlayerTime } from 'src/features/playback/progress/playbackPosition'
 import { getTmdbImageUrl } from 'src/shared/composables/useMediaFormatters'
-import { useDownloadPolling } from 'src/features/downloads/useDownloadPolling'
+import { usePlaybackPreparation } from 'src/features/playback/usePlaybackPreparation'
 import { useViewingProgress } from 'src/features/playback/progress/useViewingProgress'
 import {
   useNativePlayback,
@@ -311,7 +284,6 @@ import { getNativePlayer } from 'src/platform/nativePlayer'
 import { offlineItem, describeDownload } from 'src/features/downloads/offlineLibrary'
 import { getPlaybackResume, getPositionHistory } from 'src/features/playback/progress/historyApi'
 import { localContentUrl } from 'src/platform/nativeOffline'
-import { gameResolutionOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 import VideoPlayerOverlay from './controls/VideoPlayerOverlay.vue'
 import { useStreamSwap } from 'src/features/playback/useStreamSwap'
@@ -337,7 +309,7 @@ import { useSongIdentification } from 'src/features/playback/controls/useSongIde
 import { usePlaybackRetry, transportFailure } from 'src/features/playback/usePlaybackRetry'
 import { useSkipMarkers } from 'src/features/playback/markers/useSkipMarkers'
 import { useMediaSession } from 'src/features/playback/useMediaSession'
-import { useRemoteControlReceiver } from 'src/features/remote-control/useRemoteControlReceiver'
+import { controlVideo } from 'src/features/remote-control/videoRemote'
 import { usePartySync } from 'src/features/parties/usePartySync'
 import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
@@ -350,6 +322,9 @@ const VideoPlayer = defineAsyncComponent(() =>
 )
 const BrowserPlaybackAdapter = defineAsyncComponent(
   () => import('src/features/playback/controls/BrowserPlaybackAdapter.vue'),
+)
+const GameLaunchOptions = defineAsyncComponent(
+  () => import('src/features/gaming/sessions/GameLaunchOptions.vue'),
 )
 const GameStreamView = defineAsyncComponent(
   () => import('src/features/gaming/streaming/GameStreamView.vue'),
@@ -611,31 +586,40 @@ function stringRouteQuery(name) {
 }
 
 // Download polling (composable owns interval + ws subscription).
-// onAvailable delegates to the store's startPlayback action (handler
-// registered by this page below) instead of a forward-reference closure.
 const {
-  downloadProgress,
-  downloadPhase,
-  setDownloadState,
-  start: startDownloadPolling,
-  stop: stopDownloadPolling,
-  reset: resetDownloadProgress,
-} = useDownloadPolling({
+  screen: preparation,
+  confirmedQuality,
+  acceptQuality,
+  showQualityWarning,
+  handlePlayAction,
+  startDownloadPolling,
+  reset: resetPreparation,
+} = usePlaybackPreparation({
   uuid,
   status,
   loading,
+  errorMessage,
+  isGame: () => contentType.value === 'game',
   gamePlatform: () => (contentType.value === 'game' ? selectedPlatform.value : null),
-  onUnavailable: () => playbackNavigation.replace('/media/' + uuid.value),
-  // Games relaunch into the emulator once the ROM lands; everything else
-  // resumes video playback. Same download-waiting screen for both.
+  onRequest: () => playbackNavigation.replace('/media/' + uuid.value),
   onAvailable: () => {
     if (contentType.value === 'game') return launchGameStream(selectedPlatform.value)
-    // An import can finish before the one-second double-click guard expires.
-    playbackTimers.clear(playbackGuardTimer)
-    isStartingPlayback.value = false
-    return videoPlayerStore.startPlayback()
+    // An import or a confirmation can beat the double-click guard.
+    releaseStartGuard()
+    return localOnly() ? checkContent() : videoPlayerStore.startPlayback()
   },
 })
+
+function releaseStartGuard() {
+  playbackTimers.clear(playbackGuardTimer)
+  isStartingPlayback.value = false
+}
+
+function retryStart() {
+  releaseStartGuard()
+  resetPreparation()
+  return checkContent()
+}
 
 const {
   hasPreviousEpisode,
@@ -969,35 +953,6 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
     errorMessage.value = String(error?.message || error)
     loading.value = false
     return null
-  }
-}
-
-// Translate a "downloading" play response into UI state and start polling.
-const handleDownloadingResponse = (playResponse) => {
-  status.value = 'downloading'
-  setDownloadState(playResponse)
-  loading.value = false
-  startDownloadPolling()
-}
-
-// The shell and UI negotiate separately but share the same acquisition states.
-async function handlePlayAction(response) {
-  if (response.status === 'request') {
-    await router.replace('/media/' + uuid.value)
-  } else if (
-    ['searching', 'downloading'].includes(response.status) ||
-    response.availability === 'downloadable'
-  ) {
-    handleDownloadingResponse(response)
-  } else {
-    const missing =
-      response.status === 'no-release' ||
-      response.availability === 'missing' ||
-      response.message?.includes('No releases')
-    status.value = missing ? 'no-release' : 'error'
-    if (response.download_phase === 'probe_failed') errorMessage.value = t('playPage.probeFailed')
-    else if (!missing) errorMessage.value = response.message || t('playPage.failedToStartPlayback')
-    loading.value = false
   }
 }
 
@@ -1465,6 +1420,7 @@ const startPlayback = async (recoveryPosition = null) => {
     registerDeviceCapabilities()
 
     const options = { ...DEFAULT_TRANSCODE_OPTIONS }
+    if (confirmedQuality.value) options.confirmed_quality = confirmedQuality.value
     const routeProfileId = stringRouteQuery('profile_id')
     const routeDeviceGuid = stringRouteQuery('device_guid')
     const routeMediaSourceId = stringRouteQuery('media_source_id')
@@ -1528,6 +1484,7 @@ const startPlayback = async (recoveryPosition = null) => {
       (wantsNative || contentType.value === 'book' || prefersOfflinePlayback()) &&
       (await tryOfflinePlayback(routeMediaSourceId).catch(() => null))
     if (id !== uuid.value || generation !== nativeGeneration) return
+    if (showQualityWarning(offlineResponse?.quality_warning)) return
     if (offlineResponse?.offlineKey) {
       if (await openDownload(offlineResponse)) return
       if (id !== uuid.value || localOnly()) return
@@ -1620,7 +1577,10 @@ const startNativePlayback = async (recoveryPosition, generation) => {
     const requestedId = uuid.value
     await nextReady(requestedId)
     if (requestedId !== uuid.value || generation !== nativeGeneration) return null
-    const result = await nativePlayer.start(requestedId, override ?? null)
+    const result = await nativePlayer.start(requestedId, override ?? null, {
+      confirmedQuality: confirmedQuality.value,
+      mediaSourceId: stringRouteQuery('media_source_id'),
+    })
     if (requestedId !== uuid.value || generation !== nativeGeneration) return null
     if (result?.play_action) {
       await handlePlayAction(result.play_action)
@@ -1661,28 +1621,43 @@ const { setupMediaSession } = useMediaSession({
   getTmdbImageUrl,
 })
 
-const { subscribe: subscribeRemoteControl, unsubscribe: unsubscribeRemoteControl } =
-  useRemoteControlReceiver({
-    wsStore,
-    videoJsPlayer,
-    nativePlayer,
-    async onTrackOptions({ audio_track: audio, subtitle_track: subs }) {
-      if (nativePlayer?.state?.value?.active) {
-        if (Number.isInteger(audio)) await onSelectAudioTrack(audio)
-        if (Number.isInteger(subs)) await onSelectSubtitleTrack(subs < 0 ? null : subs)
-      } else {
-        if (Number.isInteger(audio)) webControls.value?.selectAudioTrack(audio)
-        if (Number.isInteger(subs)) webControls.value?.selectSubtitle(subs)
-      }
+async function applyRemoteTracks({ audio_track: audio, subtitle_track: subs }) {
+  if (nativePlayer.state.value.active) {
+    if (Number.isInteger(audio)) await onSelectAudioTrack(audio)
+    if (Number.isInteger(subs)) await onSelectSubtitleTrack(subs < 0 ? null : subs)
+  } else {
+    if (Number.isInteger(audio)) webControls.value?.selectAudioTrack(audio)
+    if (Number.isInteger(subs)) webControls.value?.selectSubtitle(subs)
+  }
+}
+
+function controlRemoteVideo(command, payload, target) {
+  if (localOnly() || ['game', 'book', 'music'].includes(contentType.value)) return
+  const expected = payload.expected_media_guid
+  if (
+    expected &&
+    (expected !== uuid.value || expected !== wsStore.currentPlayback.value?.mediaGuid)
+  )
+    return
+  return controlVideo(
+    {
+      native: nativePlayer.state.value.active ? nativePlayer : null,
+      web: videoJsPlayer.value,
+      router: playbackNavigation,
+      onTrackOptions: applyRemoteTracks,
+      onNativeVolume: (value) => nativeView.value?.reflectVolume(value),
+      onSeek: (position) => videoPlayerStore.seek(position),
+      next: playNextPlaybackItem,
+      previous: playPreviousPlaybackItem,
+      offset: transcodeStartPosition.value,
+      duration: videoDuration.value || duration.value,
     },
-    onNativeVolume: (value) => nativeView.value?.reflectVolume(value),
-    router: playbackNavigation,
-    remoteControlStore,
-    transcodeStartPosition,
-    onSeek: (position) => videoPlayerStore.seek(position),
-    playNextEpisode: playNextPlaybackItem,
-    playPreviousEpisode: playPreviousPlaybackItem,
-  })
+    command,
+    payload,
+    target,
+  )
+}
+
 // Media3 reports absolute episode time, including the server seek offset.
 const nativePartyPlayer = {
   currentTime: () => nativePlayer.state.value.position,
@@ -1787,7 +1762,6 @@ const { checkContent: checkServerContent } = usePlaybackBootstrap({
   loadSavedTrackPreferences,
   loadViewingHistory,
   startPlayback,
-  resetDownloadProgress,
   startDownloadPolling,
   t,
 })
@@ -1938,29 +1912,13 @@ async function switchVideoToGame(id, current) {
   const latest = currentVideo(id)
   return !!(saved && current() && latest && (confirmed || latest.paused))
 }
-onBeforeUnmount(remoteControlStore.registerGameSwitch(switchVideoToGame))
-
-const launchOptions = computed(() =>
-  gamePlatforms.value.length
-    ? gamePlatforms.value
-    : [{ platform: null, downloaded: true, can_launch: true }],
+onBeforeUnmount(
+  remoteControlStore.registerPlayer({
+    switchGame: switchVideoToGame,
+    control: controlRemoteVideo,
+  }),
 )
-function platformLabel(option) {
-  const action = option.downloaded
-    ? option.can_launch
-      ? 'playPage.play'
-      : 'playPage.gameInstalled'
-    : option.can_launch
-      ? 'playPage.downloadAndPlay'
-      : 'common.download'
-  return [option.label, option.experimental && t('adminRuntimes.experimental'), t(action)]
-    .filter(Boolean)
-    .join(' · ')
-}
 
-const launchResolutions = computed(() =>
-  gameResolutionOptions(t, { desktop: isDesktopApp(), android: isAndroidApp() }),
-)
 async function onSelectPlatform(option) {
   if (loading.value) return
   if (option.downloaded) {
@@ -1985,20 +1943,12 @@ async function onSelectPlatform(option) {
       return playbackNavigation.replace('/media/' + id)
     }
     selectedPlatform.value = option.platform
-    handleDownloadingResponse(response)
+    handlePlayAction(response)
   } catch {
     if (uuid.value === id)
       Notify.create({ type: 'negative', message: t('playPage.gameDownloadFailed') })
   } finally {
     if (uuid.value === id) loading.value = false
-  }
-}
-
-const searchReleases = () => {
-  if (contentType.value === 'episode') {
-    router.push(`/shows/episodes/${uuid.value}/releases`)
-  } else {
-    router.push(`/movies/${uuid.value}/releases`)
   }
 }
 
@@ -2009,7 +1959,7 @@ const resetState = () => {
   videoPlayerStore.reset()
   contentInfo.value = null
   lastPosition.value = 0
-  resetDownloadProgress()
+  resetPreparation()
   releaseOfflineSource()
   savedTrackPreferences.value = null
   videoSources.value = []
@@ -2023,7 +1973,6 @@ const resetState = () => {
 
   // Clear any existing intervals
   stopProgressUpdates()
-  stopDownloadPolling()
 }
 
 // Watch for route changes (e.g., when navigating to next episode)
@@ -2097,6 +2046,9 @@ async function checkContent() {
     contentInfo.value = info
     requestedStartPosition.value = Math.max(0, start ?? resume?.progress_seconds ?? 0)
     const response = await tryOfflinePlayback().catch(() => null)
+    if (playerDisposed || uuid.value !== item.guid || offlineItem(item.guid)?.key !== item.key)
+      return
+    if (showQualityWarning(response?.quality_warning)) return
     if (response && (await openDownload(response))) return
   }
   loading.value = false
@@ -2115,9 +2067,6 @@ onMounted(() => {
 
   // Add beforeunload listener
   window.addEventListener('beforeunload', saveProgressOnUnload)
-
-  // Listen for remote control commands
-  subscribeRemoteControl()
 
   // Regular progress updates
   startProgressUpdates()
@@ -2168,7 +2117,7 @@ onUnmounted(() => {
 
   // Stop download polling — the composable's WS subscription would otherwise
   // survive unmount and resume playback against a torn-down page.
-  stopDownloadPolling()
+  resetPreparation()
 
   // Remove beforeunload listener
   window.removeEventListener('beforeunload', saveProgressOnUnload)
@@ -2178,9 +2127,6 @@ onUnmounted(() => {
     const exit = document.exitFullscreen || document.webkitExitFullscreen
     if (exit) exit.call(document)
   }
-
-  // Remove remote control listener
-  unsubscribeRemoteControl()
 
   // Release the native decoder. On Android the video lives in its own surface, so unmounting
   // the page without this leaves it drawing over whatever comes next — and its last position
@@ -2222,19 +2168,6 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.game-platform-select {
-  min-height: calc(100dvh - 60px);
-}
-.game-launch-panel {
-  display: grid;
-  gap: 16px;
-  width: min(100%, 440px);
-  padding: clamp(16px, 4vw, 32px);
-  background: #141414;
-  border: 1px solid #ffffff20;
-  border-radius: 20px;
-  color: white;
-}
 .play-page.mini-video {
   position: fixed;
   right: 16px;

@@ -16,7 +16,8 @@ import { getCodecCapabilities } from 'src/platform/capabilities'
  * Backend behavior (status field in response):
  *   'ready'       → file is available, play token included → start playback
  *   'downloading' → release was found and download started → poll until 'ready'
- *   'searching'   → no release yet, indexer search started → poll until 'ready'
+ *   'searching'   → wait for candidate discovery and ask once more
+ *   'confirm_quality' → ask the viewer before downloading or opening this edition
  *
  * Automatically detects and sends client codec capabilities to the server.
  *
@@ -33,6 +34,7 @@ import { getCodecCapabilities } from 'src/platform/capabilities'
  * @param {string} options.subtitle_language - Preferred subtitle language (ISO 639-1 code)
  * @param {number} options.start_position - Start position in seconds (for resume)
  * @param {string} options.media_source_id - Media file GUID to play
+ * @param {string} options.confirmed_quality - Source GUID accepted for this start
  * @param {number} options.audio_track - Audio stream index to use
  * @param {number} options.subtitle_stream_index - Subtitle stream index to use
  * @returns {Promise} Play response with token, session_id, duration, etc.
@@ -75,6 +77,7 @@ export async function startPlayback(mediaId, options = {}) {
   if (options.start_position) params.start_position = options.start_position
   if (options.direct_file_seek) params.direct_file_seek = true
   if (options.media_source_id) params.media_source_id = options.media_source_id
+  if (options.confirmed_quality) params.confirmed_quality = options.confirmed_quality
   if (options.audio_track !== undefined && options.audio_track !== null) {
     params.audio_track = options.audio_track
   }

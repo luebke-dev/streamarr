@@ -1,10 +1,11 @@
-import { getMediaItem } from 'src/features/library/mediaApi'
+import { getMediaItem, getMediaSummary } from 'src/features/library/mediaApi'
 import { logger } from 'src/shared/utils/logger'
 
 // Warm the same scoped cache used at startup. Never create a playback token here.
-export function playbackMetadata(id, prepare = false) {
+export function playbackMetadata(id, prepare = false, onPreview) {
   return getMediaItem(id, {
     playback: true,
+    onPreview,
     preparePlayback: prepare,
     load_files: true,
     load_releases: false,
@@ -37,13 +38,18 @@ export function usePlaybackBootstrap({
 }) {
   let pending
 
+  // A remote play command may not carry a video type. Learning that the
+  // selected ID is an episode must not invalidate its own pending start.
+  const playbackKind = () =>
+    ['movie', 'episode'].includes(contentType.value) ? 'video' : contentType.value
+
   async function checkContent() {
     const id = uuid.value
-    if (pending && pending.id === id && pending.type === contentType.value) return
-    const request = { id, type: contentType.value }
+    const type = playbackKind()
+    if (pending && pending.id === id && pending.type === type) return
+    const request = { id, type }
     pending = request
-    const current = () =>
-      pending === request && uuid.value === id && contentType.value === request.type
+    const current = () => pending === request && uuid.value === id && playbackKind() === type
 
     loading.value = true
     errorMessage.value = ''
@@ -60,11 +66,7 @@ export function usePlaybackBootstrap({
         // Load the game's metadata so the shared download-waiting screen can
         // show its poster/title (same PlayStatusScreen movies/episodes use).
         try {
-          const item = await getMediaItem(id, {
-            load_files: false,
-            load_releases: false,
-            load_external_ids: false,
-          })
+          const item = await getMediaSummary(id)
           if (current()) contentInfo.value = item
         } catch (e) {
           logger.debug('Failed to load game metadata for play screen', e)
@@ -112,13 +114,18 @@ export function usePlaybackBootstrap({
         return
       }
 
+      // Show cached artwork as soon as possible. Only the complete response
+      // may start playback, and only while this route still owns the request.
+      const showInfo = (data) => {
+        if (current()) contentInfo.value = data
+        return data
+      }
       const [mediaData] = await Promise.all([
-        playbackMetadata(id),
+        playbackMetadata(id, false, showInfo).then(showInfo),
         loadViewingHistory(),
         loadSavedTrackPreferences?.(),
       ])
       if (!current()) return
-      contentInfo.value = mediaData
       checkEpisodeNavigation()
       checkPlaylistNavigation()
       if (request.type !== 'book') void loadFavoriteStatus()

@@ -64,11 +64,15 @@ export default {
     downloading: 'Inhalt wird heruntergeladen',
     downloadStarted: 'Download gestartet...',
     downloadStatusPreparing: 'Download wird vorbereitet…',
+    indexerDenied: 'Der Indexer hat den Zugriff verweigert.',
+    checkIndexerAccess: 'Ein Server-Admin muss den Zugang prüfen und den Auftrag erneut senden.',
+    downloadRetryingSubmission:
+      'Der Downloader hat den Auftrag noch nicht bestätigt. Streamarr versucht es erneut.',
     downloadStatusQueued: 'Download ist in der Warteschlange…',
     downloadStatusPaused: 'Download pausiert',
-    downloadStatusDownloading: 'Release wird heruntergeladen…',
+    downloadStatusDownloading: 'Herunterladen',
     downloadStatusRetryingRelease: 'Versuche ein anderes Release…',
-    downloadStatusSearching: 'Suche nach weiteren Releases…',
+    downloadStatusSearching: 'Passendes Release wird gesucht…',
     downloadStatusImporting: 'Download abgeschlossen, wird importiert…',
     importing: 'Download abgeschlossen, wird importiert...',
     failedToLoadContent: 'Inhalt konnte nicht geladen werden',
@@ -80,10 +84,16 @@ export default {
     error: 'Fehler beim Laden',
     retry: 'Erneut versuchen',
     goBack: 'Zurück',
-    noRelease: 'Keine Veröffentlichung gefunden',
-    noReleaseDesc:
-      'Für diesen Inhalt wurde keine Veröffentlichung gefunden. Sie können manuell nach Releases suchen.',
-    searchReleases: 'Releases suchen',
+    noRelease: 'Kein passendes Release',
+    noReleaseDesc: 'Für diesen Titel ist derzeit keine passende Fassung verfügbar.',
+    progressUnavailable: 'Der Downloadstatus ist gerade nicht erreichbar.',
+    automaticStart: 'Die Wiedergabe startet automatisch.',
+    automaticGameStart: 'Wenn alles eingerichtet ist, startet das Spiel automatisch.',
+    camWarning: 'Kinoaufnahme (CAM)',
+    qualityBeforeDownload:
+      'Diese Fassung hat voraussichtlich eine schlechte Bild- und Tonqualität.',
+    qualityBeforePlayback: 'Bei dieser Datei können Bild und Ton deutlich schlechter sein.',
+    downloadAnyway: 'Trotzdem laden',
     transcodeFailed:
       'Transkodierung fehlgeschlagen. Der Stream konnte nicht wiederhergestellt werden.',
     transcodeCrashed: 'Transkodierung unerwartet gestoppt. Wiederherstellung wird versucht…',
@@ -92,6 +102,9 @@ export default {
     capacityReached:
       'Server-Transkodierungskapazität erreicht. Bitte versuchen Sie es später erneut.',
     launchingGame: 'Spielsitzung wird gestartet…',
+    runnerSetup: 'Spielumgebung wird vorbereitet',
+    gameConnecting: 'Verbindung zum Spiel wird hergestellt',
+    gameFirstFrame: 'Warten auf das erste Bild',
     preparingRunner:
       'Der Server lädt und prüft die benötigte Software. Das kann beim ersten Start einige Minuten dauern.',
     runnerTimeout: 'Die Vorbereitung dauert länger als erwartet. Bitte versuche den Start erneut.',

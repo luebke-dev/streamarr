@@ -13,10 +13,34 @@ export function readDownloadProgress(value) {
   return Math.min(100, Math.max(0, progress))
 }
 
+// A completed lookup permits one new /play request. Only that request
+// can claim a job after the normal download checks.
+export function afterSearch(state, awaitingRelease) {
+  return (
+    awaitingRelease &&
+    (state?.status === 'downloadable' ||
+      (state?.status === 'downloading' && readDownloadPhase(state) === 'preparing'))
+  )
+}
+
+export const processingIcons = {
+  verifying: 'mdi-file-check-outline',
+  recovering: 'mdi-download-network-outline',
+  repairing: 'mdi-wrench-outline',
+  waiting: 'mdi-timer-sand',
+  extracting: 'mdi-archive-arrow-down-outline',
+  finalizing: 'mdi-folder-move-outline',
+}
+
 export function downloadLabelKey(phase) {
+  if (Object.hasOwn(processingIcons, phase)) return 'adminDownloads.statuses.' + phase
   switch (phase) {
     case 'probing':
       return 'playPage.probingFile'
+    case 'indexer_denied':
+      return 'playPage.indexerDenied'
+    case 'retrying_submission':
+      return 'playPage.downloadRetryingSubmission'
     case 'retrying_release':
     case 'retrying':
     case 'failed':

@@ -8,7 +8,7 @@ import {
   playMusicQueue,
 } from 'src/features/music/musicConnect'
 vi.mock('src/features/library/mediaApi', () => ({
-  getMediaItem: vi.fn(async () => ({ title: 'Selected', media_type: 'SONGS' })),
+  getMediaSummary: vi.fn(async () => ({ title: 'Selected', media_type: 'SONGS' })),
 }))
 vi.mock('src/shared/api/client', () => ({ api: {} }))
 

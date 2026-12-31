@@ -8,6 +8,7 @@ import {
 import { getServerUrl } from 'src/platform/authStorage'
 import { playbackMimeType } from 'src/features/playback/playbackSource'
 import { remoteMusicQueue } from 'src/features/music/musicTracks'
+import { musicPlayOptions } from './playbackCommands'
 
 function absoluteUrl(url) {
   if (!url) return null
@@ -78,15 +79,10 @@ export async function playRemoteMusicQueue(
       seconds,
     })
   }
-  const { ids, index: startIndex, ...music } = queue
-  return remoteControlStore.sendPlayCommand(ids, {
-    ...(Object.keys(music).length && { music }),
-    playCommand: 'play_now',
-    mediaType: 'audio',
-    ...(replaceMediaId ? { replaceMediaId } : {}),
-    startIndex,
-    startPositionSeconds: seconds,
-  })
+  return remoteControlStore.sendPlayCommand(
+    queue.ids,
+    musicPlayOptions(queue, seconds, replaceMediaId),
+  )
 }
 
 /**

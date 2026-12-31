@@ -507,7 +507,7 @@ import GameInstallationStatus from 'src/features/gaming/sessions/GameInstallatio
 import GameSavesButton from 'src/features/gaming/sessions/GameSavesButton.vue'
 import GameVersionSelect from 'src/features/gaming/sessions/GameVersionSelect.vue'
 import { useGameResume } from 'src/features/gaming/sessions/useGameResume'
-import { Dialog, useQuasar } from 'quasar'
+import { useQuasar } from 'quasar'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useDetailMusic } from 'src/features/library/details/useDetailMusic'
 import { openMusicMix } from 'src/features/music/musicPlayback'
@@ -1008,26 +1008,6 @@ export default {
         if (isMusicType.value) {
           await playTrack(undefined, undefined, approved)
           return
-        }
-
-        // Check if only low-quality releases are available and warn the user
-        const hasReleases = releases.value.length > 0
-        const allLowQuality =
-          hasReleases && releases.value.every((r) => r.release_metadata?.is_low_quality === true)
-
-        if (allLowQuality) {
-          const proceed = await new Promise((resolve) => {
-            Dialog.create({
-              title: t('common.lowQualityWarningTitle'),
-              message: t('common.lowQualityWarningMessage'),
-              cancel: true,
-              persistent: true,
-              ok: { label: t('common.playAnyway'), color: 'warning' },
-            })
-              .onOk(() => resolve(true))
-              .onCancel(() => resolve(false))
-          })
-          if (!proceed) return
         }
 
         // Navigate directly to play page - PlayPage handles all states (streaming, downloading, etc.)

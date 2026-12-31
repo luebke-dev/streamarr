@@ -7,6 +7,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Dialog, Notify } from 'quasar'
 import { api } from 'src/shared/api/client'
+import { getMediaAvailability } from 'src/features/library/mediaService'
 import PlayPage from 'src/features/playback/PlayPage.vue'
 
 vi.mock('quasar', async (original) => ({
@@ -17,12 +18,14 @@ vi.mock('quasar', async (original) => ({
 vi.mock('src/features/library/mediaService', async (original) => ({
   ...(await original()),
   getItemSubtitles: async () => [],
+  getMediaAvailability: vi.fn(),
 }))
 const play = vi.hoisted(() => vi.fn())
 vi.mock('src/features/playback/usePlay', async (original) => ({
   ...(await original()),
   startPlayback: play,
   getMediaStreams: async () => ({ streams: [] }),
+  getTrickplayManifest: async () => ({ sprites: [] }),
 }))
 
 const checkContent = vi.hoisted(() => vi.fn())
@@ -143,6 +146,7 @@ it('saves a paused native episode before switching to the requested game on the 
     page.authStore.user = { guid: 'owner' }
     page.loading = false
     page.status = 'native-streaming'
+    page.nativePlayer.fetchTracks = vi.fn().mockResolvedValue([])
     page.nativePlayer.stop = vi.fn().mockResolvedValue({ position: 922 })
     page.nativePlayer.state.value = {
       active: true,
@@ -248,7 +252,8 @@ it('advances at an automatic outro marker before the final 25 seconds', async ()
 })
 
 vi.mock('src/features/downloads/offlineLibrary', () => ({
-  offlineItem: () => ({ key: 'local-key' }),
+  offlineItem: vi.fn(() => ({ key: 'local-key' })),
+  describeDownload: async (item) => item,
   checkDownloads: async () => true,
 }))
 vi.mock('src/platform/nativeOffline', () => ({
@@ -406,11 +411,125 @@ it.each(['searching', 'downloading'])('waits for import during desktop %s', asyn
     })
     await page.startNativePlayback(null, page.nativeGeneration)
     expect(page.status).toBe('downloading')
-    expect(page.downloadPhase).toBe(status)
-    expect(page.downloadProgress).toBe(17)
+    expect(page.preparation.downloadPhase).toBe(status)
+    expect(page.preparation.downloadProgress).toBe(17)
     expect(page.loading).toBe(false)
     expect(page.nativePlayer.start).toHaveBeenCalledOnce()
   } finally {
     view.unmount()
+  }
+})
+
+it.each([{ status: 'downloadable' }, { status: 'downloading', download_phase: 'preparing' }])(
+  'claims the selected episode after its initial search returns $status',
+  async (found) => {
+    vi.useFakeTimers()
+    const { view } = await mountEpisode()
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ data: {} })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    try {
+      play
+        .mockReset()
+        .mockResolvedValueOnce({ status: 'searching', download_phase: 'searching' })
+        .mockResolvedValueOnce({ status: 'downloading', download_phase: 'queued' })
+      getMediaAvailability.mockResolvedValueOnce(found).mockResolvedValue({
+        status: 'downloading',
+        download_phase: 'downloading',
+        download_progress: 8,
+      })
+      await view.vm.startPlayback()
+      expect(view.vm.preparation.downloadPhase).toBe('searching')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(play).toHaveBeenCalledTimes(2)
+      expect(play.mock.calls.map(([id]) => id)).toEqual(['test', 'test'])
+      expect(view.vm.preparation.downloadPhase).toBe('queued')
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(view.vm.preparation.downloadProgress).toBe(8)
+      expect(play).toHaveBeenCalledTimes(2)
+    } finally {
+      view.unmount()
+      play.mockReset()
+      getMediaAvailability.mockReset()
+      get.mockRestore()
+      post.mockRestore()
+      vi.useRealTimers()
+    }
+  },
+)
+
+it('waits for an explicit source confirmation, ignores double clicks and forgets it on navigation', async () => {
+  const { view, router } = await mountEpisode()
+  const page = view.vm
+  const get = vi.spyOn(api, 'get').mockResolvedValue({ data: {} })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+  try {
+    const warning = { kind: 'cam', source_id: 'chosen-release', download: true }
+    play
+      .mockReset()
+      .mockResolvedValueOnce({ status: 'confirm_quality', quality_warning: warning })
+      .mockResolvedValueOnce({ status: 'downloading', download_phase: 'queued' })
+    await page.startPlayback()
+    expect(page.status).toBe('confirm_quality')
+    expect(page.loading).toBe(false)
+    expect(page.preparation.qualityWarning).toEqual(warning)
+    expect(play).toHaveBeenCalledOnce()
+    expect(play.mock.calls[0][1]).not.toHaveProperty('confirmed_quality')
+    await Promise.all([page.acceptQuality(), page.acceptQuality()])
+    expect(play).toHaveBeenCalledTimes(2)
+    expect(play).toHaveBeenLastCalledWith(
+      'test',
+      expect.objectContaining({ confirmed_quality: 'chosen-release' }),
+    )
+    expect(page.status).toBe('downloading')
+    expect(page.preparation.downloadPhase).toBe('queued')
+    page.nativePlayer.start = vi.fn().mockResolvedValue({ play_action: { status: 'no-release' } })
+    await page.startNativePlayback(null, page.nativeGeneration)
+    expect(page.nativePlayer.start.mock.lastCall[2]).toMatchObject({
+      confirmedQuality: 'chosen-release',
+    })
+    await router.replace('/play/next?type=episode')
+    await flushPromises()
+    expect(page.preparation.qualityWarning).toBeNull()
+    await page.startNativePlayback(null, page.nativeGeneration)
+    expect(page.nativePlayer.start.mock.lastCall[2].confirmedQuality).toBeNull()
+  } finally {
+    view.unmount()
+    play.mockReset()
+    get.mockRestore()
+    post.mockRestore()
+  }
+})
+
+it('asks before opening an offline CAM copy without going online on confirmation', async () => {
+  const { localPlaybackUrl } = await import('src/platform/nativeOffline')
+  const { offlineItem } = await import('src/features/downloads/offlineLibrary')
+  const { view, router } = await mountEpisode()
+  const page = view.vm
+  try {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    const route = router.currentRoute.value
+    route.meta.localOnly = true
+    route.query.t = '59'
+    page.offlineStore.fetchManifest = vi.fn()
+    page.nativePlayer.start = vi.fn()
+    page.nativePlayer.stop = vi.fn()
+    play.mockReset()
+    const qualityWarning = { source_id: 'cam-1', kind: 'cam', download: false }
+    offlineItem.mockReturnValue({ guid: 'test', key: 'local-key', type: 'episode', qualityWarning })
+    localPlaybackUrl.mockResolvedValue('file:///offline.mkv')
+    await page.checkContent()
+    expect(page.status).toBe('confirm_quality')
+    expect(page.preparation.qualityWarning).toEqual(qualityWarning)
+    expect(page.nativePlayer.start).not.toHaveBeenCalled()
+    await page.acceptQuality()
+    expect(page.nativePlayer.start).toHaveBeenCalledExactlyOnceWith('test', 59, {
+      offlineKey: 'local-key',
+    })
+    expect(page.offlineStore.fetchManifest).not.toHaveBeenCalled()
+    expect(play).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    offlineItem.mockReset()
+    localPlaybackUrl.mockReset()
   }
 })

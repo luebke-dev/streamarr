@@ -236,11 +236,36 @@ pub fn cancel_preload(state: State<'_, AppState>, item_guid: String) -> bool {
     }
 }
 
+fn append_source_params(
+    path: &mut String,
+    media_source_id: Option<&str>,
+    confirmed_quality: Option<&str>,
+) -> Result<(), String> {
+    for (key, value) in [
+        ("media_source_id", media_source_id),
+        ("confirmed_quality", confirmed_quality),
+    ] {
+        if let Some(value) = value {
+            let id = uuid::Uuid::parse_str(value).map_err(|_| "Ungültige Quell-ID")?;
+            path.push_str(&format!("&{key}={id}"));
+        }
+    }
+    Ok(())
+}
+
 // A successful /play response may describe acquisition, before any mpv session exists.
 fn pending_action(body: &serde_json::Value) -> bool {
     matches!(
         body.get("status").and_then(|v| v.as_str()),
-        Some("searching" | "downloading" | "request" | "error" | "no-release" | "unavailable")
+        Some(
+            "searching"
+                | "downloading"
+                | "request"
+                | "error"
+                | "no-release"
+                | "unavailable"
+                | "confirm_quality"
+        )
     )
 }
 
@@ -260,6 +285,8 @@ pub async fn play_media(
     offline_key: Option<String>,
     preload: Option<bool>,
     local_only: Option<bool>,
+    media_source_id: Option<String>,
+    confirmed_quality: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let preparing = preload.unwrap_or(false);
     let existing_only = local_only.unwrap_or(false);
@@ -337,6 +364,11 @@ pub async fn play_media(
         };
 
     let mut path = play_path(&item_guid, &capabilities);
+    append_source_params(
+        &mut path,
+        media_source_id.as_deref(),
+        confirmed_quality.as_deref(),
+    )?;
     if existing_only {
         path.push_str("&local_only=true");
     }
@@ -373,6 +405,8 @@ pub async fn play_media(
     let cached = if !preparing
         && !game_overlay.unwrap_or(false)
         && quality_height.is_none()
+        && media_source_id.is_none()
+        && confirmed_quality.is_none()
         && requested == 0.
     {
         let mut slot = state.playback().prepared.lock().unwrap();
@@ -453,7 +487,7 @@ pub async fn play_media(
         body
     };
     if pending_action(&body) {
-        if preparing || existing_only || game_overlay.unwrap_or(false) {
+        if preparing || existing_only {
             return Err(body["message"]
                 .as_str()
                 .unwrap_or("Noch nicht verfügbar")
@@ -1735,6 +1769,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edition_and_confirmation_use_distinct_validated_ids() {
+        let file = uuid::Uuid::new_v4().to_string();
+        let release = uuid::Uuid::new_v4().to_string();
+        let mut path = String::new();
+        append_source_params(&mut path, Some(&file), Some(&release)).unwrap();
+        assert_eq!(
+            path,
+            format!("&media_source_id={file}&confirmed_quality={release}")
+        );
+        assert!(append_source_params(&mut path, None, Some("bad&local_only=false")).is_err());
+    }
+
+    #[test]
     fn only_acquisition_actions_bypass_token_validation() {
         for status in [
             "searching",
@@ -1743,6 +1790,7 @@ mod tests {
             "error",
             "no-release",
             "unavailable",
+            "confirm_quality",
         ] {
             assert!(pending_action(&serde_json::json!({"status":status})));
         }

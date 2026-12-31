@@ -1,11 +1,14 @@
 import { expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { playbackMetadata, usePlaybackBootstrap } from 'src/features/playback/usePlaybackBootstrap'
 import { useMediaCastPlayback } from 'src/features/remote-control/useMediaCastPlayback'
 import { getMediaAvailability } from 'src/features/library/mediaService'
-import { getMediaItem } from 'src/features/library/mediaApi'
+import { getMediaItem, getMediaSummary } from 'src/features/library/mediaApi'
 vi.mock('src/features/library/mediaService', () => ({ getMediaAvailability: vi.fn() }))
-vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: vi.fn() }))
+vi.mock('src/features/library/mediaApi', () => ({
+  getMediaItem: vi.fn(),
+  getMediaSummary: vi.fn(),
+}))
 
 it('opens an EPUB from its detail page with the same book route as a reading list', () => {
   const mediaType = ref('BOOKS')
@@ -25,10 +28,11 @@ it('loads resume and track data in parallel and does not wait for favorites', as
   const startPlayback = vi.fn()
   const loadViewingHistory = vi.fn()
   const loadSavedTrackPreferences = vi.fn(() => tracks.promise)
+  const contentInfo = ref()
   const { checkContent } = usePlaybackBootstrap({
     uuid: ref('a'),
     contentType: ref('episode'),
-    contentInfo: ref(),
+    contentInfo,
     videoDuration: ref(),
     status: ref(),
     loading: ref(),
@@ -43,15 +47,20 @@ it('loads resume and track data in parallel and does not wait for favorites', as
   const ready = checkContent()
   expect(loadViewingHistory).toHaveBeenCalledOnce()
   expect(loadSavedTrackPreferences).toHaveBeenCalledOnce()
-  metadata.resolve({ files: [{}] })
+  const { onPreview, ...options } = getMediaItem.mock.calls[0][1]
+  onPreview({ title: 'Cached', poster_path: 'cover.jpg' })
+  expect(contentInfo.value.title).toBe('Cached')
+  expect(startPlayback).not.toHaveBeenCalled()
+  metadata.resolve({ title: 'Fresh', files: [{}] })
   await Promise.resolve()
+  expect(contentInfo.value.title).toBe('Fresh')
   expect(startPlayback).not.toHaveBeenCalled()
   tracks.resolve()
   await ready
   expect(startPlayback).toHaveBeenCalledOnce()
   favorite.resolve()
   await playbackMetadata('b')
-  expect(getMediaItem.mock.calls[1]).toEqual(['b', getMediaItem.mock.calls[0][1]])
+  expect(getMediaItem.mock.calls[1]).toEqual(['b', options])
 })
 
 it.each(['episode', 'book'])(
@@ -85,6 +94,7 @@ it.each(['episode', 'book'])(
     await checkContent()
     uuid.value = 'b'
     await checkContent()
+    getMediaItem.mock.calls[0][1].onPreview({ title: 'Stale' })
     first.reject(new Error('previous request timed out'))
     await stale
     expect(getMediaItem).toHaveBeenCalledTimes(2)
@@ -96,7 +106,7 @@ it.each(['episode', 'book'])(
 )
 
 it.each([true, false])('only prompts for resolution on new games (joining=%s)', async (joining) => {
-  getMediaItem.mockResolvedValueOnce({ title: 'Game' })
+  getMediaSummary.mockResolvedValueOnce({ title: 'Game' })
   const status = ref('idle')
   const loading = ref(false)
   const launchGameStream = vi.fn()
@@ -122,7 +132,7 @@ it.each([true, false])('only prompts for resolution on new games (joining=%s)', 
 })
 
 async function remoteLaunch(platforms, saved, requested) {
-  getMediaItem.mockResolvedValueOnce({ title: 'Installed game' })
+  getMediaSummary.mockResolvedValueOnce({ title: 'Installed game' })
   const status = ref('idle')
   const selectedResolution = ref()
   const launchGameStream = vi.fn()
@@ -222,7 +232,7 @@ it('initiates acquisition once for a downloadable episode without files', async 
 it.each(['searching', 'request', 'unavailable', 'setup_required'])(
   'checks a bare game shortcut and goes back to details for %s instead of starting Steam',
   async (availability) => {
-    getMediaItem.mockResolvedValueOnce({ title: 'Catalog game', media_type: 'GAMES' })
+    getMediaSummary.mockResolvedValueOnce({ title: 'Catalog game', media_type: 'GAMES' })
     getMediaAvailability.mockResolvedValueOnce({ status: availability })
     const replace = vi.fn()
     const launchGameStream = vi.fn()
@@ -240,5 +250,39 @@ it.each(['searching', 'request', 'unavailable', 'setup_required'])(
     await checkContent()
     expect(replace).toHaveBeenCalledWith('/media/id')
     expect(launchGameStream).not.toHaveBeenCalled()
+  },
+)
+
+it.each([true, false])(
+  'keeps a remote video start when metadata identifies an episode (cached=%s)',
+  async (cached) => {
+    const contentInfo = ref()
+    const contentType = computed(() =>
+      contentInfo.value?.media_type === 'EPISODES' ? 'episode' : 'movie',
+    )
+    const startPlayback = vi.fn()
+    const episode = { media_type: 'EPISODES', title: 'Pilot', files: [{}] }
+    getMediaItem.mockReset().mockImplementationOnce(async (_id, { onPreview }) => {
+      if (cached) onPreview({ ...episode, title: 'Cached' })
+      return episode
+    })
+    const { checkContent } = usePlaybackBootstrap({
+      uuid: ref('first'),
+      contentInfo,
+      contentType,
+      status: ref(),
+      loading: ref(),
+      errorMessage: ref(),
+      videoDuration: ref(),
+      loadViewingHistory: vi.fn(),
+      checkEpisodeNavigation: vi.fn(),
+      checkPlaylistNavigation: vi.fn(),
+      loadFavoriteStatus: vi.fn(),
+      startPlayback,
+    })
+    await checkContent()
+    expect(contentType.value).toBe('episode')
+    expect(contentInfo.value.title).toBe('Pilot')
+    expect(startPlayback).toHaveBeenCalledOnce()
   },
 )

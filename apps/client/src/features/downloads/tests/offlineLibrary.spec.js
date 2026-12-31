@@ -12,7 +12,7 @@ vi.mock('src/platform/authStorage', () => ({
   getRefreshToken: () => localStorage.getItem('token'),
   getConfiguredServerUrl: () => localStorage.getItem('server'),
 }))
-const { rememberDownload, checkDownloads, offlineItems } =
+const { rememberDownload, checkDownloads, offlineItems, refreshDownloads } =
   await import('src/features/downloads/offlineLibrary')
 
 function login(sub, exp = Date.now() / 1000 + 300) {
@@ -239,4 +239,27 @@ it('leaves a fresh offline seek intact when the previous sync returns late', asy
     progress_seconds: 14,
     pending: expect.any(String),
   })
+})
+
+it('keeps offline quality hints specific to the saved file and discards private fields', async () => {
+  await checkDownloads()
+  const item = { media_guid: 'id', file_guid: 'saved', media_type: 'MOVIES', status: 'ready' }
+  const warning = { kind: 'cam', source_id: 'chosen', download: false }
+  const remote = { ...item, quality_warning: { ...warning, path: 'secret' } }
+  rememberDownload('id', remote)
+  expect(offlineItems()[0].qualityWarning).toEqual(warning)
+  expect(JSON.stringify(localStorage)).not.toContain('secret')
+  const sync = (entry) =>
+    refreshDownloads(
+      {
+        fetchManifest: async () => ({ device_guid: 'phone', items: [entry] }),
+      },
+      new Map(),
+    )
+  await sync({ ...item, file_guid: 'replacement', quality_warning: null })
+  expect(offlineItems()[0].qualityWarning).toEqual(warning)
+  await sync({ ...item, quality_warning: null })
+  expect(offlineItems()[0].qualityWarning).toBeNull()
+  await sync(remote)
+  expect(offlineItems()[0].qualityWarning).toEqual(warning)
 })

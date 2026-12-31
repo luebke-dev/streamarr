@@ -198,6 +198,24 @@ describe('handoff', () => {
     expect(mocks.post).not.toHaveBeenCalled()
   })
 
+  it('keeps queue options and the exact repeated track during music handoff', async () => {
+    const remote = { sendPlayCommand: vi.fn().mockResolvedValue(true) }
+    const ids = ['a', 'b', 'a']
+    const music = { order: [2, 0, 1], repeat: 'all', radio_seed: 'artist', local_only: true }
+    const queue = { ids, index: 2, ...music }
+    const after = playing('a')
+    after.data.now_playing.position_seconds++
+    mocks.get.mockResolvedValueOnce(playing('b')).mockResolvedValueOnce(after)
+    const result = sendPlayback(remote, device, 'a', 65, new AbortController().signal, queue)
+    await vi.advanceTimersByTimeAsync(750)
+    expect(await result).toBe(true)
+    expect(remote.sendPlayCommand).toHaveBeenCalledExactlyOnceWith(
+      ids,
+      { mediaType: 'audio', startIndex: 2, startPositionSeconds: 65, music },
+      device,
+    )
+  })
+
   it('transfers the live chapter and never pauses a chapter that has changed', async () => {
     const book = (id) => {
       const state = playing('book')

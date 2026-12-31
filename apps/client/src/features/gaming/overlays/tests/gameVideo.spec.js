@@ -209,6 +209,53 @@ it('resumes an episode and releases only the video session on close', async () =
   expect(player.stop).toHaveBeenCalledTimes(1)
 })
 
+it.each([false, true])('waits for CAM confirmation in game PiP (desktop=%s)', async (desktop) => {
+  vi.clearAllMocks()
+  mocks.getContinueWatching.mockResolvedValue([
+    { episode_guid: 'cam-ep', progress_seconds: 42, show_title: 'Series' },
+  ])
+  const action = {
+    status: 'confirm_quality',
+    quality_warning: { kind: 'cam', source_id: 'cam-source', download: false },
+  }
+  player.start = vi.fn().mockResolvedValueOnce({ play_action: action }).mockResolvedValueOnce({})
+  mocks.startPlayback
+    .mockReset()
+    .mockResolvedValueOnce(action)
+    .mockResolvedValueOnce({ session_id: 'pip-id', token: 'tk' })
+  player.setTrackProperty = vi.fn()
+  player.state.value = { active: true, loaded: true, position: 42, duration: 200 }
+  const view = mount(GameVideo, {
+    props: { desktop },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true } },
+  })
+  try {
+    await view.vm.action('picker')
+    await view.get('.q-item').trigger('click')
+    await flushPromises()
+    expect(view.get('.video-preparation [role="alert"]').text()).toContain('playPage.camWarning')
+    expect(player.open).not.toHaveBeenCalled()
+    const request = desktop ? player.start : mocks.startPlayback
+    expect(request).toHaveBeenCalledOnce()
+    await view.vm.navigate('activate')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(2)
+    if (desktop)
+      expect(request).toHaveBeenLastCalledWith('cam-ep', 42, { confirmedQuality: 'cam-source' })
+    else
+      expect(request).toHaveBeenLastCalledWith(
+        'cam-ep',
+        expect.objectContaining({ confirmed_quality: 'cam-source' }),
+      )
+    expect(view.find('.video-preparation').exists()).toBe(false)
+    expect(player.open).toHaveBeenCalledTimes(desktop ? 0 : 1)
+  } finally {
+    view.vm.close()
+    view.unmount()
+    mocks.startPlayback.mockReset()
+  }
+})
+
 it('uses the shell for desktop PiP and routes game-window controls to the same episode', async () => {
   vi.clearAllMocks()
   mocks.getContinueWatching.mockResolvedValue([
@@ -340,6 +387,7 @@ it('links the Android game mixer to media steps without applying the master twic
 
 vi.mock('src/features/library/mediaApi', () => ({
   getMediaItem: mocks.getMediaItem,
+  getMediaSummary: mocks.getMediaItem,
   listMediaItems: async ({ media_type }) => ({
     items: [
       { guid: 'one', title: media_type, description: 'Artist', parent_guid: 'album' },

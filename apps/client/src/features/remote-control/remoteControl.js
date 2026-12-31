@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, nextTick } from 'vue'
 import { useAuthStore } from 'src/shared/session/auth'
 import { logger } from 'src/shared/utils/logger'
+import { playCommandPayload } from './playbackCommands'
 import { api } from 'src/shared/api/client'
 
 export const useRemoteControlStore = defineStore('remoteControl', createRemoteControl)
@@ -18,31 +19,34 @@ export function createRemoteControl() {
   const targetCastStatus = ref(null)
   const targetCastStatusLoading = ref(false)
   const targetCastStatusError = ref(null)
-  const isRemoteControlled = ref(false)
-  const remoteController = ref(null)
 
   // Stores
   const authStore = useAuthStore()
 
-  // Only a live, same-account command can skip the local game picker. Never
-  // persist this in the URL or let a refresh repeat a previous launch.
-  let gameSwitchGuard
-  let switchingGame = false
-  let pendingGame = null
-  function registerGameSwitch(guard) {
-    gameSwitchGuard = guard
+  // The full-size player and the floating player share one command target.
+  // An old component can unmount after its replacement has registered.
+  let player
+  function registerPlayer(controls) {
+    player = controls
     return () => {
-      if (gameSwitchGuard === guard) gameSwitchGuard = undefined
+      if (player === controls) player = undefined
     }
   }
+  function currentPlayer() {
+    return player
+  }
+
+  // A game launch is valid only for the current command, never after a refresh.
+  let switchingGame = false
+  let pendingGame = null
   async function openRemoteGame(router, payload, playerOpen, current) {
     if (switchingGame || !current()) return
-    const guard = gameSwitchGuard
+    const guard = player?.switchGame
     if (playerOpen && !guard) return
     switchingGame = true
     try {
       if (guard && !(await guard(payload.replace_media_id, current))) return
-      if (!current() || guard !== gameSwitchGuard) return
+      if (!current() || guard !== player?.switchGame) return
       const query = { type: 'game' }
       if (payload.session_id) Object.assign(query, { session: payload.session_id, mode: 'join' })
       const target = { path: '/play/' + encodeURIComponent(payload.media_guid), query }
@@ -229,18 +233,7 @@ export function createRemoteControl() {
       }
     }
     if (command === 'play_command') {
-      return {
-        item_ids: payload.item_ids || [],
-        ...(payload.media_type ? { media_type: payload.media_type } : {}),
-        ...(payload.replace_media_id ? { replace_media_id: payload.replace_media_id } : {}),
-        play_command: payload.play_command || 'play_now',
-        start_index: payload.start_index,
-        start_position_seconds: payload.start_position_seconds,
-        media_source_id: payload.media_source_id,
-        audio_stream_index: payload.audio_stream_index,
-        subtitle_stream_index: payload.subtitle_stream_index,
-        from_device_id: fromDeviceId,
-      }
+      return { ...playCommandPayload(payload), from_device_id: fromDeviceId }
     }
     if (command === 'message') {
       return {
@@ -345,7 +338,10 @@ export function createRemoteControl() {
     }
 
     if (isNativeCastTarget(targetDevice.value)) {
-      return sendCastTargetCommand(command, payload)
+      return sendCastTargetCommand(
+        command,
+        command === 'play_command' ? playCommandPayload(payload) : payload,
+      )
     }
 
     return sendDeviceSessionCommand(command, payload)
@@ -362,18 +358,7 @@ export function createRemoteControl() {
   }
 
   function sendPlayCommand(itemIds, options = {}, destination = null) {
-    const payload = {
-      item_ids: itemIds,
-      ...(options.mediaType ? { media_type: options.mediaType } : {}),
-      ...(options.music && { music: options.music }),
-      ...(options.replaceMediaId ? { replace_media_id: options.replaceMediaId } : {}),
-      play_command: options.playCommand || options.play_command || 'play_now',
-      start_index: options.startIndex ?? options.start_index,
-      start_position_seconds: options.startPositionSeconds ?? options.start_position_seconds,
-      media_source_id: options.mediaSourceId || options.media_source_id,
-      audio_stream_index: options.audioStreamIndex ?? options.audio_stream_index,
-      subtitle_stream_index: options.subtitleStreamIndex ?? options.subtitle_stream_index,
-    }
+    const payload = { ...options, item_ids: itemIds }
     // A handoff probes a connected Streamarr player before selecting it as a target.
     return destination
       ? sendDeviceSessionCommand('play_command', payload, destination)
@@ -438,12 +423,6 @@ export function createRemoteControl() {
     return sendRemoteCommand('skip_backward', { seconds })
   }
 
-  // Clear remote controlled state
-  function clearRemoteControlled() {
-    isRemoteControlled.value = false
-    remoteController.value = null
-  }
-
   return {
     // State
     targetDevice,
@@ -453,8 +432,6 @@ export function createRemoteControl() {
     targetCastStatus,
     targetCastStatusLoading,
     targetCastStatusError,
-    isRemoteControlled,
-    remoteController,
 
     // Computed
     isControllingRemote,
@@ -468,7 +445,8 @@ export function createRemoteControl() {
     supportsDisplayMessage,
 
     // Actions
-    registerGameSwitch,
+    registerPlayer,
+    currentPlayer,
     openRemoteGame,
     takeRemoteGame,
     setTargetDevice,
@@ -496,6 +474,5 @@ export function createRemoteControl() {
     sendPreviousCommand,
     sendSkipForwardCommand,
     sendSkipBackwardCommand,
-    clearRemoteControlled,
   }
 }

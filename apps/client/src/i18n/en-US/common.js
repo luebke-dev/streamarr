@@ -126,8 +126,6 @@ export default {
     noDownloadsFound: 'No downloads found',
     startedBy: 'Started by',
     lowQualityWarningTitle: 'Low Quality Warning',
-    lowQualityWarningMessage:
-      'Only CAM, Telesync, or Screener releases are available for this title. The video and audio quality will be significantly reduced.',
     playAnyway: 'Play Anyway',
     // Cast & Crew
     cast: 'Cast',

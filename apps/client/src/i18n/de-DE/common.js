@@ -129,8 +129,6 @@ export default {
     noDownloadsFound: 'Keine Downloads gefunden',
     startedBy: 'Gestartet von',
     lowQualityWarningTitle: 'Schlechte Qualität',
-    lowQualityWarningMessage:
-      'Für diesen Titel sind nur CAM-, Telesync- oder Screener-Releases verfügbar. Die Bild- und Tonqualität wird deutlich eingeschränkt sein.',
     playAnyway: 'Trotzdem abspielen',
     // Cast & Crew
     cast: 'Besetzung',

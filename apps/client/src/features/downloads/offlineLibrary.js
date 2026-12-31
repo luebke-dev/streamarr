@@ -51,6 +51,14 @@ export function offlineItem(guid) {
   return offlineItems().find((item) => item.guid === guid)
 }
 
+// A downloaded edition can outlive the current server copy. Store only its
+// display hint and identifier, never the viewer's acceptance or server paths.
+function fileWarning(entry) {
+  const hint = entry.quality_warning
+  if (!hint?.source_id || !['cam', 'low_quality'].includes(hint.kind)) return null
+  return { source_id: hint.source_id, kind: hint.kind, download: false }
+}
+
 // Reconcile transfers completed after leaving the detail page and offline deletions.
 // A file omitted from a fresh manifest may no longer be played with this account.
 export async function refreshDownloads(store, files) {
@@ -60,8 +68,12 @@ export async function refreshDownloads(store, files) {
   if (scope !== offlineScope() || !manifest.device_guid) return
   const data = read(scope)
   const updates = []
+  const byId = new Map(manifest.items.map((entry) => [entry.media_guid, entry]))
   for (const item of Object.values(data.items || {})) {
-    const remote = manifest.items.find((entry) => entry.media_guid === item.guid)
+    const remote = byId.get(item.guid)
+    if (item.fileGuid && item.fileGuid === remote?.file_guid && 'quality_warning' in remote) {
+      item.qualityWarning = fileWarning(remote)
+    }
     item.blocked = !remote
     if (remote && item.removed) updates.push([item.guid, { status: 'removed' }])
     if (remote && !item.removed && remote.status !== 'ready' && files.has(item.key)) {
@@ -144,7 +156,7 @@ export function rememberDownload(guid, item, automatic = false, userData, track)
     duration: item.duration,
     expires: item.expires_at,
     type,
-    ...(isVideo(type) && { playback }),
+    ...(isVideo(type) && { playback, qualityWarning: fileWarning(item) }),
     ...(type === 'music' && {
       playback,
       artist: track?.artist,

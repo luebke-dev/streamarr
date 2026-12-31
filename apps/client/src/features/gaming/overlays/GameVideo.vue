@@ -30,9 +30,34 @@
     />
   </div>
 
+  <div
+    v-if="pendingVideo"
+    class="video-preparation"
+    @pointerdown.self.stop="dismiss"
+    @keydown.esc.stop="dismiss"
+  >
+    <div class="mini-video" role="dialog" :aria-label="t('playPage.gameVideo')">
+      <PlayStatusScreen
+        v-bind="preparation"
+        :content-info="pendingVideo.item.media_item || pendingVideo.item"
+        :content-type="pendingVideo.item.movie_guid ? 'movie' : 'episode'"
+        @back="dismiss"
+        @retry="resumeVideo"
+        @accept-quality="acceptQuality"
+      />
+      <q-btn
+        class="absolute-top-right"
+        flat
+        round
+        icon="mdi-close"
+        :aria-label="t('common.close')"
+        @click="dismiss"
+      />
+    </div>
+  </div>
   <GameMediaPicker
     ref="picker"
-    v-if="visible"
+    v-else-if="visible"
     :history="items"
     :busy="busy"
     :failed="failed"
@@ -446,8 +471,10 @@ import { otherOnlineDevices } from 'src/shared/devices/onlineDevices'
 import { selectAndroidRemote as lockControls } from 'src/features/remote-control/androidRemoteMedia'
 import { useGameRemote } from 'src/features/gaming/sessions/useGameRemote'
 import GameMediaPicker from 'src/features/gaming/overlays/GameMediaPicker.vue'
+import PlayStatusScreen from 'src/features/playback/PlayStatusScreen.vue'
+import { usePlaybackPreparation } from 'src/features/playback/usePlaybackPreparation'
 import { getMediaImageUrl, formatTime } from 'src/shared/composables/useMediaFormatters'
-import { getMediaItem } from 'src/features/library/mediaApi'
+import { getMediaItem, getMediaSummary } from 'src/features/library/mediaApi'
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { playerTrack } from 'src/features/music/musicTracks'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
@@ -519,11 +546,7 @@ watch(track, async (song, _, onCleanup) => {
   onCleanup(() => {
     active = false
   })
-  const info = await getMediaItem(guid, {
-    load_files: false,
-    load_releases: false,
-    load_external_ids: false,
-  }).catch(() => null)
+  const info = await getMediaSummary(guid).catch(() => null)
   if (active && info?.media_type === 'ALBUMS') album.value = info
 })
 const movie = ref(false)
@@ -801,6 +824,27 @@ const items = ref([])
 let generation = 0
 let current = null
 let startingDesktop = false
+const pendingVideo = shallowRef(null)
+const {
+  screen: preparation,
+  acceptQuality,
+  confirmedQuality,
+  handlePlayAction,
+  reset: resetPreparation,
+} = usePlaybackPreparation({
+  uuid: computed(() => pendingVideo.value?.guid),
+  onAvailable: resumeVideo,
+  onRequest: close,
+})
+
+function resumeVideo() {
+  const pending = pendingVideo.value
+  if (!pending) return
+  pendingVideo.value = null
+  busy.value = false
+  return play(pending.item, pending.paused, { continuing: true })
+}
+
 const recovery = usePlaybackRetry(episode)
 const videoCover = ref(null)
 const seriesGuid = ref(null)
@@ -821,11 +865,7 @@ watch(episode, async (guid, _, onCleanup) => {
     onCleanup(() => {
       active = false
     })
-    const parent = await getMediaItem(media.parent_guid, {
-      load_files: false,
-      load_releases: false,
-      load_external_ids: false,
-    }).catch(() => null)
+    const parent = await getMediaSummary(media.parent_guid).catch(() => null)
     if (!active) return
     show = parent?.media_type === 'SHOWS' ? parent.guid : parent?.parent_guid
   }
@@ -1185,6 +1225,8 @@ function endSession(stream) {
 }
 
 function close(endPosition) {
+  pendingVideo.value = null
+  resetPreparation()
   recovery.cancel()
   cancelTap()
   volumeGesture.value = false
@@ -1232,6 +1274,7 @@ async function toggle() {
 }
 
 function dismiss() {
+  if (pendingVideo.value) return close()
   if (busy.value && current) return
   generation++
   visible.value = busy.value = false
@@ -1306,21 +1349,27 @@ async function chooseMedia(item, queue) {
   return play(item)
 }
 
-async function play(item, paused = false, recovering = false) {
+async function play(item, paused = false, { recovering = false, continuing = false } = {}) {
   if (busy.value) return
   if (!recovering) recovery.cancel()
   busy.value = true
   const id = ++generation
   const guid = item.episode_guid || item.movie_guid
   const playbackId = current?.guid === guid ? current.playbackId : crypto.randomUUID()
+  if (!continuing && current?.guid !== guid) resetPreparation()
+  const wait = (response) => {
+    pendingVideo.value = { guid, item, paused }
+    visible.value = true
+    return handlePlayAction(response)
+  }
   tracks.value = null
   movie.value = Boolean(item.movie_guid)
   try {
-    if (current) {
+    if (!continuing && current) {
       if (guid !== current.guid && !player.state.value.ended) await player.setPaused(true)
       await endSession(current.stream)
       markers.value = null
-    } else {
+    } else if (!continuing) {
       await player.subscribe?.()
       prefs.value = await auth.fetchPlaybackPreferences().catch(() => ({}))
     }
@@ -1328,11 +1377,15 @@ async function play(item, paused = false, recovering = false) {
     if (props.desktop) {
       // The desktop shell negotiates playback, using the active profile and DNS pin.
       // Stop first so the previous monitor cannot end the new episode.
-      if (current) await player.stop()
+      if (current && !continuing) await player.stop()
       if (id !== generation) return
       startingDesktop = true
-      const summary = await player.start(guid, item.progress_seconds ?? 0)
+      const position = item.progress_seconds ?? 0
+      const summary = confirmedQuality.value
+        ? await player.start(guid, position, { confirmedQuality: confirmedQuality.value })
+        : await player.start(guid, position)
       if (id !== generation) return
+      if (summary?.play_action) return wait(summary.play_action)
       current = {
         guid,
         item,
@@ -1352,6 +1405,7 @@ async function play(item, paused = false, recovering = false) {
     }
     const videoHeight = props.browser && sideBySide.value && compatibleGame.value ? 1080 : 480
     const stream = await startPlayback(guid, {
+      ...(confirmedQuality.value && { confirmed_quality: confirmedQuality.value }),
       start_position: item.progress_seconds,
       ...DEFAULT_TRANSCODE_OPTIONS,
       resolution: transcodeResolution(videoHeight),
@@ -1360,6 +1414,7 @@ async function play(item, paused = false, recovering = false) {
       supported_audio_codecs: ['aac'],
     })
     if (id !== generation) return endSession(stream)
+    if (!stream.token && stream.status) return wait(stream)
     if (!stream.token || (!stream.direct_play && !stream.session_id)) {
       endSession(stream)
       return fail()
@@ -1402,7 +1457,7 @@ function retryVideo(item, paused) {
   const id = generation
   busy.value = false
   return recovery.schedule(() => {
-    if (id === generation && current) void play(item, paused, true)
+    if (id === generation && current) void play(item, paused, { recovering: true })
   })
 }
 
@@ -1558,6 +1613,13 @@ watch([episode, track, paused, () => music.value?.isPlaying], () => emit('compan
 })
 const picker = ref(null)
 function navigate(action) {
+  if (pendingVideo.value) {
+    if (action === 'back') return dismiss()
+    if (action !== 'activate') return
+    if (preparation.value.status === 'confirm_quality') return acceptQuality()
+    if (['error', 'no-release'].includes(preparation.value.status)) return resumeVideo()
+    return
+  }
   picker.value?.navigate(action)
 }
 // Keep game companion commands on this player. Never relay to another selected device.
@@ -1573,13 +1635,7 @@ async function remoteCommand({ action: command, item_guid: guid, position, level
     try {
       const prior = await getPlaybackResume(guid)
       if (cancelled()) return
-      const media =
-        prior?.media_item ??
-        (await getMediaItem(guid, {
-          load_files: false,
-          load_releases: false,
-          load_external_ids: false,
-        }))
+      const media = prior?.media_item ?? (await getMediaSummary(guid))
       if (cancelled() || !media || !['EPISODES', 'MOVIES', 'SONGS'].includes(media.media_type))
         return
       const entry = await resumeItem({ ...prior, media_item: media })
@@ -1622,6 +1678,22 @@ defineExpose({
 })
 </script>
 <style scoped>
+.video-preparation {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 28;
+  background: #02071055;
+}
+.video-preparation .mini-video {
+  width: min(460px, 94%);
+  max-height: 92%;
+  border-radius: 18px;
+  overflow: auto;
+  position: relative;
+  color: white;
+}
 .pip-target {
   position: absolute;
   z-index: 1;

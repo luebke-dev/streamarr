@@ -22,6 +22,7 @@ import { boot } from 'quasar/wrappers'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { useAuthStore } from 'src/shared/session/auth'
 import { usePartyStore } from 'src/features/parties/party'
+import { videoPlayRoute } from 'src/features/remote-control/playbackCommands'
 import { useRemoteControlStore } from 'src/features/remote-control/remoteControl'
 import { logger } from 'src/shared/utils/logger'
 import { nativeNotice } from 'src/platform/notifications'
@@ -97,7 +98,7 @@ export default boot(({ router, app }) => {
   if (import.meta.hot) import.meta.hot.dispose(stopMusicSync)
 
   async function handleCommand(data) {
-    const { command, payload, from_device_id, from_user_id } = data
+    const { command, payload = {}, from_user_id } = data
 
     const adminControl =
       data.admin_control === true && ['pause', 'resume', 'message', 'stop'].includes(command)
@@ -138,7 +139,12 @@ export default boot(({ router, app }) => {
       if (!payload.media_guid || !current() || route?.path?.startsWith('/offline/')) return
       if (command === 'receive_playback') {
         if (!playerOpen && payload.source_device_id && (await revealDesktop()) && current())
-          await receivePlayback({ device_id: payload.source_device_id }, router, payload.media_guid)
+          await receivePlayback(
+            { device_id: payload.source_device_id },
+            router,
+            payload.media_guid,
+            () => authStore.user?.guid === from_user_id,
+          )
         return
       }
       const options = gameResolutionValues({ desktop: isDesktopApp(), android: isAndroidApp() })
@@ -184,40 +190,36 @@ export default boot(({ router, app }) => {
       }
       return
     }
-    if (!playerOpen) {
-      if (controlMusic(audio, command, payload)) return
+    const target = videoPlayRoute(command, payload)
+    // A malformed start must never turn into "resume the current item".
+    if (
+      !target &&
+      (command === 'play_command' ||
+        command === 'play_media' ||
+        (command === 'play' && payload.media_guid != null))
+    )
+      return
+    const player = remoteControlStore.currentPlayer()
+    if (player) {
+      try {
+        await player.control(command, payload, target)
+      } catch (error) {
+        logger.warn('[RemoteControl] Player command failed:', error)
+      }
+      return
     }
-    // The player-specific receiver only exists on PlayPage. Remote starts must
-    // also work while the desktop is showing its library or settings.
-    if (command === 'play' || command === 'play_media') {
-      if (typeof payload.media_guid !== 'string' || !payload.media_guid) return
-      if (command === 'play_media' && router.currentRoute?.value?.path?.startsWith('/play/')) return
-      remoteControlStore.isRemoteControlled = true
-      remoteControlStore.remoteController = from_device_id
-      if (!(await revealDesktop())) return
-      router.push({
-        path: `/play/${payload.media_guid}`,
-        query: { type: payload.media_type || 'movie' },
-      })
-    } else if (command === 'play_command') {
-      if (router.currentRoute?.value?.path?.startsWith('/play/')) return
-      const items = Array.isArray(payload.item_ids) ? payload.item_ids : []
-      const index =
-        Number.isInteger(payload.start_index) && payload.start_index >= 0 ? payload.start_index : 0
-      const mediaId = items[index] || items[0]
-      if (typeof mediaId !== 'string' || !mediaId) return
-      const query = { play_command: payload.play_command || 'play_now' }
-      if (payload.media_source_id) query.media_source_id = payload.media_source_id
-      if (payload.start_position_seconds !== undefined)
-        query.t = String(payload.start_position_seconds)
-      if (payload.audio_stream_index !== undefined)
-        query.audio_stream_index = String(payload.audio_stream_index)
-      if (payload.subtitle_stream_index !== undefined)
-        query.subtitle_stream_index = String(payload.subtitle_stream_index)
-      remoteControlStore.isRemoteControlled = true
-      remoteControlStore.remoteController = from_device_id
-      if (!(await revealDesktop())) return
-      router.push({ path: `/play/${mediaId}`, query })
+    if (playerOpen) return
+    if (!target) {
+      controlMusic(audio, command, payload)
+      return
+    }
+    if (
+      (await revealDesktop()) &&
+      authStore.user?.guid === from_user_id &&
+      route === router.currentRoute?.value &&
+      !remoteControlStore.currentPlayer()
+    ) {
+      await router.push(target)
     }
   }
 

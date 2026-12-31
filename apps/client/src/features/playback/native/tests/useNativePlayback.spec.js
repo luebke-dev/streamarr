@@ -430,7 +430,7 @@ it('waits for the old transcode slot before starting a replacement and releases 
   scope.stop()
 })
 
-it.each(['searching', 'downloading', 'request', 'error'])(
+it.each(['searching', 'downloading', 'request', 'error', 'confirm_quality'])(
   'does not start mpv progress for %s',
   async (status) => {
     const scope = effectScope()
@@ -443,3 +443,33 @@ it.each(['searching', 'downloading', 'request', 'error'])(
     scope.stop()
   },
 )
+
+it('keeps the approved source only for restarts of this playback', async () => {
+  const scope = effectScope()
+  try {
+    const playback = scope.run(() => useNativePlayback())
+    invoke.mockImplementation(async (_, { itemGuid }) => ({ item_guid: itemGuid }))
+    const selection = { mediaSourceId: 'file', confirmedQuality: 'release' }
+    await playback.start('episode', 15, selection)
+    expect(invoke).toHaveBeenLastCalledWith('play_media', {
+      itemGuid: 'episode',
+      startOverride: 15,
+      ...selection,
+    })
+    await playback.restartAt(30, 720)
+    expect(invoke).toHaveBeenLastCalledWith('play_media', {
+      itemGuid: 'episode',
+      startOverride: 30,
+      ...selection,
+      qualityHeight: 720,
+      localOnly: true,
+    })
+    await playback.start('episode')
+    expect(invoke).toHaveBeenLastCalledWith('play_media', {
+      itemGuid: 'episode',
+      startOverride: null,
+    })
+  } finally {
+    scope.stop()
+  }
+})

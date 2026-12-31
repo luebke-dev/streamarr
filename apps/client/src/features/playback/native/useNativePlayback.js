@@ -264,6 +264,7 @@ export function useNativePlayback({
    * stream first and call `open()`. See `negotiation` in `src/platform/nativePlayer.js`.
    */
   let qualityHeight = null
+  let selection = {}
   let restarting = false
   let stopping = null
   async function acceptStart(result) {
@@ -281,11 +282,17 @@ export function useNativePlayback({
   async function start(
     itemGuid,
     startOverride = null,
-    { height = null, offlineKey, localOnly = false } = {},
+    { height = null, offlineKey, localOnly = false, mediaSourceId, confirmedQuality } = {},
   ) {
     // A previous episode may still occupy the last server transcode slot.
     if (stopping) await stopping
     qualityHeight = height
+    // Keep an explicit edition and its approval during a seek or resolution
+    // change. Each new playback starts with its own selection.
+    selection = {
+      ...(mediaSourceId && { mediaSourceId }),
+      ...(confirmedQuality && { confirmedQuality }),
+    }
     await subscribe()
     // A failed negotiation has no mpv time-pos yet. Keep the requested
     // timestamp through all retries instead of reporting a return to zero.
@@ -305,6 +312,7 @@ export function useNativePlayback({
             gameOverlay,
             qualityHeight: height,
             localOnly,
+            ...selection,
           })
       if (result?.play_action) {
         state.value = { ...state.value, active: false }
@@ -391,7 +399,7 @@ export function useNativePlayback({
     try {
       if (releaseSession && summary.value?.session_id) await stop()
       // Reconnecting or seeking an existing stream is never an acquisition request.
-      await start(itemGuid, target, { height, localOnly: true })
+      await start(itemGuid, target, { ...selection, height, localOnly: true })
       if (paused) await setPaused(true)
     } finally {
       restarting = false

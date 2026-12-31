@@ -31,14 +31,22 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-function waitingPlayer() {
+function waitingPlayer(phase) {
   const onAvailable = vi.fn()
   const uuid = ref('episode')
+  const onUnavailable = vi.fn()
   const polling = setup(() =>
-    useDownloadPolling({ uuid, status: ref('downloading'), loading: ref(false), onAvailable }),
+    useDownloadPolling({
+      uuid,
+      status: ref('downloading'),
+      loading: ref(false),
+      onAvailable,
+      onUnavailable,
+    }),
   )
+  if (phase) polling.setDownloadState({ download_phase: phase })
   polling.start()
-  return { polling, onAvailable, uuid }
+  return { polling, onAvailable, onUnavailable, uuid }
 }
 
 it('resumes once when a socket event wins against a slow availability request', async () => {
@@ -152,4 +160,82 @@ it('verifies the chosen platform before relaunching after a game import', async 
   expect(polling.downloadProgress.value).toBe(52)
   await notify('media_available', { media_item_id: id })
   expect(onAvailable).toHaveBeenCalledTimes(1)
+})
+
+it('resolves a finished search just once and never repeats a failed job automatically', async () => {
+  const { polling, onAvailable, onUnavailable } = waitingPlayer('searching')
+  getMediaAvailability.mockResolvedValue({ status: 'downloadable' })
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(onAvailable).toHaveBeenCalledOnce()
+  expect(onUnavailable).not.toHaveBeenCalled()
+  polling.setDownloadState({ status: 'downloading' })
+  polling.start()
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(onUnavailable).toHaveBeenCalledExactlyOnceWith({ status: 'downloadable' })
+  expect(onAvailable).toHaveBeenCalledOnce()
+  expect(getMediaAvailability).toHaveBeenCalledTimes(2)
+})
+
+it('shows only metrics for the current phase and stops after a terminal state', async () => {
+  const { polling, onAvailable, onUnavailable } = waitingPlayer('queued')
+  getMediaAvailability
+    .mockResolvedValueOnce({
+      status: 'downloading',
+      download_progress: 91,
+      download_speed_bps: 12345,
+    })
+    .mockResolvedValueOnce({
+      status: 'downloading',
+      download_phase: 'extracting',
+      download_progress: null,
+    })
+    .mockResolvedValueOnce({ status: 'unavailable' })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(polling.downloadSpeed.value).toBe(12345)
+  expect(polling.downloadProgress.value).toBe(91)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(polling.downloadPhase.value).toBe('extracting')
+  expect(polling.downloadProgress.value).toBeNull()
+  expect(polling.downloadSpeed.value).toBeNull()
+  await vi.advanceTimersByTimeAsync(20000)
+  expect(onAvailable).not.toHaveBeenCalled()
+  expect(onUnavailable).toHaveBeenCalledExactlyOnceWith({ status: 'unavailable' })
+  expect(getMediaAvailability).toHaveBeenCalledTimes(3)
+})
+
+it.each([
+  [403, 1],
+  [503, 3],
+])('bounds repeated status errors on HTTP %i', async (status, attempts) => {
+  const { onAvailable, onUnavailable } = waitingPlayer('searching')
+  getMediaAvailability.mockRejectedValue({ response: { status } })
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(getMediaAvailability).toHaveBeenCalledTimes(attempts)
+  expect(onAvailable).not.toHaveBeenCalled()
+  expect(onUnavailable).toHaveBeenCalledExactlyOnceWith({ status: 'error' })
+})
+
+it('does not re-submit a search that unexpectedly returns to searching', async () => {
+  const { polling, onAvailable, onUnavailable } = waitingPlayer('searching')
+  getMediaAvailability.mockResolvedValue({ status: 'downloadable' })
+  onAvailable.mockImplementationOnce(() => {
+    polling.setDownloadState({ status: 'searching' })
+    polling.start()
+  })
+  await vi.advanceTimersByTimeAsync(20000)
+  expect(onAvailable).toHaveBeenCalledOnce()
+  expect(onUnavailable).toHaveBeenCalledOnce()
+  polling.reset()
+  polling.setDownloadState({ status: 'searching' })
+  polling.start()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(onAvailable).toHaveBeenCalledTimes(2)
+})
+
+it('stops waiting if playback after a lookup fails', async () => {
+  const { onAvailable, onUnavailable } = waitingPlayer('searching')
+  getMediaAvailability.mockResolvedValue({ status: 'downloadable' })
+  onAvailable.mockRejectedValueOnce(new Error('play failed'))
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(onUnavailable).toHaveBeenCalledExactlyOnceWith({ status: 'error' })
 })

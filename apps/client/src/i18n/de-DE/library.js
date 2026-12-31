@@ -208,15 +208,6 @@ export default {
     myFavorites: 'Meine Favoriten',
     noFavoritesYet:
       'Noch keine Favoriten. Klicke auf das Herz-Symbol bei Filmen oder Serien, um sie hier hinzuzufügen.',
-
-    // Quality warnings
-    lowQualityWarningTitle: 'Warnung: Niedrige Qualität',
-    lowQualityFileWarning:
-      'Diese Datei ist eine CAM oder Telesync Version mit typischerweise schlechter Video- und Audioqualität. Möchten Sie trotzdem fortfahren?',
-    lowQualityReleasesWarning:
-      'Für diesen Film sind nur CAM oder Telesync Releases verfügbar. Diese haben typischerweise schlechte Video- und Audioqualität. Möchten Sie trotzdem fortfahren?',
-    lowQualityCancel: 'Abbrechen',
-    lowQualityProceed: 'Trotzdem abspielen',
   },
   // Media Detail (unified)
   mediaDetail: {

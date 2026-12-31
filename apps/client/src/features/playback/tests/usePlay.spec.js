@@ -1,5 +1,11 @@
-import { it, expect } from 'vitest'
-import { getPlaylistUrl, getDirectFileUrl, getAudioFileUrl } from 'src/features/playback/usePlay'
+import { it, expect, vi } from 'vitest'
+import { api } from 'src/shared/api/client'
+import {
+  getPlaylistUrl,
+  getDirectFileUrl,
+  getAudioFileUrl,
+  startPlayback,
+} from 'src/features/playback/usePlay'
 
 it('resolves HLS, direct files and music against the live route even after launch', async () => {
   const { linkRoute, setServerUrl, SERVER_URL_KEY } = await import('src/platform/authStorage')
@@ -21,5 +27,19 @@ it('resolves HLS, direct files and music against the live route even after launc
   } finally {
     linkRoute.value = null
     localStorage.removeItem(SERVER_URL_KEY)
+  }
+})
+
+it('sends only an explicitly accepted source to the play endpoint', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { status: 'downloading' } })
+  try {
+    await startPlayback('movie', { confirmed_quality: 'chosen', media_source_id: 'file' })
+    expect(post).toHaveBeenLastCalledWith('/api/play/movie', null, {
+      params: expect.objectContaining({ confirmed_quality: 'chosen', media_source_id: 'file' }),
+    })
+    await startPlayback('movie')
+    expect(post.mock.lastCall[2].params).not.toHaveProperty('confirmed_quality')
+  } finally {
+    post.mockRestore()
   }
 })

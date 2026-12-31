@@ -28,11 +28,17 @@ export function createTauriAdapter(runtime = null) {
     cancelPreload: (itemGuid) => invoke('cancel_preload',{itemGuid}),
     offline: (itemGuid,offlineKey,startOverride) => invoke('play_media',{itemGuid,offlineKey,startOverride}),
     /** Starts one library item. The shell resolves the stream itself. */
-    async start(itemGuid, startOverride = null, { gameOverlay, qualityHeight, localOnly } = {}) {
+    async start(
+      itemGuid,
+      startOverride = null,
+      { gameOverlay, qualityHeight, localOnly, mediaSourceId, confirmedQuality } = {},
+    ) {
       return invoke('play_media', {
         itemGuid,
         startOverride: startOverride ?? null,
         ...(qualityHeight ? { qualityHeight } : {}),
+        ...(mediaSourceId ? { mediaSourceId } : {}),
+        ...(confirmedQuality ? { confirmedQuality } : {}),
         ...(gameOverlay ? { gameOverlay: true } : {}),
         ...(localOnly ? { localOnly: true } : {}),
       })

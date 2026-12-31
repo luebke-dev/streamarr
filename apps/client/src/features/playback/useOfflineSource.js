@@ -46,10 +46,14 @@ export function useOfflineSource({
       const item = offlineItem(id)
       if (!item || !(await checkDownloads()) || !current()) return null
       if (sourceId && item.fileGuid && item.fileGuid !== sourceId) return null
+      let warning = item.qualityWarning
       if (navigator.onLine && !localOnly() && !authStore.serverUnavailable) {
         await offlineStore.fetchManifest({ force: true })
         const entry = offlineStore.findManifestItem(id, { forDownload: true })
         if (!current() || !entry || (sourceId && entry.file_guid !== sourceId)) return null
+        if (item.fileGuid && entry.file_guid === item.fileGuid && 'quality_warning' in entry) {
+          warning = entry.quality_warning
+        }
       }
       const localUrl = await localPlaybackUrl(item.key)
       if (!localUrl || !current() || offlineItem(id)?.key !== item.key) return null
@@ -58,6 +62,7 @@ export function useOfflineSource({
         direct_play: true,
         direct_file_url: localUrl,
         offlineKey: item.key,
+        quality_warning: warning,
         book: item.type === 'book' ? item : null,
         duration: contentInfo.value?.duration || item.duration || 0,
         stream_info: { source: 'offline_file' },
@@ -79,6 +84,7 @@ export function useOfflineSource({
         status: 'ready',
         direct_play: true,
         direct_file_url: offlineEntry.url,
+        quality_warning: item.quality_warning,
         duration: item.duration || contentInfo.value?.duration || 0,
         media_source_id: item.file_guid || null,
         message: 'Ready to play from offline manifest',

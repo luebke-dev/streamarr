@@ -1,5 +1,6 @@
 import { api } from 'src/shared/api/client'
 import { MAX_REMOTE_TRACKS } from 'src/features/music/musicTracks'
+import { musicPlayOptions, musicQueueSettings } from './playbackCommands'
 
 const endpoint = (device) => '/api/devices/by-id/' + encodeURIComponent(device.device_id)
 async function sourceSession(device) {
@@ -49,14 +50,9 @@ export function stopPlayback(device, guid) {
 export async function sendPlayback(remote, device, guid, position, signal, queue = null) {
   const start = Math.max(0, Math.floor(position || 0))
   if (signal.aborted) return false
-  const options = { startPositionSeconds: start }
-  if (queue) {
-    if (queue.ids[queue.index] !== guid || queue.ids.length > MAX_REMOTE_TRACKS) return false
-    const { order, repeat, radio_seed, local_only } = queue
-    const music = { order, repeat, radio_seed, local_only }
-    Object.assign(options, { startIndex: queue.index, mediaType: 'audio' })
-    if (Object.values(music).some(Boolean)) options.music = music
-  }
+  if (queue && (queue.ids[queue.index] !== guid || queue.ids.length > MAX_REMOTE_TRACKS))
+    return false
+  const options = queue ? musicPlayOptions(queue, start) : { startPositionSeconds: start }
   const before = await nowPlaying(device)
   if (signal.aborted) return false
   const sentAt = Date.now()
@@ -109,14 +105,16 @@ export async function receivePlayback(device, router, expectedGuid = null, sameO
       if (transfer !== pending || !sameOwner()) return false
       const ids = data.queue_state?.items?.map((item) => item.media_guid) || []
       const index = data.queue_state?.current_index
-      const { order, repeat_mode, radio_seed, local_only } = data.queue_state || {}
-      const music = { order, repeat: repeat_mode, radio_seed, local_only }
-      const settings = Object.values(music).some(Boolean) ? ['play_now', music] : []
-      const current = () => transfer === pending && sameOwner()
-      ok =
-        ids[index] === guid
-          ? await playMusicQueue(useAudioPlayerStore(), ids, index, start, current, ...settings)
-          : await playMusicQueue(useAudioPlayerStore(), [guid], 0, start, current)
+      const sameQueue = ids[index] === guid
+      ok = await playMusicQueue(
+        useAudioPlayerStore(),
+        sameQueue ? ids : [guid],
+        sameQueue ? index : 0,
+        start,
+        () => transfer === pending && sameOwner(),
+        'play_now',
+        sameQueue ? musicQueueSettings(data.queue_state) : undefined,
+      )
     } else {
       ok = !(await router.push({
         path: '/play/' + guid,

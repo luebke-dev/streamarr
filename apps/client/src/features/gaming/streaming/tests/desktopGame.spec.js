@@ -230,7 +230,7 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
     await flushPromises()
     expect(localGameSession.value).toBe('native')
     expect(view.find('.desktop-panel').exists()).toBe(false)
-    expect(view.find('.loading-container').exists()).toBe(true)
+    expect(view.find('.game-preparation').exists()).toBe(true)
     expect(view.find('.resume-game').exists()).toBe(false)
     expect(view.find('video.stream-video').exists()).toBe(false)
     await view.setProps({
@@ -243,7 +243,7 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
     await flushPromises()
     expect(view.find('.desktop-panel').exists()).toBe(false)
     expect(view.find('.resume-game').exists()).toBe(false)
-    expect(view.find('.loading-container').exists()).toBe(false)
+    expect(view.find('.game-preparation').exists()).toBe(false)
     expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
     const surface = view.get('.stream-video')
     surface.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720 })

@@ -427,7 +427,7 @@ it('keeps the same media player and shows controls across a game outage', async 
   live.value = false
   phase.value = 'reconnecting'
   await flushPromises()
-  expect(view.find('.loading-container').exists()).toBe(false)
+  expect(view.find('.game-preparation').exists()).toBe(false)
   expect(view.get('.stream-toolbar').classes()).toContain('visible')
   expect(view.get('.connection-notice').text()).toContain('playPage.gameReconnecting')
   expect(view.get('.fps').text()).toBe('0 FPS')
@@ -535,7 +535,7 @@ it('asks before cancelling a browser launch and tracks changes to the local sess
     phase.value = 'pending'
     await view.setProps({ sessionId: 'new-id' })
     expect(localGameSession.value).toBe('new-id')
-    await view.get('.loading-container .q-mt-xl').trigger('click')
+    await view.get('.game-preparation .back').trigger('click')
     expect(view.find('.exit-card').exists()).toBe(true)
     expect(view.emitted('back')).toBeUndefined()
     await view.get('.cancel-exit').trigger('click')

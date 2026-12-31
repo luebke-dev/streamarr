@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { nextTick, reactive, ref } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
-const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
-vi.mock('src/features/library/mediaApi', () => ({ getMediaItem: mockMedia.getMediaItem }))
+const mockMedia = vi.hoisted(() => ({ getMediaSummary: vi.fn(), inParty: false }))
+vi.mock('src/features/library/mediaApi', () => ({ getMediaSummary: mockMedia.getMediaSummary }))
 vi.mock('src/shared/devices/registerDevice', () => ({
   registerDeviceCapabilities: vi.fn(),
   resetDeviceCapabilityRegistration: vi.fn(),
@@ -67,14 +67,8 @@ describe('useRemoteControlStore', () => {
       expect(store.targetDevice).toBeNull()
     })
 
-    it('is not remote controlled', () => {
-      const store = useRemoteControlStore()
-      expect(store.isRemoteControlled).toBe(false)
-    })
-
-    it('has no remote controller', () => {
-      const store = useRemoteControlStore()
-      expect(store.remoteController).toBeNull()
+    it('has no player before a playback page registers', () => {
+      expect(useRemoteControlStore().currentPlayer()).toBeUndefined()
     })
   })
 
@@ -377,6 +371,45 @@ describe('useRemoteControlStore', () => {
     })
   })
 
+  it('sends the music queue settings with a handoff without changing targets', async () => {
+    const store = useRemoteControlStore()
+    const music = { order: [1, 0], repeat: 'all', radio_seed: 'seed', local_only: true }
+    await store.sendPlayCommand(
+      ['first', 'second'],
+      { mediaType: 'audio', startIndex: 0, startPositionSeconds: 0, music, ignored: true },
+      { device_id: 'phone' },
+    )
+    expect(api.post).toHaveBeenCalledWith('/api/devices/by-id/phone/playing', {
+      item_ids: ['first', 'second'],
+      media_type: 'audio',
+      music,
+      start_index: 0,
+      start_position_seconds: 0,
+      play_command: 'play_now',
+      from_device_id: 'controller-device',
+    })
+    expect(store.targetDevice).toBeNull()
+  })
+
+  it('keeps zero track indices and only sends music settings for audio', async () => {
+    const store = useRemoteControlStore()
+    store.targetDevice = { device_id: 'pc' }
+    await store.sendPlayCommand(['movie'], {
+      mediaSourceId: 'file',
+      subtitleStreamIndex: 0,
+      audioStreamIndex: 0,
+      music: { repeat: 'one' },
+    })
+    expect(api.post).toHaveBeenCalledWith('/api/devices/by-id/pc/playing', {
+      item_ids: ['movie'],
+      media_source_id: 'file',
+      subtitle_stream_index: 0,
+      audio_stream_index: 0,
+      play_command: 'play_now',
+      from_device_id: 'controller-device',
+    })
+  })
+
   it('does not retarget the next song when a handoff command fails', async () => {
     const store = useRemoteControlStore()
     store.setTargetDevice({ device_id: 'laptop' })
@@ -413,7 +446,11 @@ describe('useRemoteControlStore', () => {
       }
       router.replace = vi.fn()
       const play = vi.spyOn(useAudioPlayerStore(), 'play').mockResolvedValue(undefined)
-      mockMedia.getMediaItem.mockResolvedValue({ media_type: 'SONGS', guid: song, title: 'Track' })
+      mockMedia.getMediaSummary.mockResolvedValue({
+        media_type: 'SONGS',
+        guid: song,
+        title: 'Track',
+      })
       const command = {
         command: 'play_command',
         from_user_id: 'same',
@@ -445,7 +482,7 @@ describe('useRemoteControlStore', () => {
       for (const id of [undefined, 'different']) {
         await handler({ ...command, payload: { ...command.payload, replace_media_id: id } })
       }
-      mockMedia.getMediaItem.mockResolvedValueOnce({ title: 'Wrong', media_type: 'MOVIES' })
+      mockMedia.getMediaSummary.mockResolvedValueOnce({ title: 'Wrong', media_type: 'MOVIES' })
       await handler(command)
       mockMedia.inParty = true
       await handler(command)
@@ -502,7 +539,6 @@ describe('useRemoteControlStore', () => {
 
     it('ignores commands from a different user', async () => {
       mockAuthStore.user = { guid: 'user-abc' }
-      const store = useRemoteControlStore()
       const { router, handler } = registerBootHandler()
 
       await handler({
@@ -512,8 +548,6 @@ describe('useRemoteControlStore', () => {
         from_user_id: 'user-xyz', // different user
       })
 
-      expect(store.isRemoteControlled).toBe(false)
-      expect(store.remoteController).toBeNull()
       expect(router.push).not.toHaveBeenCalled()
     })
 
@@ -522,7 +556,7 @@ describe('useRemoteControlStore', () => {
       const store = useRemoteControlStore()
       const active = Promise.withResolvers()
       const check = vi.fn(() => active.promise)
-      const stop = store.registerGameSwitch(check)
+      const stop = store.registerPlayer({ switchGame: check })
       const command = {
         command: 'play_game',
         from_user_id: 'same',
@@ -573,7 +607,6 @@ describe('useRemoteControlStore', () => {
 
     it('accepts play commands from the same user and navigates to the player', async () => {
       mockAuthStore.user = { guid: 'user-abc' }
-      const store = useRemoteControlStore()
       const { router, handler } = registerBootHandler()
 
       await handler({
@@ -583,8 +616,6 @@ describe('useRemoteControlStore', () => {
         from_user_id: 'user-abc',
       })
 
-      expect(store.isRemoteControlled).toBe(true)
-      expect(store.remoteController).toBe('phone-01')
       expect(router.push).toHaveBeenCalledWith({
         path: '/play/movie-guid',
         query: { type: 'movies' },
@@ -644,6 +675,107 @@ describe('useRemoteControlStore', () => {
       })
     })
 
+    it('sends one start to the floating player and preserves the same route as a library start', async () => {
+      mockAuthStore.user = { guid: 'same' }
+      const { handler, router } = registerBootHandler()
+      router.currentRoute = { value: { path: '/library' } }
+      const store = useRemoteControlStore()
+      const control = vi.fn()
+      const disposeOld = store.registerPlayer({ control: vi.fn() })
+      const dispose = store.registerPlayer({ control })
+      disposeOld()
+      const payload = {
+        item_ids: ['first', 'second'],
+        start_index: 1,
+        start_position_seconds: 0,
+        audio_stream_index: 0,
+        subtitle_stream_index: 1,
+        media_source_id: 'chosen-file',
+      }
+      const request = { command: 'play_command', payload, from_user_id: 'same' }
+      await handler(request)
+      expect(router.push).not.toHaveBeenCalled()
+      dispose()
+      await handler(request)
+      const route = {
+        path: '/play/second',
+        query: {
+          play_command: 'play_now',
+          t: '0',
+          audio_stream_index: '0',
+          subtitle_stream_index: '1',
+          media_source_id: 'chosen-file',
+        },
+      }
+      expect(control).toHaveBeenCalledExactlyOnceWith('play_command', payload, route)
+      expect(router.push).toHaveBeenCalledExactlyOnceWith(route)
+    })
+
+    it('ignores malformed starts instead of resuming or playing the first item', async () => {
+      mockAuthStore.user = { guid: 'same' }
+      const { handler, router } = registerBootHandler()
+      const control = vi.fn()
+      const release = useRemoteControlStore().registerPlayer({ control })
+      for (const [command, payload] of [
+        ['play', { media_guid: 17 }],
+        ['play_media', {}],
+        ['play_command', { item_ids: ['wrong'], start_index: 9 }],
+      ]) {
+        await handler({ command, payload, from_user_id: 'same' })
+      }
+      expect(control).not.toHaveBeenCalled()
+      await handler({ command: 'play', from_user_id: 'same' })
+      expect(control).toHaveBeenCalledExactlyOnceWith('play', {}, null)
+      release()
+      await handler({
+        command: 'play_media',
+        payload: { media_guid: 'movie', file_guid: 'chosen' },
+        from_user_id: 'same',
+      })
+      expect(router.push).toHaveBeenCalledExactlyOnceWith({
+        path: '/play/movie',
+        query: { type: 'movie', media_source_id: 'chosen' },
+      })
+    })
+
+    it('checks sender and permitted administrative commands before reaching a mounted player', async () => {
+      mockAuthStore.user = { guid: 'same' }
+      const { handler, router } = registerBootHandler()
+      router.currentRoute = { value: { path: '/play/video' } }
+      const control = vi.fn()
+      useRemoteControlStore().registerPlayer({ control })
+      await handler({ command: 'pause', from_user_id: 'other' })
+      await handler({
+        command: 'seek',
+        from_user_id: 'other',
+        admin_control: true,
+        payload: { position: 15 },
+      })
+      await handler({ command: 'pause', from_user_id: 'other', admin_control: true })
+      await handler({ command: 'resume', from_user_id: 'same' })
+      expect(control.mock.calls).toEqual([
+        ['pause', {}, null],
+        ['resume', {}, null],
+      ])
+    })
+
+    it('discards a delayed video start after leaving the account', async () => {
+      mockAuthStore.user = { guid: 'first' }
+      mockWindow.desktop = true
+      const shown = Promise.withResolvers()
+      mockWindow.show.mockReturnValue(shown.promise)
+      const { router, handler } = registerBootHandler()
+      const opening = handler({
+        command: 'play_media',
+        payload: { media_guid: 'episode' },
+        from_user_id: 'first',
+      })
+      mockAuthStore.user = { guid: 'second' }
+      shown.resolve()
+      await opening
+      expect(router.push).not.toHaveBeenCalled()
+    })
+
     it('leaves an active player to its own play_command receiver', async () => {
       mockAuthStore.user = { guid: 'user-abc' }
       const { router, handler } = registerBootHandler()
@@ -665,7 +797,6 @@ describe('useRemoteControlStore', () => {
 
     it('ignores commands when user is not logged in (no auth user)', async () => {
       mockAuthStore.user = null
-      const store = useRemoteControlStore()
       const { router, handler } = registerBootHandler()
 
       await handler({
@@ -675,21 +806,7 @@ describe('useRemoteControlStore', () => {
         from_user_id: 'user-xyz',
       })
 
-      expect(store.isRemoteControlled).toBe(false)
       expect(router.push).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('clearRemoteControlled', () => {
-    it('resets isRemoteControlled and remoteController', () => {
-      const store = useRemoteControlStore()
-      store.isRemoteControlled = true
-      store.remoteController = 'phone-01'
-
-      store.clearRemoteControlled()
-
-      expect(store.isRemoteControlled).toBe(false)
-      expect(store.remoteController).toBeNull()
     })
   })
 })

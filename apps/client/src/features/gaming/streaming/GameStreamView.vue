@@ -1,18 +1,16 @@
 <template>
   <div ref="wrapper" class="game-stream-wrapper" :class="{ handheld: touchDevice }">
-    <!-- Loading / Launching -->
-    <div
-      v-if="(!streaming || waitingForSurface) && !interrupted && status !== 'error'"
-      class="flex flex-center loading-container"
-    >
-      <div class="text-center">
-        <q-spinner-dots size="56px" color="primary" class="q-mb-md" />
-        <div class="text-body1 text-grey-3">
-          {{ statusText || $t('playPage.launchingGame') }}
-        </div>
-        <q-btn flat color="grey-6" :label="$t('playPage.cancel')" @click="onBack" class="q-mt-xl" />
-      </div>
-    </div>
+    <PlayStatusScreen
+      v-if="status === 'error' || ((!streaming || waitingForSurface) && !interrupted)"
+      class="game-preparation"
+      content-type="game"
+      :content-info="gameMedia?.title ? gameMedia : { ...gameMedia, title: gameTitle }"
+      :loading="status !== 'error'"
+      :status="preparationStatus"
+      :error-message="statusText === 'noVideoReceived' ? t('playPage.noVideoReceived') : statusText"
+      @back="onBack"
+      @retry="emit('retry')"
+    />
 
     <!-- Stream View -->
     <div
@@ -1036,25 +1034,11 @@
         </div>
       </section>
     </div>
-
-    <!-- Error -->
-    <div v-if="status === 'error'" class="flex flex-center loading-container">
-      <div class="text-center">
-        <q-icon name="mdi-alert-circle" size="80px" color="negative" />
-        <div class="text-h5 text-white q-mt-lg">{{ $t('playPage.error') }}</div>
-        <div class="text-body1 text-grey-4 q-mt-sm q-mb-lg">
-          {{ statusText === 'noVideoReceived' ? $t('playPage.noVideoReceived') : statusText }}
-        </div>
-        <div class="q-gutter-sm">
-          <q-btn color="primary" :label="$t('playPage.retry')" @click="$emit('retry')" />
-          <q-btn color="grey-7" :label="$t('playPage.goBack')" outline @click="onBack" />
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
 <script setup>
+import PlayStatusScreen from 'src/features/playback/PlayStatusScreen.vue'
 import { useGameMenu } from 'src/features/gaming/overlays/useGameMenu'
 import { useGameOverlay } from 'src/features/gaming/overlays/useGameOverlay'
 import { useGameShortcuts } from 'src/features/gaming/controllers/useGameShortcuts'
@@ -1407,6 +1391,12 @@ const stream = useCoordinatorStreaming({
     : null,
 })
 const { status, statusText, streaming, controllerConnected, controllerName } = stream
+const preparationStatus = computed(() => {
+  if (status.value === 'error') return 'error'
+  return (waitingForSurface.value && streaming.value) || status.value === 'connected'
+    ? 'waiting-for-frame'
+    : 'connecting'
+})
 watch(spectating, (watching) => {
   if (watching) {
     keyboard.value = false
@@ -2036,10 +2026,9 @@ function onMatchResolution() {
     color: #8cd8ff;
   }
 }
-.loading-container {
-  width: 100%;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.95);
+.game-preparation {
+  max-height: 100dvh;
+  overflow-y: auto;
 }
 
 .stream-container {

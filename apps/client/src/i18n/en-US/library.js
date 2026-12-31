@@ -205,15 +205,6 @@ export default {
     failedToUpdateFavorites: 'Failed to update favorites',
     myFavorites: 'My Favorites',
     noFavoritesYet: 'No favorites yet. Click the heart icon on movies or shows to add them here.',
-
-    // Quality warnings
-    lowQualityWarningTitle: 'Warning: Low Quality',
-    lowQualityFileWarning:
-      'This file is a CAM or Telesync version with typically poor video and audio quality. Do you want to proceed anyway?',
-    lowQualityReleasesWarning:
-      'Only CAM or Telesync releases are available for this movie. These typically have poor video and audio quality. Do you want to proceed anyway?',
-    lowQualityCancel: 'Cancel',
-    lowQualityProceed: 'Play Anyway',
   },
   // Media Detail (unified)
   mediaDetail: {
