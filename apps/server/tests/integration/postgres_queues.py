@@ -9,7 +9,8 @@ import json
 import os
 import sys
 from collections import Counter
-from unittest.mock import patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -53,6 +54,8 @@ async def run():
             await verify_installations(factory)
             await verify_translations(factory)
             await verify_album_claims(factory)
+            await verify_import_recovery(factory)
+            await verify_pending_video_registrations(factory)
     finally:
         await engine.dispose()
 
@@ -82,6 +85,116 @@ async def verify_album_claims(factory):
         for item in [album, *songs]:
             job = await current_download(session, item.guid)
             assert job.guid in keys and job.priority == 10 and job.title == album.title
+
+
+async def verify_import_recovery(factory):
+    """Keep a slow import exclusive across commits without blocking other jobs."""
+    from streamarr.modules.downloads.models.downloader import Downloader
+    from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
+    from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.downloads.services.import_delivery import (
+        MAX_DELIVERIES,
+        resume_imports,
+    )
+
+    active, interrupted = uuid4(), uuid4()
+    path = "/downloads/fixture"
+    overdue = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+    async with factory() as db:
+        target = Downloader(
+            guid=uuid4(), type="usenet_downloader", label=str(uuid4()), host="mock"
+        )
+        db.add(target)
+        await db.flush()
+        for guid, attempt in ((active, MAX_DELIVERIES), (interrupted, 1)):
+            db.add(
+                Download(
+                    guid=guid,
+                    external_id=str(guid),
+                    title="Fixture",
+                    type="movies",
+                    downloader_id=target.guid,
+                    status=DownloadStatus.COMPLETED,
+                    import_due_at=overdue,
+                    import_receipt={"path": path, "files": None, "attempt": attempt},
+                )
+            )
+        await db.commit()
+
+    started, finish = asyncio.Event(), asyncio.Event()
+    copies = []
+
+    async def place(service, job, *_):
+        copies.append(job.guid)
+        assert copies == [active], "duplicate delivery reached file placement"
+        await service.db.commit()  # Registration releases the original row lock.
+        started.set()
+        await asyncio.wait_for(finish.wait(), timeout=20)
+        await service.mark_as_imported(job)
+        return {"success": True, "files_imported": 1}
+
+    async def deliver():
+        async with factory() as db:
+            return await DownloadService(db).handle_completed_download(
+                str(active), path, download_guid=str(active)
+            )
+
+    with patch.object(DownloadService, "_import_from_storage", place):
+        first = asyncio.create_task(deliver())
+        try:
+            async with asyncio.timeout(12):
+                await started.wait()
+                task = AsyncMock()
+                async with factory() as db:
+                    await resume_imports(db, task)
+                    task.kiq.assert_awaited_once_with(
+                        str(interrupted), path, None, str(interrupted)
+                    )
+                    job = await db.get(Download, active)
+                    assert job.status == DownloadStatus.COMPLETED
+                    assert job.import_receipt["attempt"] == MAX_DELIVERIES
+                duplicates = await asyncio.gather(*(deliver() for _ in range(30)))
+                assert all(result["import_in_progress"] for result in duplicates)
+        finally:
+            finish.set()
+            result = await first
+        assert result["files_imported"] == 1
+        assert (await deliver())["already_imported"]
+        assert copies == [active]
+    sys.stdout.write("OK 31 deliveries, one copy, only the interrupted job retried\n")
+
+
+async def verify_pending_video_registrations(factory):
+    """Concurrent imports without release IDs may share one multi-episode file."""
+    from streamarr.modules.libraries.services.video_import import _register_video
+    from streamarr.modules.media.models.media import MediaFile, MediaType
+
+    episodes = [uuid4(), uuid4()]
+    async with factory() as db:
+        for guid in episodes:
+            db.add(MediaItem(guid=guid, media_type=MediaType.EPISODES, title="Fixture"))
+        await db.commit()
+
+    async def register(guid):
+        async with factory() as db:
+            file = MediaFile(
+                guid=uuid4(),
+                media_item_guid=guid,
+                file_path="/downloads/fixture/S01E01E02.mkv",
+                file_name="S01E01E02.mkv",
+                file_size=123,
+            )
+            return (await _register_video(db, file)).guid
+
+    results = await asyncio.gather(*(register(guid) for guid in episodes * 12))
+    assert len(set(results[::2])) == len(set(results[1::2])) == 1
+    assert results[0] != results[1]
+    async with factory() as db:
+        ids = await db.scalars(
+            select(MediaFile.guid).where(MediaFile.media_item_guid.in_(episodes))
+        )
+        assert sorted(ids) == sorted(set(results))
+    sys.stdout.write("OK 24 unlinked imports, one file registration per episode\n")
 
 
 async def verify_translations(factory):

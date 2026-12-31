@@ -26,6 +26,7 @@ from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaFile,
     MediaItem,
+    MediaRelease,
     MediaType,
 )
 from streamarr.modules.settings.services.store import SettingsService
@@ -183,6 +184,34 @@ class TestFinalizeImportLocation:
 
         assert result == {"success": True, "moved": False}
         assert source.exists() is True
+
+
+@pytest.mark.parametrize("linked", [True, False])
+async def test_video_registration_resumes_only_the_same_pending_source(
+    db_session, tmp_path, linked
+):
+    movie = MediaItem(media_type=MediaType.MOVIES, title="Example", guid=uuid.uuid4())
+    release = MediaRelease(media_item_guid=movie.guid, title="First")
+    other = MediaRelease(media_item_guid=movie.guid, title="Second")
+    db_session.add_all([movie, release, other])
+    await db_session.commit()
+
+    def candidate(name="source.mkv", size=123, source=release if linked else None):
+        file = _media_file(tmp_path / name)
+        file.media_item_guid = movie.guid
+        file.source_release_guid = source.guid if source else None
+        file.file_size = size
+        return file
+
+    async def register(file):
+        return await video_import._register_video(db_session, file)
+
+    original = await register(candidate())
+    assert (await register(candidate())).guid == original.guid
+    assert (await register(candidate(source=other))).guid != original.guid
+    assert (await register(candidate(size=124))).guid != original.guid
+    assert (await register(candidate("another.mkv"))).guid != original.guid
+    assert len((await db_session.scalars(select(MediaFile))).all()) == 4
 
 
 @pytest.mark.parametrize("episode", [False, True])

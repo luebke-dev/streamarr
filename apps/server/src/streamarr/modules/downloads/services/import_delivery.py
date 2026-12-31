@@ -1,17 +1,44 @@
 """A job's durable completion receipt doubles as its import retry schedule."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD
 
-# A pending import may outlive the queue or worker. A running import holds
-# the row lock, so recovery skips it even if the acknowledgement is late.
+# This is a delivery timeout, not a time limit on copying a file.
 DELIVERY_TIMEOUT = timedelta(minutes=10)
 MAX_DELIVERIES = 7
+
+
+async def _try_import_lock(db: AsyncSession | AsyncConnection, guid: UUID) -> bool:
+    return bool(
+        await db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:resource, 0))"),
+            {"resource": f"streamarr.download_import:{guid}"},
+        )
+    )
+
+
+@asynccontextmanager
+async def import_guard(db: AsyncSession, guid: UUID) -> AsyncIterator[bool]:
+    """Keep ownership across plugin commits, including slow network copies.
+
+    An independent transaction releases its lock on exit or worker disconnect.
+    Never leave a session-level advisory lock on a pooled connection.
+    """
+    bind = db.bind
+    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
+    if not isinstance(engine, AsyncEngine) or engine.dialect.name != "postgresql":
+        yield True
+        return
+    async with engine.begin() as connection:
+        yield await _try_import_lock(connection, guid)
 
 
 def _now() -> datetime:
@@ -78,6 +105,12 @@ async def resume_imports(db: AsyncSession, task) -> None:
     )
     deliveries = []
     for job in jobs:
+        # An active plugin may have committed the download row already.
+        # Do not consume a delivery or fail the last attempt while it runs.
+        if db.get_bind().dialect.name == "postgresql" and not await _try_import_lock(
+            db, job.guid
+        ):
+            continue
         receipt = job.import_receipt
         if not receipt or receipt["attempt"] >= MAX_DELIVERIES:
             job.status = DownloadStatus.FAILED

@@ -27,6 +27,7 @@ async def test_import_uses_the_completed_jobs_priority(
     service = downloads.DownloadService(db)
     external_id = str(uuid4())
     job = SimpleNamespace(
+        guid=uuid4(),
         status=DownloadStatus.COMPLETED,
         external_id=external_id,
         downloader_id=uuid4(),
@@ -67,7 +68,9 @@ async def test_import_uses_the_completed_jobs_priority(
 )
 async def test_no_priority_lookup_for_ineligible_import(monkeypatch, result):
     service = downloads.DownloadService(AsyncMock())
-    job = SimpleNamespace(status=DownloadStatus.COMPLETED, downloader_id=uuid4())
+    job = SimpleNamespace(
+        guid=uuid4(), status=DownloadStatus.COMPLETED, downloader_id=uuid4()
+    )
     monkeypatch.setattr(service, "get_by_external_id", AsyncMock(return_value=job))
     monkeypatch.setattr(service, "_import_from_storage", AsyncMock(return_value=result))
     client = Mock()

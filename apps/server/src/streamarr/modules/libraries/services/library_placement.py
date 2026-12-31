@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.libraries.services.library import LibraryService
@@ -44,6 +45,15 @@ async def promote_file(
     stem: str,
 ) -> dict[str, Any]:
     """Record provenance only after a successful copy or hardlink. Keep the source."""
+    # Favorite promotion and normal import can meet at the same registration.
+    # A previous owner may have moved or removed it while we waited.
+    current_path = await db.scalar(
+        select(MediaFile.file_path)
+        .where(MediaFile.guid == media_file.guid)
+        .with_for_update()
+    )
+    if not current_path or current_path != media_file.file_path:
+        return {"success": False, "error": "Source changed before placement"}
     library = await LibraryService(db).get_library_by_type(plugin.get_library_type())
     root = Path(
         library.path if library and library.path else await plugin.get_default_path()

@@ -74,6 +74,34 @@ async def _fingerprint_episode(db: AsyncSession, file: MediaFile) -> None:
         logger.warning("Episode fingerprint failed for %s: %s", file.guid, exc)
 
 
+async def _register_video(db: AsyncSession, file: MediaFile) -> MediaFile:
+    """Reuse a pending registration even when the release link is missing."""
+    # Different jobs can reach the same file. Serialize the lookup and insert
+    # on the owning item, then release the lock before any network copy.
+    await db.scalar(
+        select(MediaItem.guid)
+        .where(MediaItem.guid == file.media_item_guid)
+        .with_for_update()
+    )
+    existing = await db.scalar(
+        select(MediaFile)
+        .filter_by(
+            media_item_guid=file.media_item_guid,
+            source_release_guid=file.source_release_guid,
+            file_path=file.file_path,
+            file_size=file.file_size,
+            imported_at=None,
+            library_guid=None,
+        )
+        .order_by(MediaFile.created_at, MediaFile.guid)
+        .limit(1)
+    )
+    if existing is None:
+        db.add(file)
+    await db.commit()
+    return existing if existing is not None else file
+
+
 async def import_video(
     db: AsyncSession, plugin: LibraryBase, context: dict[str, Any], files: list[Path]
 ) -> dict[str, Any]:
@@ -89,8 +117,7 @@ async def import_video(
             await upgrade_interfaces.link_media_file_to_release(
                 db, file, release, item.media_type
             )
-        db.add(file)
-        await db.commit()
+        file = await _register_video(db, file)
         if not context.get("manual"):
             await plugin.finalize_import_location(file, db)
         if plugin.get_library_type() == "SHOWS":

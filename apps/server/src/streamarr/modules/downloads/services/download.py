@@ -42,6 +42,7 @@ from streamarr.modules.downloads.services.downloader import (
 from streamarr.modules.downloads.services.import_delivery import (
     clear_import,
     defer_import,
+    import_guard,
 )
 from streamarr.modules.libraries.types import (
     get_library_type_for_media_item_type,
@@ -903,32 +904,54 @@ class DownloadService:
         Returns:
             dict: Result with success status and file info
         """
-        # Lock the row for the duration of this transaction so two concurrent
-        # completion deliveries for the same job (e.g. the downloader webhook
-        # AND the poll picking it up) can't both pass the idempotency guard
-        # below and import twice. The second delivery blocks here until the
-        # first commits its status transition, then reads the updated status
-        # and short-circuits. On engines without row locks (SQLite in tests)
-        # with_for_update is a harmless no-op.
-        download = await self.get_by_external_id(external_id, lock=True, download_guid=download_guid)
+        if download_guid:
+            guid = uuid.UUID(download_guid)
+        else:
+            found = await self.get_by_external_id(external_id)
+            if not found:
+                return {"success": False, "error": "Download not found"}
+            guid = found.guid
 
-        if not download:
-            logger.error("Download with external ID %s not found.", external_id)
-            return {"success": False, "error": "Download not found"}
+        # Reject redeliveries before they can pile up on SELECT FOR UPDATE.
+        # Plugins commit their own transactions, so the row lock alone cannot
+        # cover slow file placement.
+        async with import_guard(self.db, guid) as acquired:
+            if not acquired:
+                logger.info("Skipping concurrent import for download %s", guid)
+                return {"success": True, "files_imported": 0, "import_in_progress": True}
+            download = await self.get_by_external_id(
+                external_id, lock=True, download_guid=str(guid)
+            )
+            if not download:
+                logger.error("Download with external ID %s not found.", external_id)
+                return {"success": False, "error": "Download not found"}
+            # Cancelling an await does not stop a filesystem copy in a thread.
+            # Let it record the result before giving another worker ownership.
+            work = asyncio.create_task(
+                self._process_completion(download, path, expected_files)
+            )
+            try:
+                return await asyncio.shield(work)
+            except asyncio.CancelledError:
+                await work
+                raise
 
+    async def _process_completion(
+        self, download: Download, path: str, expected_files: list[str] | None
+    ) -> dict:
         # Idempotency: if a previous webhook/retry already imported this
         # download (status IMPORTED or FAILED), short-circuit before touching
         # the filesystem or creating duplicate MediaFile rows.
         if download.status == DownloadStatus.IMPORTED:
             logger.info(
                 "Download %s already imported, skipping duplicate completion",
-                external_id,
+                download.external_id,
             )
             return {"success": True, "files_imported": 0, "already_imported": True}
         if download.status == DownloadStatus.FAILED:
             logger.info(
                 "Download %s already marked failed, skipping",
-                external_id,
+                download.external_id,
             )
             return {"success": False, "error": "Download already failed"}
 

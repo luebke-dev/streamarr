@@ -108,6 +108,12 @@ events. With two seats, 24 concurrent starts admit two players. After one
 exit, only one of 12 further starts can use the seat. A running container
 observed before the API records its ID must consume only one seat.
 
+The download test holds one import open after its file registration commits.
+Thirty more deliveries of the same job must return without copying it again.
+Recovery retries a separate interrupted job and leaves the running import's
+last attempt intact. For a shared video without a release ID, 24 concurrent
+registrations must yield one file entry for each of the two episodes.
+
 The translation test submits the same four titles in opposite orders
 from 16 callers. Two target languages yield eight jobs. While responses
 are pending it cancels one request, edits a description, locks another
