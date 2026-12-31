@@ -12,6 +12,43 @@ VIDEO_SIZES = {
 RESOLUTION_HEIGHTS = {label: size[1] for label, size in VIDEO_SIZES.items()}
 
 
+# The source can be larger than any supported transcode preset.
+_DISPLAY_SIZES = ((7680, 4320), *sorted(VIDEO_SIZES.values(), reverse=True))
+
+
+def nominal_height(height: int | None, width: int | None = None) -> int:
+    """Group cropped widescreen sources with their original resolution.
+
+    Only use the width for plausible film frames, at most 3:1. Keep measured
+    dimensions for all encoder decisions, device constraints and pixel counts.
+    """
+    if not height or height < 1:
+        return 0
+    frame_width = width if width and width <= height * 3 else 0
+    for target_width, target_height in _DISPLAY_SIZES:
+        if height >= target_height or frame_width >= target_width:
+            return target_height
+    return height
+
+
+def resolution_label(height: int | None, width: int | None = None) -> str | None:
+    tier = nominal_height(height, width)
+    if not tier:
+        return None
+    if tier < 480:
+        return "SD"
+    return {4320: "8K", 2160: "4K"}.get(tier, f"{tier}p")
+
+
+def display_quality(
+    quality: str | None, height: int | None, width: int | None
+) -> str | None:
+    """Correct old height-only labels while preserving named release profiles."""
+    if quality and quality != resolution_label(height):
+        return quality
+    return resolution_label(height, width)
+
+
 def video_name(codec: str) -> str:
     name = codec.strip().lower()
     return {"hevc": "h265", "avc": "h264"}.get(name, name)

@@ -9,16 +9,26 @@ from urllib.parse import quote
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.libraries.types.base import structure_probe_data
 from streamarr.modules.media.models.media import MediaFile, MediaItem
+from streamarr.modules.transcoding.formats import (
+    display_quality,
+    nominal_height,
+    resolution_label,
+)
 from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
-_STANDARD_RESOLUTIONS = [
-    {"label": "4K", "height": 2160},
-    {"label": "1080p", "height": 1080},
-    {"label": "720p", "height": 720},
-    {"label": "480p", "height": 480},
-]
+_TRANSCODE_HEIGHTS = (2160, 1080, 720, 480)
+
+
+def _file_height(file: MediaFile) -> int:
+    if file.height:
+        return nominal_height(file.height, file.width)
+    hint = file.quality or ""
+    for height in _TRANSCODE_HEIGHTS:
+        if str(height) in hint or resolution_label(height) == hint:
+            return height
+    return 0
 
 
 class MediaStreamOptionsService:
@@ -90,7 +100,7 @@ class MediaStreamOptionsService:
         if not (probe_data.get("audio_codec") or probe_data.get("video_codec")):
             return probe_data
 
-        normalized = {
+        normalized: dict = {
             "format": {},
             "video_streams": [],
             "audio_streams": [],
@@ -144,42 +154,15 @@ class MediaStreamOptionsService:
 
     @staticmethod
     def _primary_file(media_item: MediaItem):
-        sorted_files = sorted(
-            media_item.files or [],
-            key=lambda f: (
-                0
-                if f.quality and "2160" in f.quality
-                else 1
-                if f.quality and "1080" in f.quality
-                else 2
-                if f.quality and "720" in f.quality
-                else 3
-            ),
-        )
-        return sorted_files[0] if sorted_files else None
+        return max(media_item.files or [], key=_file_height, default=None)
 
     @staticmethod
     def _file_quality_option(file, idx: int) -> dict:
-        quality_label = file.quality or "Unknown"
-        height = file.height or 0
-
-        if height >= 2160 or (file.quality and "2160" in file.quality):
-            quality_label = "4K"
-            height = 2160
-        elif height >= 1080 or (file.quality and "1080" in file.quality):
-            quality_label = "1080p"
-            height = 1080
-        elif height >= 720 or (file.quality and "720" in file.quality):
-            quality_label = "720p"
-            height = 720
-        elif height >= 480 or (file.quality and "480" in file.quality):
-            quality_label = "480p"
-            height = 480
-
+        height = _file_height(file)
         return {
-            "label": quality_label,
+            "label": resolution_label(height) or file.quality or "Unknown",
             "height": height,
-            "quality": file.quality,
+            "quality": display_quality(file.quality, file.height, file.width),
             "file_guid": str(file.guid),
             "release_guid": None,
             "is_downloaded": True,
@@ -194,16 +177,14 @@ class MediaStreamOptionsService:
         existing_heights: set[int],
     ) -> list[dict]:
         options = []
-        for resolution in _STANDARD_RESOLUTIONS:
-            if (
-                resolution["height"] < max_file_height
-                and resolution["height"] not in existing_heights
-            ):
+        for height in _TRANSCODE_HEIGHTS:
+            if height < max_file_height and height not in existing_heights:
+                label = resolution_label(height)
                 options.append(
                     {
-                        "label": resolution["label"],
-                        "height": resolution["height"],
-                        "quality": resolution["label"],
+                        "label": label,
+                        "height": height,
+                        "quality": label,
                         "file_guid": None,
                         "release_guid": None,
                         "is_downloaded": False,
@@ -212,7 +193,7 @@ class MediaStreamOptionsService:
                         "source": "transcode",
                     }
                 )
-                existing_heights.add(resolution["height"])
+                existing_heights.add(height)
         return options
 
     def _release_quality_options(
@@ -230,14 +211,7 @@ class MediaStreamOptionsService:
                 and release_height > max_file_height
                 and release_height not in existing_heights
             ):
-                label = next(
-                    (
-                        resolution["label"]
-                        for resolution in _STANDARD_RESOLUTIONS
-                        if resolution["height"] == release_height
-                    ),
-                    f"{release_height}p",
-                )
+                label = resolution_label(release_height)
                 options.append(
                     {
                         "label": label,

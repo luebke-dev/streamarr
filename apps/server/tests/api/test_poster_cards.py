@@ -826,3 +826,25 @@ async def test_live_hero_matches_only_its_own_movie_or_episode_tree(
             }
         }
     assert await lookup(movie) == {}
+
+
+async def test_series_resolution_counts_cropped_videos_once(db_session, test_superuser):
+    show = MediaItem(title="Series", media_type=MediaType.SHOWS)
+    season = MediaItem(title="Season", media_type=MediaType.SEASONS, parent=show)
+    episodes = []
+    for i, (width, height) in enumerate([(1920, 960), (1920, 800), (3840, 2080)]):
+        episode = MediaItem(title=str(i), media_type=MediaType.EPISODES, parent=season)
+        episodes.append(episode)
+        db_session.add(
+            MediaFile(
+                media_item=episode, file_path=f"/e{i}.mkv", width=width, height=height
+            )
+        )
+    await db_session.flush()
+    keys = [show.guid, season.guid, episodes[0].guid, episodes[-1].guid]
+    result = await poster_badges(db_session, test_superuser, None, keys)
+    for guid in keys[:2]:
+        assert result[guid]["resolution_counts"] == {"1080p": 2, "4K": 1}
+        assert result[guid]["resolution"] == "1080p"
+    assert result[keys[2]]["resolution"] == "1080p"
+    assert result[keys[3]]["resolution"] == "4K"

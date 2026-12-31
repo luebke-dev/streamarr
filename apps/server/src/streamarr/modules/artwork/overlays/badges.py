@@ -13,10 +13,7 @@ from streamarr.modules.acquisition.services.policy import policy
 from streamarr.modules.acquisition.services.release_selection import ReleaseSelector
 from streamarr.modules.artwork.models.overlay import OverlayMediaScope as Scope
 from streamarr.modules.artwork.models.overlay import OverlayTemplate
-from streamarr.modules.artwork.overlays.context import (
-    resolution_label,
-    series_resolution,
-)
+from streamarr.modules.artwork.overlays.context import series_resolution
 from streamarr.modules.artwork.overlays.scopes import overlay_scope
 from streamarr.modules.artwork.schemas.overlay import LivePreviewSettings
 from streamarr.modules.gaming.services.container_profiles import configured_game_start
@@ -38,6 +35,7 @@ from streamarr.modules.music.services.tracks import AUDIO_EXTENSIONS
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.decision import parse_probe_data
 from streamarr.modules.settings.services.store import SettingsService
+from streamarr.modules.transcoding.formats import nominal_height, resolution_label
 
 
 def _members(roots, user, permissions):
@@ -152,6 +150,7 @@ async def _local_files(db, members, sources):
             episode.label("episode"),
             MediaFile.guid,
             MediaFile.height,
+            MediaFile.width,
             case(
                 (
                     MediaItem.media_type.in_(
@@ -175,7 +174,7 @@ async def _local_files(db, members, sources):
     for row in await db.execute(select(files).where(files.c.rank == 1)):
         sources[row.root].append(
             _Source(
-                row.height or 0,
+                nominal_height(row.height, row.width),
                 row.episode,
                 row.guid,
                 format=_format(Path(row.path).suffix) if row.path else None,

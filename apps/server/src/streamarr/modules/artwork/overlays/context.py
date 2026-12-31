@@ -13,25 +13,13 @@ from typing import Any
 from uuid import UUID
 
 from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.transcoding.formats import nominal_height, resolution_label
 
 
-def resolution_label(height: int | None) -> str | None:
-    """Map a pixel height to a coarse label ("4K", "1080p", …)."""
-    if not height:
-        return None
-    if height >= 4320:
-        return "8K"
-    if height >= 2160:
-        return "4K"
-    if height >= 1440:
-        return "1440p"
-    if height >= 1080:
-        return "1080p"
-    if height >= 720:
-        return "720p"
-    if height >= 480:
-        return "480p"
-    return "SD"
+def _dimensions(file: Any) -> tuple[int, int, int]:
+    height = getattr(file, "height", None) or 0
+    width = getattr(file, "width", None) or 0
+    return nominal_height(height, width), height, width
 
 
 def series_resolution(heights: Iterable[int | None]) -> tuple[str | None, dict[str, int]]:
@@ -69,37 +57,31 @@ def build_render_context(item: MediaItem, *, descendants: list[Any] | None = Non
     Values are primitives or simple containers so the DSL stays trivial.
     """
     files = [*(getattr(item, "files", None) or []), *(descendants or [])]
-    sizes = [
-        (getattr(f, "height", None) or 0, getattr(f, "width", None) or 0) for f in files
-    ]
+    sizes = [_dimensions(file) for file in files]
     if descendants:
-        episodes: dict[UUID, tuple[int, int]] = {}
+        episodes: dict[UUID, tuple[int, int, int]] = {}
         for file in descendants:
             key = file.media_item_guid
-            size = (file.height or 0, file.width or 0)
-            episodes[key] = max(episodes.get(key, (0, 0)), size)
-        selected, _ = series_resolution(h for h, _ in episodes.values())
+            episodes[key] = max(episodes.get(key, (0, 0, 0)), _dimensions(file))
+        selected, _ = series_resolution(size[0] for size in episodes.values())
         if selected:
             sizes = [size for size in episodes.values() if resolution_label(size[0]) == selected]
-    height, width = max(sizes, default=(0, 0))
+    tier, height, width = max(sizes, default=(0, 0, 0))
+    released = getattr(item, "release_date", None)
     return {
         # Identity / classification
         "media_type": _media_type_value(item),
         "min_age": getattr(item, "min_age", None),
         "availability": _availability_value(item),
         # Release info
-        "year": (
-            item.release_date.year
-            if getattr(item, "release_date", None) is not None
-            else None
-        ),
+        "year": released.year if released else None,
         "title": getattr(item, "title", "") or "",
         # Genres (lowercased for case-insensitive matches)
         "genres": [g.name.lower() for g in (getattr(item, "genres", None) or [])],
         # Resolution & codecs read from MediaFile rows
         "resolution.height": height,
         "resolution.width": width,
-        "resolution.label": resolution_label(height) or "",
+        "resolution.label": resolution_label(tier) or "",
         "codecs.video": list(_file_attribute_any(files, "codec")),
         "codecs.audio": list(_file_attribute_any(files, "audio_codec")),
         "has_files": bool(files),

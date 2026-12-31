@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.media.models.media import MediaFile
+from streamarr.modules.transcoding.formats import resolution_label
 
 logger = logging.getLogger(__name__)
 
@@ -40,16 +41,6 @@ async def request_playback_probe(guid: str) -> bool:
 async def mark_probe_failed(guid: str) -> None:
     redis = await get_redis()
     await redis.set(_playback_probe_key(guid), 0, xx=True, ex=30)
-
-
-# Height-to-quality mapping thresholds (descending order)
-_QUALITY_THRESHOLDS = [
-    (2160, "4K"),
-    (1080, "1080p"),
-    (720, "720p"),
-    (480, "480p"),
-]
-_QUALITY_DEFAULT = "SD"
 
 
 def metadata_snapshot(file: MediaFile) -> dict:
@@ -96,20 +87,6 @@ class MediaFileService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
-
-    @staticmethod
-    def quality_from_height(height: int | None) -> str | None:
-        """Determine quality label from video height in pixels.
-
-        Returns:
-            Quality string (e.g. "1080p") or None if height is not provided.
-        """
-        if height is None:
-            return None
-        for threshold, label in _QUALITY_THRESHOLDS:
-            if height >= threshold:
-                return label
-        return _QUALITY_DEFAULT
 
     async def update_from_probe_data(
         self, media_file_guid: str, probe_data: dict
@@ -182,4 +159,4 @@ class MediaFileService:
             file.width = file.height = None
 
         # Derive quality from resolution
-        file.quality = MediaFileService.quality_from_height(file.height)
+        file.quality = resolution_label(file.height, file.width)

@@ -4,10 +4,11 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
 from streamarr.modules.media.schemas.person import MediaCastRead
+from streamarr.modules.transcoding.formats import display_quality
 from streamarr.shared.schemas import BaseSchema, PaginatedResponse
 
 # ==================== Genre Schema ====================
@@ -80,6 +81,10 @@ class MediaFileRead(MediaFileBase):
     created_at: datetime
     updated_at: datetime
     imported_at: datetime | None = None
+
+    @field_serializer("quality")
+    def serialize_quality(self, quality: str | None) -> str | None:
+        return display_quality(quality, self.height, self.width)
 
 
 # ==================== Media Release Schemas ====================

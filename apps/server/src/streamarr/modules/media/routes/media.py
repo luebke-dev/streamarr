@@ -101,6 +101,7 @@ from streamarr.modules.playback.services.media_streams import MediaStreamOptions
 from streamarr.modules.recommendations.services.recommendation import (
     RecommendationService,
 )
+from streamarr.modules.transcoding.formats import display_quality, nominal_height
 from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
@@ -1270,6 +1271,7 @@ async def get_media_sources(
     sorted_files = sorted(
         media_item.files or [],
         key=lambda file: (
+            -nominal_height(file.height, file.width),
             -(file.height or 0),
             -(file.bitrate or 0),
             file.file_name or file.file_path,
@@ -1284,7 +1286,9 @@ async def get_media_sources(
                 "path": media_file.file_path,
                 "container": media_file.format,
                 "codec": media_file.codec,
-                "quality": media_file.quality,
+                "quality": display_quality(
+                    media_file.quality, media_file.height, media_file.width
+                ),
                 "width": media_file.width,
                 "height": media_file.height,
                 "bitrate": media_file.bitrate,
