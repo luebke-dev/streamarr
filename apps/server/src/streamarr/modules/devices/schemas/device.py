@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from streamarr.modules.playback.schemas.play_token import VideoQualityWarning
 from streamarr.shared.remote_control import (
     MAX_PLAY_MEDIA_TITLE,
     MAX_PLAY_QUEUE_ITEMS,
@@ -323,6 +324,7 @@ class DeviceOfflineManifestItem(BaseModel):
     file_size: int | None = None
     duration: float | None = None
     download_url: str | None = None
+    quality_warning: VideoQualityWarning | None = None
     replay_gain: dict[str, float] | None = None
     subtitles: list[DeviceOfflineManifestSubtitle] = []
     expires_at: datetime | None = None

@@ -3,7 +3,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -30,9 +30,15 @@ from streamarr.modules.devices.services.access import (
     get_device_permission_context,
 )
 from streamarr.modules.devices.services.device import DeviceService
-from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
+from streamarr.modules.media.models.media import (
+    MediaFile,
+    MediaItem,
+    MediaRelease,
+    MediaType,
+)
 from streamarr.modules.media.services.media_access import require_media_offline_access
 from streamarr.modules.music.services.tracks import validated_gain
+from streamarr.modules.playback.services.source_selection import edition_warning
 from streamarr.modules.users.models.user import User
 from streamarr.shared.extra_data import load_extra_data
 
@@ -133,6 +139,7 @@ def _offline_manifest_item(
     offline_item: DeviceOfflineItemRead,
     media_item: MediaItem,
     media_file: MediaFile | None,
+    origin: MediaRelease | None = None,
 ) -> DeviceOfflineManifestItem:
     download_url = None
     if media_file:
@@ -144,6 +151,9 @@ def _offline_manifest_item(
     return DeviceOfflineManifestItem(
         media_guid=media_item.guid,
         replay_gain=gain,
+        quality_warning=edition_warning(media_item.media_type, media_file, origin)
+        if media_file
+        else None,
         media_title=media_item.title,
         media_type=media_item.media_type.value,
         status=offline_item.status,
@@ -183,18 +193,33 @@ async def _offline_manifest_response(
     # One ordered file query per manifest, regardless of album size. A source
     # requested for a different title can never win the per-media selection.
     preferred = {item.media_guid: item.file_guid for item in records if item.file_guid}
-    files: dict[UUID, MediaFile] = {}
+    files: dict[UUID, tuple[MediaFile, MediaRelease | None]] = {}
     if media:
-        rows = await session.scalars(
-            select(MediaFile)
+        rows = await session.execute(
+            select(MediaFile, MediaRelease)
+            .outerjoin(
+                MediaRelease,
+                and_(
+                    MediaFile.source_release_guid == MediaRelease.guid,
+                    MediaFile.media_item_guid == MediaRelease.media_item_guid,
+                ),
+            )
             .options(
                 load_only(
                     MediaFile.media_item_guid,
                     MediaFile.guid,
                     MediaFile.file_name,
+                    MediaFile.file_path,
                     MediaFile.file_size,
                     MediaFile.duration,
-                )
+                    MediaFile.quality,
+                    MediaFile.source_release_guid,
+                ),
+                load_only(
+                    MediaRelease.title,
+                    MediaRelease.quality,
+                    MediaRelease.release_metadata,
+                ),
             )
             .where(MediaFile.media_item_guid.in_(list(media)))
             .order_by(
@@ -203,12 +228,14 @@ async def _offline_manifest_response(
                 MediaFile.guid,
             )
         )
-        for row in rows:
+        for row, origin in rows:
             key = row.media_item_guid
             if key not in files or preferred.get(key) == row.guid:
-                files[key] = row
+                files[key] = row, origin
     items = [
-        _offline_manifest_item(item, media[item.media_guid], files.get(item.media_guid))
+        _offline_manifest_item(
+            item, media[item.media_guid], *files.get(item.media_guid, (None, None))
+        )
         for item in records
         if item.media_guid in media
     ]

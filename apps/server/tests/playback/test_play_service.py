@@ -750,4 +750,6 @@ class TestResolvePlayAction:
         with patch("streamarr.modules.acquisition.tasks.search_media_item_releases.kiq", new_callable=AsyncMock) as enqueue:
             action = await resolve_play_action(db_session, item, media_id)
             assert action.status == "searching"
-            enqueue.assert_awaited_once_with(str(media_id), None)
+            enqueue.assert_awaited_once()
+            assert enqueue.await_args.args == (str(media_id), None)
+            assert "search_ticket" in enqueue.await_args.kwargs

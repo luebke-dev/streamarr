@@ -626,10 +626,10 @@ async def test_music_play_search_download_import(
     await run(search_media_item_releases)
     assert not transfers
     state = await check_availability(db, song, test_user.guid)
-    assert state.status == "downloading" and state.download_phase == "preparing"
+    assert state.status == "downloadable"
     second = await resolve_play_action(db, song, song.guid, test_user.guid)
     assert second.status == "downloading"
-    await run(auto_download_media_item)
+    auto_download_media_item.kiq.assert_not_awaited()
     await run(worker.add_music_download)
     download = (await db.scalars(select(Download))).one()
     assert download.status == DownloadStatus.QUEUED

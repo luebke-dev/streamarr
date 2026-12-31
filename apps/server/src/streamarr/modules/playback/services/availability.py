@@ -8,10 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.models.media_watch import WATCH_STATES, MediaRequest
+from streamarr.modules.acquisition.services import search_dispatch
 from streamarr.modules.downloads.services.download_control import (
-    playback_download_phase,
+    playback_download_state,
 )
-from streamarr.modules.downloads.services.download_status import playback_requested
 from streamarr.modules.media.models.media import (
     MediaFile,
     MediaItem,
@@ -49,6 +49,7 @@ class AvailabilityResult:
     target_action: str | None = None  # "resume", "next", "start", "replay"
     progress_seconds: int = 0
     download_progress: float | None = None
+    download_speed_bps: int | None = None
     download_status: str | None = None
     download_phase: str | None = None
     download_status_detail: str | None = None
@@ -184,26 +185,14 @@ async def check_availability(
     return await _check_leaf_availability(db, media_item, user_guid)
 
 
-async def _pending_song_status(db, item_guid, user_guid) -> AvailabilityResult | None:
-    """A recent lookup can still be in the queue when the player first polls."""
-    from streamarr.modules.acquisition.services import search_dispatch
-
-    if await search_dispatch.active(item_guid):
-        return AvailabilityResult(
-            status="searching",
-            target_guid=item_guid,
-            download_status="searching",
-            download_phase="searching",
-        )
-
-    if await song_sources_failed(db, item_guid):
-        return AvailabilityResult(
-            status="unavailable",
-            target_guid=item_guid,
-            download_status="failed",
-            is_watched=await _is_watched(db, item_guid, user_guid),
-        )
-    return None
+def _searching(item_guid: uuid.UUID, *, is_watched: bool = False) -> AvailabilityResult:
+    return AvailabilityResult(
+        status="searching",
+        target_guid=item_guid,
+        download_status="searching",
+        download_phase="searching",
+        is_watched=is_watched,
+    )
 
 
 async def _check_leaf_availability(
@@ -262,10 +251,7 @@ async def _check_leaf_availability(
         return AvailabilityResult(
             status="downloading",
             target_guid=item_guid,
-            download_progress=download.progress or 0.0,
-            download_status=download.status,
-            download_phase=await playback_download_phase(download),
-            download_status_detail=download.error_reason,
+            **await playback_download_state(download),
         )
 
     from streamarr.modules.acquisition.services.policy import instant
@@ -276,10 +262,6 @@ async def _check_leaf_availability(
             target_guid=item_guid,
             is_watched=await _is_watched(db, item_guid, user_guid),
         )
-
-    if media_item.media_type == "SONGS":
-        if pending := await _pending_song_status(db, item_guid, user_guid):
-            return pending
 
     # 3. Check for releases with download links
     if game:
@@ -293,35 +275,31 @@ async def _check_leaf_availability(
             for slug in await game_releases(db, item_guid)
             if platform_allowed(permissions, slug)
         }
-        has_releases = False
         has_releases_with_links = (
             game_platform in targets if game_platform else bool(targets)
         )
     else:
-        has_releases, has_releases_with_links = await release_flags(db, item_guid)
-    if has_releases_with_links:
-        # A match alone does not queue a download. Only a play request bridges
-        # the gap between the search result and the downloader accepting it.
-        if await playback_requested(item_guid):
+        _, has_releases_with_links = await release_flags(db, item_guid)
+    if media_item.media_type == "SONGS":
+        # Wait for the combined indexer and music search before picking a source.
+        if await search_dispatch.active(item_guid):
+            return _searching(item_guid)
+        if await song_sources_failed(db, item_guid):
             return AvailabilityResult(
-                status="downloading",
+                status="unavailable",
                 target_guid=item_guid,
-                download_progress=0.0,
-                download_status="preparing",
-                download_phase="preparing",
+                download_status="failed",
+                is_watched=await _is_watched(db, item_guid, user_guid),
             )
+    if has_releases_with_links:
         return AvailabilityResult(status="downloadable", target_guid=item_guid)
 
-    # 4. Trigger auto-search if needed (24h cooldown)
-    searched = await _maybe_trigger_search(db, media_item, user_guid)
-
-    if has_releases or searched:
-        return AvailabilityResult(
-            status="searching",
-            target_guid=item_guid,
-            download_status="searching",
-            download_phase="searching",
-            is_watched=await _is_watched(db, item_guid, user_guid),
+    # A cached result without a working link is not a running search.
+    if await search_dispatch.active(item_guid) or await _maybe_trigger_search(
+        db, media_item, user_guid
+    ):
+        return _searching(
+            item_guid, is_watched=await _is_watched(db, item_guid, user_guid)
         )
 
     # 5. Nothing found
@@ -492,8 +470,6 @@ async def _maybe_trigger_search(
     user_guid: uuid.UUID,
 ) -> bool:
     """Trigger release search if not searched in the last 24 hours. Returns True if search was triggered."""
-    from streamarr.modules.acquisition.services import search_dispatch
-
     media_type = media_item.media_type.value
 
     # Only search for leaf content types

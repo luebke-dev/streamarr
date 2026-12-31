@@ -1,4 +1,4 @@
-"""Dispatch release lookups and coalesce concurrent player requests for a song."""
+"""Dispatch release lookups and coalesce concurrent requests for the same title."""
 
 from __future__ import annotations
 
@@ -39,9 +39,7 @@ async def enqueue_due(
     now = datetime.now(UTC)
     due = await db.scalars(
         select(MediaItem)
-        .options(
-            load_only(MediaItem.guid, MediaItem.media_type, MediaItem.last_searched_at)
-        )
+        .options(load_only(MediaItem.guid, MediaItem.last_searched_at))
         .where(
             MediaItem.guid.in_(guids),
             or_(
@@ -55,7 +53,7 @@ async def enqueue_due(
     queued = 0
     for item in due:
         try:
-            if await enqueue(item.guid, user_guid, item.media_type.value):
+            if await enqueue(item.guid, user_guid):
                 item.last_searched_at = now
                 queued += 1
         except Exception:
@@ -70,7 +68,7 @@ async def enqueue_due(
 
 
 def _key(guid):
-    return "acquisition:song-search:" + str(guid)
+    return "acquisition:release-search:" + str(guid)
 
 
 async def active(guid) -> bool:
@@ -78,7 +76,7 @@ async def active(guid) -> bool:
         async with asyncio.timeout(0.3):
             return bool(await (await get_redis()).exists(_key(guid)))
     except Exception:
-        logger.debug("Song search state unavailable", exc_info=True)
+        logger.debug("Release search state unavailable", exc_info=True)
         return False
 
 
@@ -96,15 +94,11 @@ async def finished(guid, ticket: str | None) -> None:
                 ticket,
             )
     except Exception:
-        logger.debug("Could not clear song search state", exc_info=True)
+        logger.debug("Could not clear release search state", exc_info=True)
 
 
-async def enqueue(guid, user_guid, media_type) -> bool:
+async def enqueue(guid, user_guid) -> bool:
     owner = str(user_guid) if user_guid else None
-    if media_type != "SONGS":
-        await worker_task("search_media_item_releases").kiq(str(guid), owner)
-        return True
-
     ticket: str | None
     ticket = uuid4().hex
     try:
@@ -114,11 +108,11 @@ async def enqueue(guid, user_guid, media_type) -> bool:
             if not await redis.set(_key(guid), ticket, nx=True, ex=90):
                 return False
     except Exception:
-        logger.debug("Could not reserve song search", exc_info=True)
+        logger.debug("Could not reserve release search", exc_info=True)
         ticket = None
     try:
         await worker_task("search_media_item_releases").kiq(
-            str(guid), owner, song_ticket=ticket
+            str(guid), owner, search_ticket=ticket
         )
     except BaseException:
         await finished(guid, ticket)

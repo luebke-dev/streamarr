@@ -14,7 +14,7 @@ pytestmark = pytest.mark.asyncio
 
 
 async def test_delete_preserves_shared_episode_file(
-    client, db_session, test_superuser, admin_headers, tmp_path
+    client, db_session, admin_headers, tmp_path
 ):
     path = tmp_path / "double.mkv"
     path.write_bytes(b"demo")
@@ -181,7 +181,7 @@ async def test_failed_search(db_session, test_user):
 async def test_prefetch_across_seasons_respects_the_current_user(
     db_session, test_superuser, legacy
 ):
-    from streamarr.modules.downloads.services.download_status import playback_requested
+    from streamarr.modules.playback.queries import current_download
 
     show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
     episodes = []
@@ -223,5 +223,5 @@ async def test_prefetch_across_seasons_respects_the_current_user(
     # Dispatch runs in another worker, after release selection. A prefetch
     # must not make an availability check claim the user pressed Play.
     following = episodes[1].guid
-    assert not await playback_requested(following)
+    assert await current_download(db_session, following) is None
     assert send.await_args.kwargs["priority"] == 9

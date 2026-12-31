@@ -119,21 +119,36 @@ async def test_download_obeys_account_time_budget(
         task_outbox.assert_not_awaited()
 
 
-@pytest.mark.parametrize("with_offer", [False, True])
+@pytest.mark.parametrize("offer", ["missing", "web", "cam"])
 async def test_confirmed_download_uses_the_playback_dispatch(
-    assistant, test_user, db_session, task_outbox, with_offer
+    assistant, test_user, db_session, task_outbox, offer
 ):
     from streamarr.infrastructure.messaging.broker import broker
     from streamarr.modules.acquisition import tasks
+    from streamarr.modules.acquisition.services.quality_profile import default_profile
     from streamarr.modules.downloads.clients.base import PLAY_NOW
+    from streamarr.modules.downloads.tasks import add_download
+    from streamarr.modules.media.models.media import MediaRelease, MediaType
+    from streamarr.modules.playback.queries import current_download
     from streamarr.modules.settings.services.store import SettingsService
 
-    from .test_downloads_api import _create_movie_with_release_link
+    from .test_downloads_api import _create_downloader, _create_movie_with_release_link
 
-    if with_offer:
-        movie, _ = await _create_movie_with_release_link(db_session)
-    else:
+    if offer == "missing":
         movie = await _create_media_item(db_session)
+    else:
+        await _create_downloader(db_session)
+        movie, link = await _create_movie_with_release_link(db_session)
+        release = await db_session.get(MediaRelease, link.media_release_guid)
+        release.release_metadata = {"resolution": "1080p", "source": offer}
+        if offer == "cam":
+            profile = default_profile(MediaType.MOVIES)
+            next(q for q in profile.items if q.id == "cam").allowed = True
+            release.title = "Fixture.1080p.CAM"
+            await SettingsService(db_session).set(
+                "quality.profile.movies", profile.model_dump(mode="json")
+            )
+        await db_session.commit()
     await SettingsService(db_session).set(
         "plugin.movies.enable_on_demand_downloads", True
     )
@@ -142,13 +157,31 @@ async def test_confirmed_download_uses_the_playback_dispatch(
         result = await call(
             session, "download_on_demand", guid=str(movie.guid), confirmed=True
         )
+        if offer == "cam":
+            assert result == {
+                "status": "confirm_quality",
+                "quality_warning": {
+                    "source_id": str(release.guid),
+                    "kind": "cam",
+                    "download": True,
+                },
+            }
+            task_outbox.assert_not_awaited()
+            result = await call(
+                session,
+                "download_on_demand",
+                guid=str(movie.guid),
+                confirmed=True,
+                confirmed_quality=result["quality_warning"]["source_id"],
+            )
         task_outbox.assert_awaited_once()
         message = broker.formatter.loads(task_outbox.await_args.args[0].message)
-        if with_offer:
+        if offer != "missing":
             assert result["status"] == "downloading"
-            assert message.task_name == tasks.auto_download_media_item.task_name
-            assert message.args == [str(movie.guid), None, str(test_user.guid)]
-            assert message.kwargs["priority"] == PLAY_NOW
+            assert message.task_name == add_download.task_name
+            job = await current_download(db_session, movie.guid)
+            assert job.priority == PLAY_NOW
+            assert message.args == [str(link.guid), str(test_user.guid), str(job.guid)]
         else:
             assert result["status"] == "searching"
             assert message.task_name == tasks.search_media_item_releases.task_name

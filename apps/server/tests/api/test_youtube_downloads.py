@@ -592,9 +592,12 @@ async def test_play_poll_waits_for_search_even_after_recent_lookup(
         auto_download_media_item,
         search_media_item_releases,
     )
+    from streamarr.modules.downloads.tasks import add_music_download
+    from streamarr.modules.playback.queries import current_download
     from streamarr.modules.playback.services.availability import check_availability
     from streamarr.modules.playback.services.play import resolve_play_action
 
+    monkeypatch.setattr(add_music_download, "kiq", AsyncMock())
     dispatch = AsyncMock()
     acquire = AsyncMock()
     monkeypatch.setattr(search_media_item_releases, "kiq", dispatch)
@@ -630,10 +633,11 @@ async def test_play_poll_waits_for_search_even_after_recent_lookup(
     assert not await search_dispatch.active(selected.guid)
     if found:
         assert [path for path, _ in provider[1]] == ["/api/search", "/api/inspect"]
-        assert await poll() in {"downloadable", "downloading"}
+        assert await poll() == "downloadable"
         assert await play() == "downloading"
-        acquire.assert_awaited_once()
-        assert acquire.await_args.kwargs["priority"] == 10
+        add_music_download.kiq.assert_awaited_once()
+        assert (await current_download(db_session, selected.guid)).priority == 10
+        acquire.assert_not_awaited()
     else:
         assert await poll() == "unavailable"
         acquire.assert_not_awaited()
@@ -648,10 +652,10 @@ async def test_failed_search_dispatch_does_not_leave_a_waiting_player(monkeypatc
     dispatch = AsyncMock(side_effect=RuntimeError("test dispatch"))
     monkeypatch.setattr(search_media_item_releases, "kiq", dispatch)
     with pytest.raises(RuntimeError, match="test dispatch"):
-        await search_dispatch.enqueue(guid, None, "SONGS")
+        await search_dispatch.enqueue(guid, None)
     assert not await search_dispatch.active(guid)
     dispatch.side_effect = None
-    assert await search_dispatch.enqueue(guid, None, "SONGS")
+    assert await search_dispatch.enqueue(guid, None)
     monkeypatch.setattr(
         ReleaseSearchService,
         "search_and_store_releases",

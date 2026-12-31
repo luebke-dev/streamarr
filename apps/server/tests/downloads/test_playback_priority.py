@@ -8,32 +8,19 @@ import httpx
 import pytest
 
 from streamarr.modules.acquisition import tasks
-from streamarr.modules.acquisition.services import policy
+from streamarr.modules.acquisition.services import policy, search_dispatch
+from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.downloads.services import download_control, download_status
+from streamarr.modules.downloads.services import download_control
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.playback.services import play
 
 pytestmark = pytest.mark.asyncio
-
-
-@pytest.fixture
-def priority_cache(monkeypatch):
-    keys = {}
-
-    async def put(key, value, *, ex, nx=False):
-        assert 0 < ex <= 900
-        if not nx or key not in keys:
-            keys[key] = value
-
-    redis = SimpleNamespace(set=put, get=AsyncMock(side_effect=keys.get))
-    monkeypatch.setattr(download_status, "get_redis", AsyncMock(return_value=redis))
-    return keys
 
 
 async def saved_job(db, *, status="Queued", kind="usenet_downloader", priority=5):
@@ -60,15 +47,12 @@ async def saved_job(db, *, status="Queued", kind="usenet_downloader", priority=5
     return job
 
 
-async def test_retry_reads_priority_from_database_without_cache(
-    db_session, priority_cache
-):
+async def test_retry_reads_priority_from_database_without_cache(db_session):
     job = await saved_job(db_session, status="pending", priority=PREFETCH)
     client = AsyncMock()
     client.add_by_url.side_effect = TimeoutError
     with pytest.raises(TimeoutError):
         await DownloadService._submit(client, "test", job)
-    priority_cache.clear()
     await db_session.refresh(job)
     client.add_by_url.side_effect = None
     client.add_by_url.return_value = {"job_id": str(job.guid)}
@@ -128,7 +112,7 @@ async def test_definitive_rejection_and_ambiguous_retry(monkeypatch, replay, cod
 
 @pytest.mark.parametrize("linked", [True, False])
 async def test_play_precedes_search_and_only_boosts_the_requested_item(
-    monkeypatch, priority_cache, linked
+    monkeypatch, linked
 ):
     media = uuid4()
     monkeypatch.setattr(play, "local_source", AsyncMock(return_value=None))
@@ -136,23 +120,28 @@ async def test_play_precedes_search_and_only_boosts_the_requested_item(
     monkeypatch.setattr(play, "release_flags", AsyncMock(return_value=(linked, linked)))
     monkeypatch.setattr(play, "download_limit_error", AsyncMock(return_value=None))
     monkeypatch.setattr(policy, "instant", AsyncMock(return_value=True))
-    enqueue = AsyncMock()
-    task = (
-        tasks.auto_download_media_item if linked else tasks.search_media_item_releases
+    claim = AsyncMock()
+    search = AsyncMock()
+    plan = SimpleNamespace(item=SimpleNamespace(media_type="BOOKS"), release=None)
+    monkeypatch.setattr(
+        AutoDownloadService, "plan_download", AsyncMock(return_value=plan)
     )
-    monkeypatch.setattr(task, "kiq", enqueue, raising=False)
+    monkeypatch.setattr(AutoDownloadService, "queue_plan", claim)
+    monkeypatch.setattr(tasks.search_media_item_releases, "kiq", search)
     action = await play.resolve_play_action(
         None, SimpleNamespace(title="Record", media_type="MOVIES"), media
     )
     assert action.status == ("downloading" if linked else "searching")
-    enqueue.assert_awaited_once()
-    assert len(priority_cache) == 1
     if linked:
-        assert enqueue.await_args.kwargs["priority"] == PLAY_NOW
+        search.assert_not_awaited()
+        claim.assert_awaited_once()
+        assert claim.await_args.kwargs["priority"] == PLAY_NOW
+        assert not await search_dispatch.active(media)
     else:
-        assert "priority" not in enqueue.await_args.kwargs
-    priority_cache.clear()
-    assert not await download_status.playback_requested(media)
+        claim.assert_not_awaited()
+        search.assert_awaited_once()
+        assert "priority" not in search.await_args.kwargs
+        assert await search_dispatch.active(media)
 
 
 @pytest.mark.parametrize("kind", ["usenet_downloader", "torrent_downloader"])

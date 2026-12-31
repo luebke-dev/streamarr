@@ -3,7 +3,6 @@
 import asyncio
 import json
 import uuid
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
@@ -21,6 +20,7 @@ from streamarr.modules.media.models.media import (
     MediaType,
 )
 from streamarr.modules.playback.schemas.play_token import PlayToken
+from streamarr.modules.playback.services.play import PlayAction
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 
@@ -36,14 +36,14 @@ async def _enable_transcoding_for_play_api_tests(db_session: AsyncSession):
 
 async def _create_media_item(db: AsyncSession, **overrides) -> MediaItem:
     now = datetime.now(UTC)
-    defaults = dict(
-        guid=uuid.uuid4(),
-        title="Test Movie",
-        media_type=MediaType.MOVIES,
-        availability_status=AvailabilityStatus.AVAILABLE,
-        created_at=now,
-        updated_at=now,
-    )
+    defaults = {
+        "guid": uuid.uuid4(),
+        "title": "Test Movie",
+        "media_type": MediaType.MOVIES,
+        "availability_status": AvailabilityStatus.AVAILABLE,
+        "created_at": now,
+        "updated_at": now,
+    }
     defaults.update(overrides)
     item = MediaItem(**defaults)
     db.add(item)
@@ -74,23 +74,23 @@ async def _create_media_file(db: AsyncSession, media_item_guid: uuid.UUID, **ove
         ],
         "format": {"duration": "7200.0"},
     })
-    defaults = dict(
-        guid=uuid.uuid4(),
-        media_item_guid=media_item_guid,
-        file_path="/data/movies/test_movie.mkv",
-        file_name="test_movie.mkv",
-        file_size=5_000_000_000,
-        duration=7200.0,
-        width=1920,
-        height=1080,
-        codec="h264",
-        bitrate=8_000_000,
-        probe_data=probe,
-        quality="1080p",
-        format="mkv",
-        created_at=now,
-        updated_at=now,
-    )
+    defaults = {
+        "guid": uuid.uuid4(),
+        "media_item_guid": media_item_guid,
+        "file_path": "/data/movies/test_movie.mkv",
+        "file_name": "test_movie.mkv",
+        "file_size": 5_000_000_000,
+        "duration": 7200.0,
+        "width": 1920,
+        "height": 1080,
+        "codec": "h264",
+        "bitrate": 8_000_000,
+        "probe_data": probe,
+        "quality": "1080p",
+        "format": "mkv",
+        "created_at": now,
+        "updated_at": now,
+    }
     defaults.update(overrides)
     f = MediaFile(**defaults)
     db.add(f)
@@ -111,19 +111,6 @@ def _make_play_token(content_id: uuid.UUID, user_guid: uuid.UUID) -> PlayToken:
         created_at=datetime.now(UTC),
         last_accessed_at=datetime.now(UTC),
     )
-
-
-@dataclass
-class _FakePlayAction:
-    status: str
-    message: str
-    file: object | None = None
-    file_path: str | None = None
-    probe_data: dict | None = None
-    download_progress: float | None = None
-    download_status: str | None = None
-    download_phase: str | None = None
-    download_status_detail: str | None = None
 
 
 # ============================================================================
@@ -275,7 +262,7 @@ class TestPlayMedia:
     ):
         """When no releases exist, endpoint returns 'searching' status."""
         item = await _create_media_item(db_session)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="searching",
             message="Searching for releases...",
         )
@@ -300,7 +287,7 @@ class TestPlayMedia:
     ):
         """When a download is in progress, endpoint returns 'downloading' status."""
         item = await _create_media_item(db_session)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="downloading",
             message="Download in progress",
             download_progress=45.5,
@@ -344,7 +331,7 @@ class TestPlayMedia:
         await db_session.commit()
 
         probe = json.loads(file.probe_data)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=file,
@@ -415,7 +402,7 @@ class TestPlayMedia:
             format="mp4",
         )
         probe = json.loads(file.probe_data)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=file,
@@ -469,7 +456,7 @@ class TestPlayMedia:
             format="mp4",
         )
         probe = json.loads(file.probe_data)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=file,
@@ -545,7 +532,7 @@ class TestPlayMedia:
         await db_session.commit()
 
         probe = json.loads(file.probe_data)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=file,
@@ -603,7 +590,7 @@ class TestPlayMedia:
             format="mp4",
         )
         probe = json.loads(file.probe_data)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=file,
@@ -681,7 +668,7 @@ class TestPlayMedia:
         )
 
         probe = json.loads(second.probe_data)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=second,
@@ -761,7 +748,7 @@ class TestPlayMedia:
         file = await _create_media_file(db_session, item.guid)
         probe = json.loads(file.probe_data)
 
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready",
             file=file,
@@ -1309,7 +1296,7 @@ class TestSeekMedia:
     ):
         """Successful seek creates new session and returns token."""
         item = await _create_media_item(db_session)
-        file = await _create_media_file(db_session, item.guid)
+        await _create_media_file(db_session, item.guid)
 
         play_token = _make_play_token(item.guid, test_user.guid)
         token_service = AsyncMock()
@@ -1493,7 +1480,7 @@ class TestPlayMediaNoFiles:
     ):
         """When media exists but has no files, resolve_play_action returns searching."""
         item = await _create_media_item(db_session)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="searching",
             message="No files available, searching...",
         )
@@ -1528,7 +1515,7 @@ class TestPlayAudioOnly:
             duration=240.0,
         )
 
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready to play",
             file=file,
@@ -1565,7 +1552,7 @@ class TestSeekMediaExtended:
     ):
         """Seek with old_session_id tries to terminate old container."""
         item = await _create_media_item(db_session)
-        file = await _create_media_file(db_session, item.guid)
+        await _create_media_file(db_session, item.guid)
 
         play_token = _make_play_token(item.guid, test_user.guid)
         token_service = AsyncMock()
@@ -1597,7 +1584,7 @@ class TestSeekMediaExtended:
     ):
         """Seek with explicit audio_track parameter."""
         item = await _create_media_item(db_session)
-        file = await _create_media_file(db_session, item.guid)
+        await _create_media_file(db_session, item.guid)
 
         play_token = _make_play_token(item.guid, test_user.guid)
         token_service = AsyncMock()
@@ -1641,7 +1628,7 @@ class TestSeekMediaExtended:
             title="Episode 1",
             parent_guid=season.guid,
         )
-        file = await _create_media_file(db_session, episode.guid)
+        await _create_media_file(db_session, episode.guid)
 
         play_token = _make_play_token(episode.guid, test_user.guid)
         token_service = AsyncMock()
@@ -1687,7 +1674,7 @@ class TestPlayMediaConcurrentLimit:
         file = await _create_media_file(db_session, item.guid)
         probe = json.loads(file.probe_data)
 
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready",
             file=file,
@@ -1742,7 +1729,7 @@ class TestPlayMediaDownloadBranch:
     ):
         """Downloading with download_status but no download_progress."""
         item = await _create_media_item(db_session)
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="downloading",
             message="Download starting",
             download_progress=None,
@@ -1840,7 +1827,7 @@ class TestPlayMediaCodecParams:
         file = await _create_media_file(db_session, item.guid)
         probe = json.loads(file.probe_data)
 
-        mock_resolve.return_value = _FakePlayAction(
+        mock_resolve.return_value = PlayAction(
             status="ready",
             message="Ready",
             file=file,

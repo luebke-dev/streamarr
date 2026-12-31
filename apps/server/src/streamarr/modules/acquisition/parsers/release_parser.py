@@ -9,6 +9,7 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import Literal
 
 logger = logging.getLogger(__name__)
 
@@ -735,6 +736,21 @@ class ReleaseParser:
     )
 
     @classmethod
+    def quality_warning(
+        cls, title: str, metadata: dict | None = None
+    ) -> Literal["cam", "low_quality"] | None:
+        """Use structured tags first and cover older releases without them."""
+        data = metadata or {}
+        match = cls._LOW_QUALITY_RE.search(str(data.get("source") or ""))
+        if not match:
+            match = cls._LOW_QUALITY_RE.search(title)
+        if match and match[1].upper() in {"CAM", "HDCAM", "HQCAM"}:
+            return "cam"
+        if match or data.get("is_low_quality") is True:
+            return "low_quality"
+        return None
+
+    @classmethod
     def is_low_quality(cls, title: str) -> bool:
         """
         Check if release is low quality (CAM, TELESYNC, etc.).
@@ -742,4 +758,4 @@ class ReleaseParser:
         Uses word-boundary matching to avoid false positives
         (e.g. "TS" must not match in group names like "TSCC").
         """
-        return bool(cls._LOW_QUALITY_RE.search(title))
+        return cls.quality_warning(title) is not None

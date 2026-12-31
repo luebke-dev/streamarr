@@ -1398,6 +1398,7 @@ async def get_media_availability(
         "target_action": avail.target_action,
         "progress_seconds": avail.progress_seconds,
         "download_progress": avail.download_progress,
+        "download_speed_bps": getattr(avail, "download_speed_bps", None),
         "download_status": avail.download_status,
         "download_phase": getattr(avail, "download_phase", None),
         "download_status_detail": getattr(avail, "download_status_detail", None),

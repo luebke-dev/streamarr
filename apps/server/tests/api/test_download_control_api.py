@@ -101,6 +101,186 @@ async def stub_downloader(db_session: AsyncSession, monkeypatch):
 
 
 class TestPlaybackQueueState:
+    async def test_episode_search_then_play_reserves_just_one_download(
+        self, client, db_session, stub_downloader, user_headers, monkeypatch
+    ):
+        from streamarr.modules.acquisition import tasks
+        from streamarr.modules.acquisition.services import search_dispatch
+        from streamarr.modules.downloads.clients.base import PLAY_NOW
+        from streamarr.modules.downloads.tasks import add_show_download
+        from streamarr.modules.playback.queries import current_download
+
+        search, dispatch = AsyncMock(), AsyncMock()
+        monkeypatch.setattr(tasks.search_media_item_releases, "kiq", search)
+        monkeypatch.setattr(add_show_download, "kiq", dispatch)
+        series = MediaItem(
+            guid=uuid.uuid4(), title="Fixture", media_type=MediaType.SHOWS
+        )
+        season = MediaItem(
+            guid=uuid.uuid4(),
+            title="Season",
+            media_type=MediaType.SEASONS,
+            parent_guid=series.guid,
+            sequence_number=1,
+        )
+        episode = MediaItem(
+            guid=uuid.uuid4(),
+            title="Pilot",
+            media_type=MediaType.EPISODES,
+            parent_guid=season.guid,
+            sequence_number=1,
+        )
+        db_session.add_all([series, season, episode])
+        await db_session.commit()
+        play = f"/api/play/{episode.guid}"
+        poll = f"/api/media/{episode.guid}/availability"
+        first = await client.post(play, headers=user_headers)
+        assert first.status_code == 200
+        assert first.json()["download_phase"] == "searching"
+        assert (await client.get(poll, headers=user_headers)).json()[
+            "status"
+        ] == "searching"
+        search.assert_awaited_once()
+        dispatch.assert_not_awaited()
+
+        db_session.add(
+            MediaRelease(
+                guid=uuid.uuid4(),
+                media_item_guid=episode.guid,
+                title="Fixture.S01E01.German.1080p.BluRay",
+                release_metadata={"source": "bluray", "resolution": "1080p"},
+                links=[
+                    MediaReleaseLink(
+                        guid=uuid.uuid4(),
+                        link_type="nzb",
+                        link="https://example.invalid/episode",
+                    )
+                ],
+            )
+        )
+        await db_session.commit()
+        await search_dispatch.finished(
+            episode.guid, search.await_args.kwargs["search_ticket"]
+        )
+        found = (await client.get(poll, headers=user_headers)).json()
+        assert found["status"] == "downloadable"
+        assert await current_download(db_session, episode.guid) is None
+        for _ in range(2):
+            assert (await client.post(play, headers=user_headers)).json()[
+                "status"
+            ] == "downloading"
+        assert (await current_download(db_session, episode.guid)).priority == PLAY_NOW
+        dispatch.assert_awaited_once()
+        search.assert_awaited_once()
+
+    async def test_play_waits_only_for_a_real_claim(
+        self, client, db_session, stub_downloader, test_user, user_headers, monkeypatch
+    ):
+        """A usable URL can still be disallowed by the movie profile."""
+        from streamarr.modules.acquisition import tasks
+        from streamarr.modules.acquisition.services.quality_profile import (
+            default_profile,
+        )
+        from streamarr.modules.downloads.clients.base import PLAY_NOW
+        from streamarr.modules.downloads.tasks import add_download
+        from streamarr.modules.playback.queries import current_download
+        from streamarr.modules.settings.services.store import SettingsService
+
+        profile = default_profile(MediaType.MOVIES)
+        cam = next(q for q in profile.items if q.id == "cam")
+        cam.allowed = False
+        settings = SettingsService(db_session)
+        await settings.set("quality.profile.movies", profile.model_dump(mode="json"))
+        movie = MediaItem(title="Fixture", media_type=MediaType.MOVIES)
+        db_session.add(movie)
+        await db_session.flush()
+        link = MediaReleaseLink(
+            guid=uuid.uuid4(), link_type="nzb", link="https://example.invalid/fixture"
+        )
+        db_session.add(
+            MediaRelease(
+                guid=uuid.uuid4(),
+                media_item_guid=movie.guid,
+                title="Fixture.1080p.CAM",
+                release_metadata={"source": "cam", "resolution": "1080p"},
+                links=[link],
+            )
+        )
+        await db_session.commit()
+        for task in (
+            tasks.search_media_item_releases,
+            tasks.auto_download_media_item,
+            add_download,
+        ):
+            monkeypatch.setattr(task, "kiq", AsyncMock())
+
+        async def play(confirmed=None):
+            response = await client.post(
+                f"/api/play/{movie.guid}",
+                headers=user_headers,
+                params={"confirmed_quality": str(confirmed)} if confirmed else {},
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        async def poll():
+            response = await client.get(
+                f"/api/media/{movie.guid}/availability", headers=user_headers
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        assert (await play())["status"] == "no-release"
+        assert (await poll())["status"] != "downloading"
+        assert await current_download(db_session, movie.guid) is None
+        add_download.kiq.assert_not_awaited()
+
+        cam.allowed = True
+        await settings.set("quality.profile.movies", profile.model_dump(mode="json"))
+        warning = await play()
+        assert warning["status"] == "confirm_quality"
+        assert warning["quality_warning"] == {
+            "source_id": str(link.media_release_guid),
+            "kind": "cam",
+            "download": True,
+        }
+        assert "https://" not in str(warning)
+        assert (await play(uuid.uuid4()))["status"] == "confirm_quality"
+        assert await current_download(db_session, movie.guid) is None
+        add_download.kiq.assert_not_awaited()
+        assert (await play(link.media_release_guid))["status"] == "downloading"
+        assert (await play())["status"] == "downloading"
+        job = await current_download(db_session, movie.guid)
+        assert job.priority == PLAY_NOW
+        job.status, job.progress, job.speed_bps = "Downloading", 36.2, 11_000_000
+        await db_session.commit()
+        for state in (await poll(), await play()):
+            assert state["download_progress"] == 36.2
+            assert state["download_speed_bps"] == 11_000_000
+        job.external_id = str(uuid.uuid4())
+        await db_session.commit()
+        stub_downloader.get_processing = AsyncMock(
+            return_value={"phase": "extracting", "progress": 71}
+        )
+        for state in (await poll(), await play()):
+            assert state["download_phase"] == "extracting"
+            assert state["download_progress"] == 71
+            assert not state.get("download_speed_bps")
+        stub_downloader.get_processing.side_effect = TimeoutError
+        fallback = await poll()
+        assert fallback["download_phase"] == "downloading"
+        assert fallback["download_progress"] == 36.2
+        job.status = "Paused"
+        await db_session.commit()
+        for state in (await poll(), await play()):
+            assert state["download_phase"] == "paused"
+            assert not state.get("download_speed_bps")
+        add_download.kiq.assert_awaited_once_with(
+            str(link.guid), str(test_user.guid), str(job.guid)
+        )
+        tasks.search_media_item_releases.kiq.assert_not_awaited()
+        tasks.auto_download_media_item.kiq.assert_not_awaited()
+
     async def test_play_and_poll_expose_global_pause_without_changing_job(
         self, db_session, stub_downloader
     ):

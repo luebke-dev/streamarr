@@ -102,6 +102,7 @@ class PlayMediaRequest:
     direct_file_seek: bool = False
     local_only: bool = False
     game_platform: str | None = None
+    confirmed_quality: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -220,14 +221,17 @@ def content_type_for_media_type(media_type: MediaType) -> str:
 
 def _play_action_payload(action) -> dict:
     result = {"status": action.status, "message": action.message}
-    if action.download_progress is not None:
-        result["download_progress"] = action.download_progress
-    if action.download_status is not None:
-        result["download_status"] = action.download_status
-    if action.download_phase is not None:
-        result["download_phase"] = action.download_phase
-    if action.download_status_detail is not None:
-        result["download_status_detail"] = action.download_status_detail
+    for name in (
+        "download_progress",
+        "download_status",
+        "download_speed_bps",
+        "download_phase",
+        "download_status_detail",
+        "quality_warning",
+    ):
+        value = getattr(action, name)
+        if value is not None:
+            result[name] = value
     return result
 
 
@@ -504,6 +508,7 @@ class PlaybackSessionService:
             user_guid=current_user.guid,
             media_source_id=request.media_source_id,
             intent="local_only" if request.local_only else "play",
+            confirmed_quality=request.confirmed_quality,
         )
         if action.status != "ready":
             return _play_action_payload(action)

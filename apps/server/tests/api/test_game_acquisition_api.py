@@ -149,10 +149,13 @@ async def test_game_search_is_title_wide_then_uses_only_selected_offer(
     availability_url = f"/api/media/{game.guid}/availability"
     first = await client.get(availability_url, headers=user_headers)
     assert first.json()["status"] == "searching"
-    tasks.search_media_item_releases.kiq.assert_awaited_once_with(
-        str(game.guid), str(test_user.guid)
-    )
+    search = tasks.search_media_item_releases.kiq
+    search.assert_awaited_once()
+    assert search.await_args.args == (str(game.guid), str(test_user.guid))
+    from streamarr.modules.acquisition.services import search_dispatch
+
     await ReleaseSearchService(db).search_and_store_releases(str(game.guid))
+    await search_dispatch.finished(game.guid, search.await_args.kwargs["search_ticket"])
     request.assert_awaited_once_with(
         function="search", params={"q": game.title, "cat": "1000,4050"}
     )
@@ -210,9 +213,14 @@ async def test_no_download_for_rejected_missing_or_incompatible_links(
         f"/api/play/{game.guid}?game_platform=n64", headers=user_headers
     )
     assert action.json()["status"] == "searching"
+    from streamarr.modules.acquisition.services import search_dispatch
+
+    search = tasks.search_media_item_releases.kiq
+    assert (await check_availability(db, game, test_user.guid)).status == "searching"
+    search.assert_awaited_once()
+    await search_dispatch.finished(game.guid, search.await_args.kwargs["search_ticket"])
     state = await check_availability(db, game, test_user.guid)
     assert state.status == "unavailable"
-    tasks.search_media_item_releases.kiq.assert_awaited_once()
     game.last_searched_at = datetime.now(UTC) - timedelta(hours=25)
     await db.commit()
     assert (await check_availability(db, game, test_user.guid)).status == "searching"

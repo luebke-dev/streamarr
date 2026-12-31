@@ -24,7 +24,7 @@ async def search_media_item_releases(
     media_item_guid: str,
     user_guid: str | None = None,
     force: bool = False,
-    song_ticket: str | None = None,
+    search_ticket: str | None = None,
 ) -> None:
     """Search for releases for a specific media item and store them (without downloading).
 
@@ -54,10 +54,10 @@ async def search_media_item_releases(
         )
         raise
     finally:
-        if song_ticket:
+        if search_ticket:
             from streamarr.modules.acquisition.services import search_dispatch
 
-            await search_dispatch.finished(media_item_guid, song_ticket)
+            await search_dispatch.finished(media_item_guid, search_ticket)
 
 
 async def _backfill_pending(db, media_item_guid: str, user_guid: str | None) -> bool:

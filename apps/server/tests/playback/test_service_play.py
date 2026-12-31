@@ -24,14 +24,14 @@ from streamarr.modules.playback.services.play import (
 # ---------------------------------------------------------------------------
 
 def _make_file(**overrides):
-    defaults = dict(
-        codec="h264",
-        width=1920,
-        height=1080,
-        file_path="/library/movies/test.mkv",
-        file_size=5000000,
-        duration=7200,
-    )
+    defaults = {
+        "codec": "h264",
+        "width": 1920,
+        "height": 1080,
+        "file_path": "/library/movies/test.mkv",
+        "file_size": 5000000,
+        "duration": 7200,
+    }
     defaults.update(overrides)
     f = MagicMock()
     for k, v in defaults.items():
@@ -273,23 +273,47 @@ class TestResolvePlayAction:
         media_id = uuid.uuid4()
         user_id = test_user.guid
         with (
-            patch("streamarr.modules.playback.services.play.local_source", return_value=None),
-            patch("streamarr.modules.playback.services.play.current_download", return_value=None),
-            patch("streamarr.modules.playback.services.play.release_flags", return_value=flags),
-            patch.object(acquisition_tasks.auto_download_media_item, "kiq", AsyncMock()) as enqueue,
-            patch.object(acquisition_tasks.search_media_item_releases, "kiq", AsyncMock()) as search,
+            patch(
+                "streamarr.modules.playback.services.play.local_source",
+                return_value=None,
+            ),
+            patch(
+                "streamarr.modules.playback.services.play.current_download",
+                return_value=None,
+            ),
+            patch(
+                "streamarr.modules.playback.services.play.release_flags",
+                return_value=flags,
+            ),
+            patch(
+                "streamarr.modules.acquisition.services.auto_download.AutoDownloadService.plan_download",
+                return_value=MagicMock(),
+            ) as plan,
+            patch(
+                "streamarr.modules.acquisition.services.auto_download.AutoDownloadService.queue_plan",
+                new_callable=AsyncMock,
+            ) as claim,
+            patch.object(
+                acquisition_tasks.search_media_item_releases, "kiq", AsyncMock()
+            ) as search,
         ):
             result = await resolve_play_action(db_session, MagicMock(title="Test Movie"), media_id, user_guid=user_id)
 
         if flags[1]:
             assert result.status == "downloading"
-            assert result.download_status == "preparing"
-            enqueue.assert_awaited_once_with(str(media_id), None, str(user_id), priority=PLAY_NOW)
+            assert result.download_phase == "queued"
+            plan.assert_awaited_once_with(
+                str(media_id), user_guid=str(user_id), platform=None, priority=PLAY_NOW
+            )
+            claim.assert_awaited_once_with(
+                plan.return_value, str(user_id), priority=PLAY_NOW
+            )
             search.assert_not_awaited()
         else:
             assert result.status == "searching"
-            search.assert_awaited_once_with(str(media_id), str(user_id))
-            enqueue.assert_not_awaited()
+            search.assert_awaited_once()
+            assert search.await_args.args == (str(media_id), str(user_id))
+            claim.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

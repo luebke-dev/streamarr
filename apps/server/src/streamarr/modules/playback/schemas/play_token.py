@@ -1,9 +1,18 @@
 """Schemas for play tokens."""
 
 from datetime import UTC, datetime
+from typing import Literal, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+
+class VideoQualityWarning(TypedDict):
+    """Minimum information for a player to ask about one edition."""
+
+    source_id: str
+    kind: Literal["cam", "low_quality"]
+    download: bool
 
 
 class PlayTokenCreate(BaseModel):

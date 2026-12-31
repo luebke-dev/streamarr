@@ -9,16 +9,16 @@ from streamarr.infrastructure.messaging.broker import worker_task
 from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
 from streamarr.modules.downloads.services.download_control import (
     needs_promotion,
-    playback_download_phase,
+    playback_download_state,
     prioritize_playback,
 )
-from streamarr.modules.downloads.services.download_status import note_playback_request
 from streamarr.modules.media.models.media import MediaFile, MediaType
 from streamarr.modules.playback.queries import (
     current_download,
     release_flags,
     song_sources_failed,
 )
+from streamarr.modules.playback.schemas.play_token import VideoQualityWarning
 
 # ---------------------------------------------------------------------------
 # Backwards-compatible re-exports.
@@ -46,7 +46,10 @@ from streamarr.modules.playback.services.decision import (  # noqa: F401  (re-ex
     negotiate_codecs,
     parse_probe_data,
 )
-from streamarr.modules.playback.services.source_selection import local_source
+from streamarr.modules.playback.services.source_selection import (
+    local_source,
+    quality_warning,
+)
 from streamarr.modules.transcoding.services.transcode_lifecycle import (  # noqa: F401  (re-export)
     _probe_video_with_computing_service,
     _structure_probe_data,
@@ -69,7 +72,7 @@ logger = logging.getLogger(__name__)
 class PlayAction:
     """Result of resolving what action to take for a play request."""
 
-    status: str  # "ready", "downloading", "searching", "no-release", "error"
+    status: str
     message: str
     # Only when status == "ready"
     file: MediaFile | None = None
@@ -77,9 +80,11 @@ class PlayAction:
     probe_data: dict | None = None
     # Download or local file analysis state
     download_progress: float | None = None
+    download_speed_bps: int | None = None
     download_status: str | None = None
     download_phase: str | None = None
     download_status_detail: str | None = None
+    quality_warning: VideoQualityWarning | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -189,23 +194,10 @@ async def _local_play_action(
 
 
 async def _download_action(existing_download) -> PlayAction:
-    from streamarr.modules.downloads.models.downloads import DownloadStatus
-
-    if existing_download.status == DownloadStatus.COMPLETED:
-        return PlayAction(
-            status="downloading",
-            message="Download complete, importing...",
-            download_progress=100.0,
-            download_status="importing",
-            download_phase="importing",
-        )
     return PlayAction(
         status="downloading",
         message=f"Download in progress: {existing_download.status}",
-        download_progress=existing_download.progress or 0.0,
-        download_status=existing_download.status,
-        download_phase=await playback_download_phase(existing_download),
-        download_status_detail=existing_download.error_reason,
+        **await playback_download_state(existing_download),
     )
 
 
@@ -269,7 +261,6 @@ async def request_game_download(
     permissions=None,
 ) -> PlayAction:
     """Resolve one explicit game offer. Never dispatch a speculative transfer."""
-    from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
     from streamarr.modules.acquisition.services.policy import instant
     from streamarr.modules.gaming.services.game_offerings import offered_platforms
     from streamarr.modules.gaming.services.game_releases import (
@@ -303,24 +294,70 @@ async def request_game_download(
         return PlayAction(
             status="unavailable", message="Select an available game platform"
         )
-    if error := await download_limit_error(db, user_guid, True):
-        return error
+    return await _claim_for_playback(db, item.guid, user_guid, platform=platform)
 
-    # Reserve the actual job using the existing planner. A rejected release
-    # or missing downloader must not look like a pending game session.
-    result = await AutoDownloadService(db).auto_download(
-        str(item.guid),
-        user_guid=str(user_guid),
-        platform=platform,
-        priority=PLAY_NOW,
-        search_missing=False,
-    )
-    if not result:
-        return PlayAction(
-            status="unavailable", message="No usable release for this platform"
-        )
+
+def _confirm_quality(warning: VideoQualityWarning) -> PlayAction:
     return PlayAction(
-        status="downloading", message="Game download queued", download_phase="preparing"
+        status="confirm_quality", message="Low quality video", quality_warning=warning
+    )
+
+
+async def _claim_for_playback(
+    db: AsyncSession,
+    media_id: UUID,
+    user_guid: UUID | None,
+    *,
+    platform: str | None = None,
+    confirmed_quality: UUID | None = None,
+) -> PlayAction:
+    """Only show progress after the planner has reserved a real download.
+
+    Rank the stored offers locally. External searches and the transfer itself
+    stay in the worker. Acquisition still checks limits after a search.
+    """
+    from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+
+    service = AutoDownloadService(db)
+    user = str(user_guid) if user_guid else None
+    plan = await service.plan_download(
+        str(media_id), user_guid=user, platform=platform, priority=PLAY_NOW
+    )
+    if plan:
+        if warning := await quality_warning(
+            db, plan.item.media_type, plan.release, confirmed_quality
+        ):
+            return _confirm_quality(warning)
+        if error := await download_limit_error(db, user_guid, True):
+            return error
+        claimed = await service.queue_plan(plan, user, priority=PLAY_NOW)
+        if claimed:
+            return PlayAction(
+                status="downloading",
+                message="Download queued",
+                download_progress=0.0,
+                download_status="pending",
+                download_phase="queued",
+            )
+
+    # Another player may have claimed this item after our first lookup.
+    existing = await current_download(db, media_id)
+    if existing is not None:
+        if platform:
+            from streamarr.modules.gaming.services.game_releases import (
+                download_platform,
+            )
+
+            if await download_platform(db, existing) != platform:
+                return PlayAction(
+                    status="error", message="Another platform is already downloading"
+                )
+        return await _download_action(existing)
+    return PlayAction(
+        status="unavailable" if platform else "no-release",
+        message="No suitable release for this title",
+        download_status="failed",
+        download_phase="no_matching_release",
     )
 
 
@@ -332,6 +369,7 @@ async def resolve_play_action(
     media_source_id: UUID | None = None,
     *,
     intent: Literal["play", "local_only", "download"] = "play",
+    confirmed_quality: UUID | None = None,
 ) -> PlayAction:
     """Share local, search and download decisions for playback and explicit grabs."""
     from streamarr.modules.acquisition.services.policy import instant
@@ -342,9 +380,10 @@ async def resolve_play_action(
         db, media_id, media_source_id, retries=1 if intent == "local_only" else 3
     )
     if file:
-        return await _local_play_action(
-            file, media_type=getattr(media_item, "media_type", None)
-        )
+        media_type = getattr(media_item, "media_type", None)
+        if warning := await quality_warning(db, media_type, file, confirmed_quality):
+            return _confirm_quality(warning)
+        return await _local_play_action(file, media_type=media_type)
     if intent == "local_only":
         return PlayAction(status="unavailable", message="No local file available")
     allowed = intent == "download" or await instant(db, media_item)
@@ -356,11 +395,17 @@ async def resolve_play_action(
     if not allowed:
         return PlayAction(status="request", message="Media request required")
 
-    return await _start_on_demand(db, media_item, media_id, user_guid)
+    return await _start_on_demand(
+        db, media_item, media_id, user_guid, confirmed_quality
+    )
 
 
 async def _start_on_demand(
-    db: AsyncSession, media_item, media_id: UUID, user_guid: UUID | None
+    db: AsyncSession,
+    media_item,
+    media_id: UUID,
+    user_guid: UUID | None,
+    confirmed_quality: UUID | None,
 ) -> PlayAction:
     """Choose a new download or a search once policy and existing jobs are resolved."""
     from streamarr.modules.acquisition.services import search_dispatch
@@ -372,26 +417,17 @@ async def _start_on_demand(
         )
 
     _, has_links = await release_flags(db, media_id)
-    error = await download_limit_error(db, user_guid, has_links)
-    if error:
-        return error
-    await note_playback_request(media_id)
     if has_links:
-        await worker_task("auto_download_media_item").kiq(
-            str(media_id),
-            None,
-            str(user_guid) if user_guid else None,
-            priority=PLAY_NOW,
-        )
-        return PlayAction(
-            status="downloading",
-            message="Preparing download...",
-            download_progress=0.0,
-            download_status="preparing",
-            download_phase="preparing",
-        )
+        from streamarr.modules.downloads.queries import youtube_unsearched
 
-    await search_dispatch.enqueue(media_id, user_guid, media_type)
+        if media_type != MediaType.SONGS or not await youtube_unsearched(db, media_id):
+            return await _claim_for_playback(
+                db, media_id, user_guid, confirmed_quality=confirmed_quality
+            )
+
+    if error := await download_limit_error(db, user_guid, False):
+        return error
+    await search_dispatch.enqueue(media_id, user_guid)
     return PlayAction(
         status="searching",
         message=f"Searching releases for {media_item.title}...",

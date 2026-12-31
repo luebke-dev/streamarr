@@ -7,11 +7,10 @@ import httpx
 import pytest
 
 from streamarr.modules.acquisition import tasks
-from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
+from streamarr.modules.acquisition.services import search_dispatch
 from streamarr.modules.acquisition.services.release_search import ReleaseSearchService
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.services.download import DownloadService
-from streamarr.modules.downloads.services.download_status import playback_requested
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.downloads.tasks import add_music_download
 from streamarr.modules.media.models.media import (
@@ -125,25 +124,22 @@ async def test_song_acquisition_pause_and_direct_audio(
     assert (await play(local_only=True))["status"] == "unavailable"
     tasks.search_media_item_releases.kiq.assert_not_awaited()
     tasks.auto_download_media_item.kiq.assert_not_awaited()
-    assert not await playback_requested(song_id)
+    assert not await search_dispatch.active(song_id)
     assert (await play())["status"] == "searching"
-    assert await playback_requested(song_id)
+    assert await search_dispatch.active(song_id)
     search = tasks.search_media_item_releases.kiq
     search.assert_awaited_once()
     monkeypatch.setattr(ReleaseSearchService, "_publish_releases_updated", AsyncMock())
     await tasks.search_media_item_releases(
         *search.await_args.args, **search.await_args.kwargs
     )
-    assert (await availability())["download_phase"] == "preparing"
-    assert (await play())["download_phase"] == "preparing"
+    assert not await search_dispatch.active(song_id)
+    assert (await availability())["status"] == "downloadable"
+    assert (await play())["download_phase"] == "queued"
     acquire = tasks.auto_download_media_item.kiq
-    acquire.assert_awaited_once()
-    await db.refresh(song, ["releases"])
-    assert acquire.await_args.kwargs["priority"] == 10
-    assert await AutoDownloadService(db).auto_download(
-        *acquire.await_args.args, **acquire.await_args.kwargs
-    )
+    acquire.assert_not_awaited()
     job = await current_download(db, song_id)
+    assert job.priority == 10
     assert job.title == album.title and job.type == "ALBUMS"
     other = await client.post(f"/api/play/{sibling.guid}", headers=user_headers)
     assert other.status_code == 200 and other.json()["download_phase"] == "paused"
@@ -153,12 +149,12 @@ async def test_song_acquisition_pause_and_direct_audio(
     assert wait.status_code == 200 and wait.json()["download_phase"] == "paused"
     assert (await current_download(db, sibling.guid)).guid == job.guid
     search.assert_awaited_once()
-    acquire.assert_awaited_once()
+    acquire.assert_not_awaited()
     add_music_download.kiq.assert_awaited_once()
     assert add_music_download.kiq.await_args.args[0] == str(job.media_release_link_guid)
     assert (await availability())["download_phase"] == "paused"
     assert (await play())["download_phase"] == "paused"
-    acquire.assert_awaited_once()
+    acquire.assert_not_awaited()
     assert not queue.calls
     submitted = await DownloadService(db).add_media_download(
         job.media_release_link_guid, [downloader], "music"

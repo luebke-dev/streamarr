@@ -253,6 +253,7 @@ async def test_lookup_only_missing_families_once_across_chart_and_playback(
     test_user,
     monkeypatch,
 ):
+    from streamarr.modules.acquisition.services import search_dispatch
     from streamarr.modules.playback.services.availability import _maybe_trigger_search
 
     db = db_session
@@ -301,10 +302,20 @@ async def test_lookup_only_missing_families_once_across_chart_and_playback(
     assert await service.search_missing_games(chart) == 1
     assert await service.search_missing_games(chart) == 0
     assert not await _maybe_trigger_search(db, missing, test_user.guid)
-    lookup.assert_awaited_once_with(str(missing.guid), None)
+    ticket = lookup.await_args.kwargs["search_ticket"]
+    lookup.assert_awaited_once_with(str(missing.guid), None, search_ticket=ticket)
+    assert ticket and await search_dispatch.active(missing.guid)
+    await search_dispatch.finished(missing.guid, ticket)
+    assert not await search_dispatch.active(missing.guid)
     missing.last_searched_at = datetime.now(UTC) - timedelta(hours=25)
     await db.commit()
     assert await service.search_missing_games(chart) == 1
+    await search_dispatch.finished(missing.guid, ticket)
+    assert await search_dispatch.active(missing.guid)
+    await search_dispatch.finished(
+        missing.guid, lookup.await_args.kwargs["search_ticket"]
+    )
+    assert not await search_dispatch.active(missing.guid)
     download.assert_not_awaited()
 
 

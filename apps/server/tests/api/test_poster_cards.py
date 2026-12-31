@@ -134,7 +134,14 @@ async def test_badges_ignore_incompatible_links_and_keep_the_actual_file(
     offers(item, "Film.2160p.HDR.WEB-DL", url="  ")
     offers(item, "Film.2160p.HDR.WEB-DL").links[0].blacklisted_reason = "bad"
     offers(item, "Film.2160p.HDR.WEB-DL").blacklisted_reason = "bad"
-    selected = offers(item, "Film", resolution="1080p", is_dolby_vision=True)
+    # This is a different file from the two failed copies of the 2160p source.
+    selected = offers(
+        item,
+        "Film",
+        url="https://test.invalid/hd",
+        resolution="1080p",
+        is_dolby_vision=True,
+    )
     await db_session.commit()
 
     async def badge():

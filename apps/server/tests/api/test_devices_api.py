@@ -1436,6 +1436,19 @@ class TestDeviceOfflineItems:
         )
         media_file = await _create_media_file(db_session, media_item)
 
+        from streamarr.modules.media.models.media import MediaRelease
+
+        release = MediaRelease(
+            guid=uuid.uuid4(),
+            title="Fixture",
+            media_item_guid=media_item.guid,
+            release_metadata={"source": "cam"},
+        )
+        db_session.add(release)
+        await db_session.flush()
+        media_file.source_release_guid = release.guid
+        await db_session.commit()
+
         await client.post(
             f"/api/devices/{device.guid}/offline-items",
             headers=user_headers,
@@ -1459,6 +1472,11 @@ class TestDeviceOfflineItems:
         item = data["items"][0]
         assert item["media_guid"] == str(media_item.guid)
         assert item["file_guid"] == str(media_file.guid)
+        assert item["quality_warning"] == {
+            "source_id": str(release.guid),
+            "kind": "cam",
+            "download": False,
+        }
         assert item["download_url"] == (
             f"/api/media/{media_item.guid}/files/{media_file.guid}/download"
         )

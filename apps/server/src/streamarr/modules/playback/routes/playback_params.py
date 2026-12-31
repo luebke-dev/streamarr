@@ -71,9 +71,18 @@ class PlayMediaQuery:
         audio_bitrate: str = Query(
             "128k", description="Audio bitrate (e.g., '128k', '192k', '320k')"
         ),
-        game_platform: str | None = Query(None, min_length=1, max_length=32, description="Game platform to acquire"),
-        local_only: bool = Query(False, description="Only open an existing file without starting acquisition"),
-        direct_file_seek: bool = Query(False, description="Client can seek locally in direct files"),
+        game_platform: str | None = Query(
+            None, min_length=1, max_length=32, description="Game platform to acquire"
+        ),
+        confirmed_quality: UUID | None = Query(
+            None, description="Specific low quality source accepted for this playback"
+        ),
+        local_only: bool = Query(
+            False, description="Only open an existing file without starting acquisition"
+        ),
+        direct_file_seek: bool = Query(
+            False, description="Client can seek locally in direct files"
+        ),
         start_position: float | None = Query(
             None, description="Start position in seconds for seek transcoding"
         ),
@@ -131,6 +140,7 @@ class PlayMediaQuery:
         self.audio_bitrate = audio_bitrate
         self.game_platform = game_platform
         self.local_only = local_only
+        self.confirmed_quality = confirmed_quality
         self.direct_file_seek = direct_file_seek
         self.start_position = start_position
         self.resolution = resolution
@@ -154,6 +164,7 @@ class PlayMediaQuery:
             "direct_file_seek": self.direct_file_seek,
             "game_platform": self.game_platform,
             "local_only": self.local_only,
+            "confirmed_quality": self.confirmed_quality,
             "start_position": self.start_position,
             "resolution": self.resolution,
             "supported_video_codecs": self.supported_video_codecs,
@@ -165,7 +176,5 @@ class PlayMediaQuery:
             "profile_id": self.profile_id,
             "media_source_id": self.media_source_id,
             "audio_track": self.audio_track,
-            "requested_subtitle_stream_index": (
-                self.requested_subtitle_stream_index
-            ),
+            "requested_subtitle_stream_index": (self.requested_subtitle_stream_index),
         }

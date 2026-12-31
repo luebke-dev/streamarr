@@ -25,30 +25,6 @@ def can_retry_submission(job) -> bool:
     )
 
 
-# This short-lived hint only affects the loading indicator while a search runs.
-# The task and then Download.priority carry the scheduling decision.
-_PLAY_KEY = "download:play-now:"
-
-
-async def note_playback_request(media_id) -> None:
-    try:
-        async with asyncio.timeout(0.3):
-            redis = await get_redis()
-            await redis.set(_PLAY_KEY + str(media_id), "1", ex=15 * 60)
-    except Exception:
-        logger.debug("Could not save playback state", exc_info=True)
-
-
-async def playback_requested(media_id) -> bool:
-    try:
-        async with asyncio.timeout(0.3):
-            redis = await get_redis()
-            return await redis.get(_PLAY_KEY + str(media_id)) == "1"
-    except Exception:
-        logger.debug("Playback state unavailable", exc_info=True)
-        return False
-
-
 def download_status_value(status: object | None) -> str | None:
     """Return a lower-case string value for raw strings or enum-like statuses."""
     if status is None:

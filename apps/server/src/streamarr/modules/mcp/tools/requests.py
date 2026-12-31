@@ -98,16 +98,32 @@ async def _update(ctx, guid, body, confirmed):
 
 
 async def download_on_demand(
-    ctx: Context, guid: UUID, confirmed: StrictBool = False
+    ctx: Context,
+    guid: UUID,
+    confirmed: StrictBool = False,
+    confirmed_quality: UUID | None = None,
 ) -> dict[str, Any]:
-    """Start an allowed server download for a single playable title after explicit user confirmation."""
+    """Start an allowed server download after explicit user confirmation.
+
+    On confirm_quality, warn the user about this edition and wait for approval
+    before retrying with its quality_warning.source_id as confirmed_quality.
+    """
     if not confirmed:
         raise ToolError("Ask the user to confirm this on-demand download first.")
     a = account(ctx)
     item = await a.playable(guid)
     if item.media_type not in PLAYABLE_TYPES:
         raise ToolError("Select one playable title.")
-    result = await resolve_play_action(a.db, item, guid, a.user.guid, intent="download")
+    result = await resolve_play_action(
+        a.db,
+        item,
+        guid,
+        a.user.guid,
+        intent="download",
+        confirmed_quality=confirmed_quality,
+    )
+    if result.quality_warning:
+        return {"status": result.status, "quality_warning": result.quality_warning}
     if result.status == "request":
         return {"status": "request_required"}
     return {
