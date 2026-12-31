@@ -57,12 +57,24 @@ async fn verifies_actual_lengths_and_checksums_before_publication() -> io::Resul
     let list = "Path = series\nFolder = +\n\nPath = series/e1\nSize = 3\nCRC = 352441C2\n\nPath = e2\nSize = 2\n";
     for mut bytes in [&b"ab"[..], b"abc123", b"xyz12"] {
         fs::create_dir(&stage).await?;
-        assert!(write_stream(&mut bytes, zip(list)?, &stage).await.is_err());
+        assert!(
+            write_stream(&mut bytes, zip(list)?, &stage, &Processing::new())
+                .await
+                .is_err()
+        );
         assert!(!dir.join("e2").exists());
         reset(&dir).await?;
     }
     fs::create_dir(&stage).await?;
-    write_stream(&mut &b"abc12"[..], zip(list)?, &stage).await?;
+    let progress = Processing::new();
+    write_stream(&mut &b"abc12"[..], zip(list)?, &stage, &progress).await?;
+    assert_eq!(
+        progress.snapshot(),
+        Phase::Extracting {
+            processed_bytes: 5,
+            total_bytes: 5
+        }
+    );
     fs::write(dir.join("e2"), "sidecar").await?;
     assert!(publish(&dir).await.is_err());
     assert!(!dir.join("series").exists());

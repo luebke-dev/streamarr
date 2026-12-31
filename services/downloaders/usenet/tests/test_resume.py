@@ -415,6 +415,10 @@ class Restart(unittest.TestCase):
                     wait(lambda: sum(n >= 301 for n in server.requests) == 4)
                     self.assertEqual(api("status")["connections"], 4)
                     self.assertFalse((root / "stage" / job / "test.vol0+1.par2").exists())
+                    self.assertEqual(api("jobs/" + job)["processing"]["phase"], "recovering")
+                    other = api("jobs", self.job("after-repair", 901, 1))["id"]
+                    self.assertEqual(api("jobs/" + other)["status"], "queued")
+                    api(f"jobs/{other}/pause", {})
                 finally:
                     gate.set()
                 wait(lambda: api("jobs/" + job)["status"] == "completed")
@@ -503,6 +507,97 @@ class Restart(unittest.TestCase):
             with running():
                 self.assertEqual(api("status")["speed_limit_kbps"], 0)
                 self.assertTrue(api("status")["paused"])
+
+    @contextlib.contextmanager
+    def held_archive(self, direct=False):
+        # The private reader streams half of its declared output and blocks
+        # until the test explicitly lets it finish. No real archives or network.
+        with tempfile.TemporaryDirectory() as tools, self.server(
+            PATH=tools, DOWNLOAD_MAX_CONCURRENT_JOBS="1", SPEED_LIMIT_KBPS="0",
+            DIRECT_UNPACK=str(direct).lower(),
+        ) as ctx:
+            root, db, server, api, wait, running = ctx
+            reader = Path(tools) / "unrar"
+            reader.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = lt ]; then\n"
+                "  printf 'Name: demo.bin\\nType: File\\nSize: 8\\n'; exit 0\n"
+                "fi\n"
+                "printf 0123\n"
+                "while [ ! -e release ]; do /bin/sleep 0.05; done\n"
+                "printf 4567\n"
+            )
+            reader.chmod(0o700)
+            with running():
+                first = api("jobs", self.archive_job("first", [(101, "first.rar", 4096)]))["id"]
+                try:
+                    wait(lambda: api("jobs/" + first).get("processing", {}).get("processed_bytes") == 4)
+                    yield root, db, server, api, wait, first
+                finally:
+                    (root / "release").touch()
+
+    def test_one_transfer_overlaps_extraction_without_building_an_archive_backlog(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct), self.held_archive(direct) as ctx:
+                root, _, server, api, wait, first = ctx
+                server.hold[201] = gate = threading.Event()
+                try:
+                    second = api("jobs", self.archive_job("second", [(201, "second.rar", 4096)]))["id"]
+                    third = api("jobs", self.job("third", 301, 1))["id"]
+                    wait(lambda: 201 in server.requests)
+                    jobs = {row["id"]: row for row in api("jobs?active_only=true")}
+                    self.assertEqual(jobs[first]["processing"], {
+                        "phase": "extracting", "processed_bytes": 4, "total_bytes": 8,
+                    })
+                    self.assertEqual(jobs[first]["speed_bps"], 0)
+                    self.assertNotIn("processing", jobs[second])
+                    self.assertEqual(jobs[third]["status"], "queued")
+                    self.assertFalse((root / "first/demo.bin").exists())
+                finally:
+                    gate.set()
+                wait(lambda: api("jobs/" + second).get("processing", {}).get("phase") == "waiting")
+                self.assertEqual(server.requests, [101, 201])
+                self.assertFalse((root / "stage" / second / ".streamarr-unpack").exists())
+                (root / "release").touch()
+                for job in (first, second, third):
+                    wait(lambda: api("jobs/" + job)["status"] == "completed")
+                    self.assertNotIn("processing", api("jobs/" + job))
+                for name in ("first", "second"):
+                    self.assertEqual((root / name / "demo.bin").read_bytes(), b"01234567")
+                self.assertEqual(server.requests, [101, 201, 301])
+
+    def test_pause_during_extraction_releases_lane_and_resumes_without_refetching(self):
+        with self.held_archive() as (root, _, server, api, wait, first):
+            paused = api(f"jobs/{first}/pause", {})
+            self.assertEqual(paused["status"], "paused")
+            self.assertNotIn("processing", paused)
+            second = api("jobs", self.job("second", 201, 1))["id"]
+            wait(lambda: api("jobs/" + second)["status"] == "completed")
+            self.assertFalse((root / "stage" / first / ".streamarr-unpack").exists())
+            self.assertFalse((root / "first/demo.bin").exists())
+            self.assertEqual(api("jobs/" + first)["status"], "paused")
+            (root / "release").touch()
+            api(f"jobs/{first}/resume", {})
+            wait(lambda: api("jobs/" + first)["status"] == "completed")
+            self.assertEqual((root / "first/demo.bin").read_bytes(), b"01234567")
+            self.assertEqual(server.requests, [101, 201])
+
+    def test_pause_blocks_next_transfer_and_cancel_during_extraction_cannot_publish(self):
+        with self.held_archive() as (root, _, server, api, wait, first):
+            self.assertTrue(api("control/pause", {})["paused"])
+            next_id = api("jobs", self.job("next", 201, 1))["id"]
+            paused = api("jobs", self.job("paused", 301, 1, 10))["id"]
+            api(f"jobs/{paused}/pause", {})
+            result = api(f"jobs/{first}", method="DELETE")
+            self.assertEqual(result["status"], "cancelled")
+            self.assertNotIn("processing", result)
+            (root / "release").touch()
+            self.assertEqual(api("jobs/" + next_id)["status"], "queued")
+            self.assertFalse(api("control/resume", {})["paused"])
+            wait(lambda: api("jobs/" + next_id)["status"] == "completed")
+            self.assertEqual(api("jobs/" + paused)["status"], "paused")
+            self.assertEqual(server.requests, [101, 201])
+            self.assertFalse((root / "first/demo.bin").exists())
 
     @unittest.skipUnless(shutil.which("7z"), "needs the 7z archive reader")
     def test_archive_budget_and_nested_output(self):

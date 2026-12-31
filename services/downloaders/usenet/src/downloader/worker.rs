@@ -1,26 +1,30 @@
 mod articles;
-use articles::{Articles, Reader};
-use super::{resume::Prefix, storage};
+mod processing;
 use super::archive;
+use super::{
+    resume::{Checks, Prefix},
+    storage,
+};
 use crate::config::Config;
 use crate::db::{Database, SavedPrefix};
 use crate::downloader::cache::ArticleCache;
-use streamarr_downloader_common::control::DownloadControl;
 use crate::downloader::nntp_client::NntpPool;
 use crate::downloader::nzb_parser::parse_nzb;
-use crate::downloader::par2file::{
-    classify_par2_output, recovery_blocks_in_volume, Par2Outcome,
-};
+use crate::downloader::par2file::{recovery_blocks_in_volume, Par2Outcome, Report};
 use crate::models::job::{Job, JobStatus};
+use crate::models::processing::{Phase, Processing};
 use crate::queue::priority_queue::PriorityQueue;
 use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
+use articles::{Articles, Reader};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use streamarr_downloader_common::control::DownloadControl;
 use streamarr_downloader_common::destination;
+use streamarr_downloader_common::queue::Slot;
 use streamarr_downloader_common::vpn::{Access, Dialer, Resources};
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
@@ -97,6 +101,7 @@ pub struct DownloadWorker {
     article_cache: ArticleCache,
     control: Arc<DownloadControl>,
     space: storage::Space,
+    postprocessing: processing::Postprocessing,
 }
 
 async fn loop_restore(
@@ -104,16 +109,20 @@ async fn loop_restore(
     path: &Path,
     count: usize,
     written: &AtomicU64,
+    checks: &Checks,
 ) -> Result<Prefix, String> {
+    let Some(record) = saved else {
+        return Ok(Prefix::default());
+    };
+    let mut check = checks.start();
     for attempt in 0.. {
-        match Prefix::restore(saved, path, count).await {
+        match Prefix::restore(record, path, count, &mut check).await {
             Ok(p) => {
-                if let Some(record) = saved {
-                    // Saved bytes were credited before checking any files. Only
-                    // a failed validation may subtract them, once per file.
-                    if p.bytes == 0 {
-                        written.fetch_sub(record.bytes, Ordering::Relaxed);
-                    }
+                // A missing or corrupt prefix has also finished verification.
+                // Deduct only the bytes that must actually be fetched again.
+                check.advance(record.bytes);
+                if p.bytes == 0 {
+                    written.fetch_sub(record.bytes, Ordering::Relaxed);
                 }
                 return Ok(p);
             }
@@ -148,6 +157,7 @@ impl DownloadWorker {
             webhook_client,
             article_cache,
             space: storage::Space::default(),
+            postprocessing: processing::Postprocessing::default(),
             control,
         }
     }
@@ -189,8 +199,7 @@ impl DownloadWorker {
             ) {
                 let worker = self.clone();
                 active.spawn(async move {
-                    worker.process_job(slot.job_id, Arc::new(lease)).await;
-                    drop(slot);
+                    worker.process_job(slot, Arc::new(lease)).await;
                 });
                 continue;
             }
@@ -242,10 +251,10 @@ impl DownloadWorker {
         }
     }
 
-    /// Connection failures are not evidence about the contents of an NZB.
-    /// Keep the same ID, data and prefix records. Never emit a failure webhook
-    /// or let a concurrent cancel/manual pause be undone by this retry.
-    async fn defer_job(&self, id: Uuid) {
+    /// Requeue an interrupted transfer from the last durable checkpoint.
+    /// A pause may already have been resumed while a reader was shutting
+    /// down. Serialize with the API so exactly one task owns the next attempt.
+    async fn defer_job(&self, id: Uuid, reason: Option<&str>) {
         let mut jobs = self.jobs.write().await;
         let Some(job) = jobs.get_mut(&id) else { return };
         let status = match job.status {
@@ -253,16 +262,19 @@ impl DownloadWorker {
             JobStatus::Paused => JobStatus::Paused,
             _ => return,
         };
-        if let Err(e) = self.db.update_job_status(&id, &status, Some(PROVIDER_UNAVAILABLE), None, None) {
+        if let Err(e) = self.db.update_job_status(&id, &status, reason, None, None) {
             error!("Cannot preserve deferred job {id}: {e}");
             self.control.set_paused(true);
         }
         job.status = status;
         job.started_at = None;
         job.speed_bps = 0;
-        job.error = Some(PROVIDER_UNAVAILABLE.into());
+        job.error = reason.map(str::to_owned);
+        job.processing = None;
         if job.status == JobStatus::Queued {
-            warn!("Keeping job {id} queued until NNTP recovers");
+            if reason.is_some() {
+                warn!("Keeping job {id} queued until NNTP recovers");
+            }
             self.queue.push(crate::models::job::QueueEntry {
                 job_id: id,
                 priority: job.priority,
@@ -271,7 +283,8 @@ impl DownloadWorker {
         }
     }
 
-    async fn process_job(&self, job_id: Uuid, lease: NetworkLease) {
+    async fn process_job(&self, slot: Slot, lease: NetworkLease) {
+        let job_id = slot.job_id;
         info!("Starting download for job {}", job_id);
 
         if self.config.download.propagation_delay_secs > 0 {
@@ -313,6 +326,7 @@ impl DownloadWorker {
                 return;
             }
             job.status = JobStatus::Downloading;
+            job.processing = None;
             job.error = None;
             job.started_at = Some(started);
             job.speed_bps = 0;
@@ -391,7 +405,7 @@ impl DownloadWorker {
                 }
                 Ok(_) => {}
                 Err(_) if !self.nntp_pool.available() => {
-                    self.defer_job(job_id).await;
+                    self.defer_job(job_id, Some(PROVIDER_UNAVAILABLE)).await;
                     return;
                 }
                 Err(_) => warn!("Job {job_id}: STAT inconclusive, checking article bodies"),
@@ -424,16 +438,23 @@ impl DownloadWorker {
             saved.retain(|idx, _| idx < len);
             !saved.is_empty()
         });
-        let Some(saved_bytes) = essential_files
+        let checkpoint_bytes = essential_files
             .iter()
             .filter_map(|file| checkpoints.get(&file.filename))
-            .map(|record| record.bytes)
-            .chain(parts.values().flat_map(|segments| segments.values().copied()))
+            .map(|record| record.bytes);
+        let Some(saved_bytes) = checkpoint_bytes
+            .clone()
+            .chain(
+                parts
+                    .values()
+                    .flat_map(|segments| segments.values().copied()),
+            )
             .try_fold(0u64, u64::checked_add)
         else {
             self.pause_storage(job_id, "Invalid saved byte count").await;
             return;
         };
+        let check_total = checkpoint_bytes.sum();
         let percent = move |bytes: u64| {
             if total_bytes == 0 {
                 0.0
@@ -499,7 +520,10 @@ impl DownloadWorker {
         let progress_queue = self.queue.clone();
         let progress_counter = downloaded_bytes.clone();
         let progress_total = total_bytes;
+        let checks = Arc::new(Checks::default());
+        let current_checks = checks.clone();
         let progress_handle = tokio::spawn(async move {
+            let verification = Processing::new();
             let mut db_tick = 0u32;
             let mut last_bytes = 0u64;
             // EWMA-smoothed speed so the UI number doesn't jitter every tick
@@ -514,6 +538,7 @@ impl DownloadWorker {
                 let now = tokio::time::Instant::now();
                 let elapsed = now.duration_since(last_sample).as_secs_f64().max(0.001);
                 last_sample = now;
+                let receiving = received > last_bytes;
                 let instant = received.saturating_sub(last_bytes) as f64 / elapsed;
                 speed_ewma = 0.4 * instant + 0.6 * speed_ewma;
                 last_bytes = received;
@@ -526,7 +551,17 @@ impl DownloadWorker {
                     ) {
                         break;
                     }
-                    if progress_control.is_paused() || job.status == JobStatus::Paused || progress_queue.is_preempted(job_id) {
+                    // A concurrent transfer takes priority over a local CRC pass.
+                    let checking = current_checks.progress(check_total).filter(|_| !receiving);
+                    verification.report_check(&mut job.processing, checking);
+                    if progress_control.is_paused()
+                        || job.status == JobStatus::Paused
+                        || progress_queue.is_preempted(job_id)
+                        || job
+                            .processing
+                            .as_ref()
+                            .is_some_and(|p| !matches!(p.snapshot(), Phase::Recovering { .. }))
+                    {
                         speed_ewma = 0.0;
                     }
                     job.downloaded_bytes = bytes;
@@ -584,13 +619,21 @@ impl DownloadWorker {
 
         // A JoinSet aborts the reader on every early return. The reader only
         // ever writes into private staging, leaving PAR2 and resume inputs intact.
+        let processing = Processing::new();
         let mut direct = tokio::task::JoinSet::new();
         let (rar_done_tx, mut receiver) = tokio::sync::mpsc::channel::<PathBuf>(1);
         if self.config.download.direct_unpack && essential_files.iter().any(|f| archive::first_rar(&f.filename)) {
             let password = nzb_password.clone();
+            let progress = processing.clone();
+            let reader = self.postprocessing.reader.clone();
             direct.spawn(async move {
                 if let Some(first) = receiver.recv().await {
-                    return archive::extract(&first, password.as_deref(), output, None).await.is_ok();
+                    let Ok(_reader) = reader.try_lock() else {
+                        return false;
+                    };
+                    return archive::extract(&first, password.as_deref(), output, None, &progress)
+                        .await
+                        .is_ok();
                 }
                 false
             });
@@ -620,6 +663,7 @@ impl DownloadWorker {
         for file in &essential_files {
             let source = articles.clone();
             let written = downloaded_bytes.clone();
+            let checks = checks.clone();
             let db = self.db.clone();
             let failed_counter = total_failed.clone();
             let missing_counter = perm_missing.clone();
@@ -648,7 +692,7 @@ impl DownloadWorker {
                 }
 
                 let segment_count = file.segments.len();
-                let mut prefix = loop_restore(saved, &file_path, segment_count, &written).await?;
+                let mut prefix = loop_restore(saved, &file_path, segment_count, &written, &checks).await?;
                 let mut reader = Reader::new(source, file, prefix.segments, file_count);
                 let mut file_failed = 0usize;
                 // Keep the existing checkpoint interval even when a pipeline
@@ -744,7 +788,7 @@ impl DownloadWorker {
                     if e == "Cancelled" { progress_handle.abort(); return; }
                     progress_handle.abort();
                     if e == PROVIDER_UNAVAILABLE {
-                        self.defer_job(job_id).await;
+                        self.defer_job(job_id, Some(PROVIDER_UNAVAILABLE)).await;
                         return;
                     }
                     if e.starts_with("DISKFULL:") || e.starts_with("STORAGE:") {
@@ -770,25 +814,51 @@ impl DownloadWorker {
         if total_failed_segments > 0 {
             direct.shutdown().await;
         }
+        // The transfer counters remain usable as download checkpoints. The
+        // live phase has its own denominator (e.g. uncompressed bytes).
+        if let Some(job) = self.jobs.write().await.get_mut(&job_id) {
+            if job.status == JobStatus::Cancelled {
+                processing.interrupt();
+            } else {
+                job.processing = Some(processing.clone());
+            }
+            job.speed_bps = 0;
+        }
         let repair = if total_failed_segments > 0 && has_par2_files {
-            info!("Job {} had {} failed segments ({} missing), running PAR2",
-                job_id, total_failed_segments, permanently_missing);
-            self.par2_repair_with_volumes(&temp_path, &par2_volumes, &articles).await
+            info!(
+                "Job {} had {} failed segments ({} missing), running PAR2",
+                job_id, total_failed_segments, permanently_missing
+            );
+            self.par2_repair_with_volumes(&temp_path, &par2_volumes, &articles, &processing)
+                .await
         } else {
             Ok(())
         };
+        // No post-processing operation below this point may fetch articles.
+        // In particular, do not pin the VPN configuration during extraction.
+        drop(articles);
         progress_handle.abort();
         let _ = progress_handle.await;
         if let Some(job) = self.jobs.write().await.get_mut(&job_id) {
             job.speed_bps = 0;
             job.downloaded_bytes = downloaded_bytes.load(Ordering::Relaxed);
             job.progress = percent(job.downloaded_bytes);
+            if let Err(e) = self.db.update_job_progress(
+                &job_id,
+                job.progress,
+                job.downloaded_bytes,
+                total_bytes,
+                0,
+            ) {
+                error!("Failed to persist transfer checkpoint: {e}");
+                self.control.set_paused(true);
+            }
         }
         if total_failed_segments > 0 && has_par2_files {
             if let Err(e) = repair {
                 if e == "Cancelled" { return; }
                 if e == PROVIDER_UNAVAILABLE {
-                    self.defer_job(job_id).await;
+                    self.defer_job(job_id, Some(PROVIDER_UNAVAILABLE)).await;
                     return;
                 }
                 if e.starts_with("DISKFULL:") || e.starts_with("STORAGE:") {
@@ -814,15 +884,30 @@ impl DownloadWorker {
             info!("Job {} all CRC32 checks passed — skipping PAR2 verify", job_id);
         }
 
-        if Self::wait_for_job(&self.control, &self.jobs, job_id, Some(&self.queue)).await {
+        let staged = self
+            .stage_files(processing::Stage {
+                slot,
+                directory: &temp_path,
+                destination: &dest_path,
+                password: nzb_password.as_deref(),
+                space: &mut space,
+                output,
+                direct: &mut direct,
+                progress: &processing,
+            })
+            .await;
+        let Some((finishing, prepared)) = staged else {
+            direct.shutdown().await;
+            let _ = archive::reset(&temp_path).await;
+            drop(space);
+            self.defer_job(job_id, None).await;
             return;
-        }
-        let ready = matches!(direct.join_next().await, Some(Ok(true)));
-        if let Err(e) = space.check(&temp_path, &dest_path, 0, if ready { 0 } else { output }).await {
-            self.pause_storage(job_id, &e.to_string()).await;
-            return;
-        }
-        match archive::finish(&temp_path, &dest_path, &mut space, nzb_password.as_deref(), ready).await {
+        };
+        let published = match prepared {
+            Ok(true) => archive::publish(&temp_path).await.map(|()| true),
+            other => other,
+        };
+        match published {
             Ok(true) => Self::cleanup_archives(&temp_path).await,
             Ok(false) => {}
             Err(e) if storage::transient(&e) || e.kind() == std::io::ErrorKind::StorageFull => {
@@ -852,6 +937,9 @@ impl DownloadWorker {
             }
         };
 
+        drop(space);
+        drop(finishing);
+
         // Mark completed
         let completed_at = Utc::now();
         let final_bytes = downloaded_bytes.load(Ordering::Relaxed);
@@ -874,6 +962,7 @@ impl DownloadWorker {
                 }
                 job.speed_bps = 0;
                 job.status = JobStatus::Completed;
+                job.processing = None;
                 job.completed_at = Some(completed_at);
                 job.progress = 100.0;
                 job.downloaded_bytes = final_bytes;
@@ -1017,30 +1106,35 @@ impl DownloadWorker {
     }
 
     /// Run par2repair once and classify what it reported.
-    async fn par2_run(dir: &Path) -> Result<Par2Outcome, String> {
+    async fn par2_run(dir: &Path, processing: &Processing) -> Result<Par2Outcome, String> {
+        use std::process::Stdio;
+        processing.set(Phase::Verifying { progress: None });
         let par2_file = Self::find_base_par2(dir).await.ok_or_else(|| {
             "post incomplete: PAR2 index file missing (upload damaged or taken down)"
                 .to_string()
         })?;
         info!("Running par2repair with: {}", par2_file.display());
-        let output = tokio::process::Command::new("par2repair")
+        let mut child = tokio::process::Command::new("par2repair")
             .arg(&par2_file)
             .current_dir(dir)
-            .output()
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("Failed to execute par2repair: {e}"))?;
+        let stdout = child.stdout.take().ok_or("Missing par2repair output")?;
+        let report = Report::read(stdout, processing)
             .await
-            .map_err(|e| format!("Failed to execute par2repair: {}", e))?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let success = output.status.success();
-        let outcome = classify_par2_output(&stdout, success);
+            .map_err(|e| format!("Cannot read par2repair output: {e}"))?;
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| format!("Cannot wait for par2repair: {e}"))?;
+        let outcome = report.outcome(status.success());
         if outcome == Par2Outcome::Failed {
-            error!(
-                "par2repair failed (exit {:?}): {}\n{}",
-                output.status.code(),
-                stdout.trim(),
-                stderr.trim()
-            );
+            error!("par2repair failed (exit {:?})", status.code());
         }
         Ok(outcome)
     }
@@ -1055,6 +1149,7 @@ impl DownloadWorker {
         temp_path: &Path,
         par2_volumes: &[&crate::models::nzb::NzbFile],
         articles: &Arc<Articles>,
+        processing: &Processing,
     ) -> Result<(), String> {
         // Volumes still available to fetch, fewest recovery blocks first so we
         // pull the least recovery data needed to cover the deficit.
@@ -1063,7 +1158,11 @@ impl DownloadWorker {
 
         const MAX_ROUNDS: usize = 8;
         for round in 0..MAX_ROUNDS {
-            match Self::par2_run(temp_path).await? {
+            let result = tokio::select! {
+                _ = processing.interrupted() => return Err("Cancelled".into()),
+                result = Self::par2_run(temp_path, processing) => result?,
+            };
+            match result {
                 Par2Outcome::NotNeeded => {
                     if round == 0 {
                         info!("PAR2 verification passed");
@@ -1084,13 +1183,18 @@ impl DownloadWorker {
                             needed
                         ));
                     }
+                    processing.set(Phase::Recovering { progress: 0.0 });
                     let mut acquired = 0u32;
                     let mut fetched_any = false;
                     while acquired < needed && !remaining.is_empty() {
                         let vol = remaining.remove(0);
                         let blocks = recovery_blocks_in_volume(&vol.filename).unwrap_or(0);
                         if self.download_recovery_volume(vol, temp_path, articles).await? {
-                            acquired += blocks;
+                            acquired = acquired.saturating_add(blocks);
+                            processing.set(Phase::Recovering {
+                                progress: 100.0 * f64::from(acquired.min(needed))
+                                    / f64::from(needed),
+                            });
                             fetched_any = true;
                             info!(
                                 "Fetched PAR2 volume {} (+{} blocks, {}/{} needed)",
@@ -1358,6 +1462,7 @@ mod disk_tests {
             crc: crc32fast::hash(data),
         });
         let written = AtomicU64::new(4 * 4);
+        let checks = Checks::default();
         for (i, contents) in [Some(&data[..]), Some(&b"bad!"[..]), None, Some(&b"g"[..])]
             .into_iter()
             .enumerate()
@@ -1366,11 +1471,13 @@ mod disk_tests {
             if let Some(contents) = contents {
                 std::fs::write(&path, contents).unwrap();
             }
-            let p = loop_restore(saved, &path, 3, &written).await.unwrap();
+            let p = loop_restore(saved, &path, 3, &written, &checks)
+                .await
+                .unwrap();
             assert_eq!(p.segments, usize::from(i == 0));
             assert_eq!(written.load(Ordering::Relaxed), 16 - i as u64 * 4);
         }
-        let fresh = loop_restore(None, &dir.join("new"), 1, &written)
+        let fresh = loop_restore(None, &dir.join("new"), 1, &written, &checks)
             .await
             .unwrap();
         assert_eq!(fresh.segments, 0);

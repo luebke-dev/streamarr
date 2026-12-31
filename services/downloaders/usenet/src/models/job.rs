@@ -32,6 +32,8 @@ pub struct Job {
     /// Current download speed in bytes/sec (live; 0 when not downloading).
     #[serde(default)]
     pub speed_bps: u64,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub processing: Option<super::processing::Processing>,
 }
 
 impl Job {
@@ -51,6 +53,7 @@ impl Job {
             total_bytes: 0,
             downloaded_bytes: 0,
             speed_bps: 0,
+            processing: None,
         }
     }
 }

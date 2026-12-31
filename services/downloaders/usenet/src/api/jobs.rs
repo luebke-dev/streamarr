@@ -82,6 +82,9 @@ fn response(state: &AppState, job: &Job) -> Job {
         row.status = JobStatus::Queued;
         row.speed_bps = 0;
     }
+    if row.status != JobStatus::Downloading {
+        row.processing = None;
+    }
     row
 }
 
@@ -177,6 +180,17 @@ pub async fn pause_job(
             state.queue.remove(&id);
         }
         job.status = JobStatus::Paused;
+        if let Some(processing) = &job.processing {
+            use crate::models::processing::Phase;
+            // A partial private extraction can be discarded. Let an in-place
+            // PAR2 repair reach its next safe checkpoint before pausing.
+            if matches!(
+                processing.snapshot(),
+                Phase::Extracting { .. } | Phase::Waiting
+            ) {
+                processing.interrupt();
+            }
+        }
         job.started_at = started;
         job.speed_bps = 0;
         state.queue.set_paused(id, true);
@@ -269,6 +283,9 @@ pub async fn cancel_job(
                 )
                 .map_err(|e| AppError::Download(e.to_string()))?;
             job.status = JobStatus::Cancelled;
+            if let Some(processing) = job.processing.take() {
+                processing.interrupt();
+            }
             job.speed_bps = 0;
             state.queue.remove(&id);
             Ok(Json(response(&state, job)))

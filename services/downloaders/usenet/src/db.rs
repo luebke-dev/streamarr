@@ -271,6 +271,7 @@ fn row_to_job(row: &rusqlite::Row) -> Result<Job, rusqlite::Error> {
         total_bytes: counter(row, 11)?,
         downloaded_bytes: counter(row, 12)?,
         speed_bps: counter(row, 13)?,
+        processing: None,
     })
 }
 

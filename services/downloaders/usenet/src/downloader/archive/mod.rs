@@ -14,6 +14,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
 
 use super::storage::Reservation;
+use crate::models::processing::{Phase, Processing};
 
 const MAX_LISTING: u64 = 8 << 20;
 const MAX_ENTRIES: usize = 4096;
@@ -141,7 +142,15 @@ async fn write_stream(
     reader: &mut (impl AsyncRead + Unpin),
     manifest: Manifest,
     root: &Path,
+    progress: &Processing,
 ) -> io::Result<()> {
+    let mut processed_bytes = 0;
+    let mut reported = 0;
+    let total_bytes = manifest.bytes;
+    progress.set(Phase::Extracting {
+        processed_bytes,
+        total_bytes,
+    });
     let mut buffer = vec![0u8; 1 << 20];
     for member in manifest.files {
         let mut remaining = member.size;
@@ -166,6 +175,14 @@ async fn write_stream(
             }
             file.write_all(&buffer[..n]).await?;
             remaining -= n as u64;
+            processed_bytes += n as u64;
+            if reported == 0 || processed_bytes - reported >= 1 << 20 || remaining == 0 {
+                progress.set(Phase::Extracting {
+                    processed_bytes,
+                    total_bytes,
+                });
+                reported = processed_bytes;
+            }
         }
         file.flush().await?;
         if member
@@ -195,6 +212,7 @@ pub(super) async fn extract(
     password: Option<&str>,
     reserved: u64,
     reservation: Option<(&mut Reservation, &Path)>,
+    progress: &Processing,
 ) -> io::Result<()> {
     let dir = path
         .parent()
@@ -223,7 +241,7 @@ pub(super) async fn extract(
     fs::create_dir(&stage).await?;
     timeout(Duration::from_secs(3600), async {
         let (mut child, mut stream) = reader(&path, kind, password, false)?;
-        write_stream(&mut stream, manifest, &stage).await?;
+        write_stream(&mut stream, manifest, &stage, progress).await?;
         if !child.wait().await?.success() {
             return Err(invalid("Archive verification failed"));
         }
@@ -233,8 +251,8 @@ pub(super) async fn extract(
     .map_err(|_| invalid("Archive extraction timed out"))?
 }
 
-/// Only expose a fully validated result after the download and repair have
-/// finished. Preserve separately downloaded subtitles and other sidecars.
+/// Prepare a verified, private result. The worker checks for pauses and
+/// cancellation again before publishing it alongside any sidecar files.
 pub(super) async fn publish(dir: &Path) -> io::Result<()> {
     let stage = dir.join(STAGE);
     let mut entries = fs::read_dir(&stage).await?;
@@ -262,14 +280,16 @@ pub(super) fn first_rar(filename: &str) -> bool {
     !matches!(stem.rsplit_once(".part"), Some((_, n)) if n.parse::<u32>().is_ok_and(|v| v != 1))
 }
 
-pub(super) async fn finish(
+pub(super) async fn prepare(
     dir: &Path,
     destination: &Path,
     space: &mut Reservation,
     password: Option<&str>,
     ready: bool,
+    progress: &Processing,
 ) -> io::Result<bool> {
     if !ready {
+        progress.set(Phase::Verifying { progress: None });
         reset(dir).await?;
         let mut entries = fs::read_dir(dir).await?;
         let mut archive = None;
@@ -291,9 +311,8 @@ pub(super) async fn finish(
             }
             return Ok(false);
         };
-        extract(&path, password, 0, Some((space, destination))).await?;
+        extract(&path, password, 0, Some((space, destination)), progress).await?;
     }
-    publish(dir).await?;
     Ok(true)
 }
 
