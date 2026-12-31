@@ -7,8 +7,8 @@
       <q-icon
         class="admin-glyph"
         role="img"
-        :aria-label="t('adminDownloads.statuses.' + row.status, row.status)"
-        :name="downloadStatusIcon(row.status)"
+        :aria-label="statusLabel"
+        :name="downloadStatusIcon(row.phase || row.status)"
         :color="color"
         size="21px"
       />
@@ -61,13 +61,14 @@
         <q-linear-progress
           rounded
           size="5px"
-          :value="row.progress / 100"
-          :aria-label="t('adminDownloads.columns.progress')"
-          :color="paused ? 'warning' : 'primary'"
+          :value="(row.progress ?? 0) / 100"
+          :indeterminate="row.progress == null"
+          :aria-label="row.phase ? statusLabel : t('adminDownloads.columns.progress')"
+          :color="row.phase ? color : paused ? 'warning' : 'primary'"
           track-color="grey-8"
         />
-        <div class="progress-data">
-          <strong>{{ Math.floor(row.progress) }} %</strong>
+        <div v-if="row.progress != null || row.speed_bps" class="progress-data">
+          <strong v-if="row.progress != null">{{ Math.floor(row.progress) }} %</strong>
           <span v-if="row.total_bytes">
             <template v-if="row.downloaded_bytes < row.total_bytes"
               >{{ bytes(row.downloaded_bytes) }} /
@@ -115,7 +116,10 @@ const canToggle = computed(() =>
   ['paused', 'downloading', 'queued', 'in_progress'].includes(props.row.status),
 )
 const toggleLabel = computed(() => t(paused.value ? 'common.resume' : 'common.pause'))
-const color = computed(() => downloadStatusColor(props.row.status))
+const color = computed(() => downloadStatusColor(props.row.phase || props.row.status))
+const statusLabel = computed(() =>
+  t('adminDownloads.statuses.' + (props.row.phase || props.row.status), props.row.status),
+)
 const age = computed(
   () => props.row.created_at && formatRelativeTime(props.row.created_at, locale.value, 'short'),
 )
@@ -125,10 +129,9 @@ const showProgress = computed(
 const bytes = (value) => formatFileSize(value, { maxDecimals: value >= 1024 ** 3 ? 2 : 0 })
 const detail = computed(() => downloadDetail(props.row, t))
 const state = computed(() => {
-  const { status, total_bytes } = props.row
-  if (props.row.speed_bps > 0) return ''
-  const label = t('adminDownloads.statuses.' + status, status)
-  return [label, !showProgress.value && total_bytes && bytes(total_bytes)]
+  const { phase, total_bytes } = props.row
+  if (!phase && props.row.speed_bps > 0) return ''
+  return [statusLabel.value, !showProgress.value && total_bytes && bytes(total_bytes)]
     .filter(Boolean)
     .join(' · ')
 })

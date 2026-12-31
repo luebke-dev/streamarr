@@ -132,6 +132,10 @@ const servicesLabel = computed(() => {
 const rateLabel = computed(() => {
   if (paused.value) return t('adminDownloads.queue.paused')
   if (overview.value.speed_bps > 0) return formatSpeed(overview.value.speed_bps)
+  const active = rows.value.filter((row) => row.group === 'active')
+  if (active.length && active.every((row) => row.phase && row.phase !== 'recovering')) {
+    return t('adminDownloads.queue.processing')
+  }
   return overview.value.counts?.downloading ? '0 B/s' : t('adminDownloads.queue.idle')
 })
 

@@ -54,24 +54,29 @@
             v-for="(job, index) in jobs"
             :key="[job.downloader, job.id || index].join('/')"
           >
-            <q-icon :name="downloadStatusIcon(job.status)" color="blue-4" size="21px" />
+            <q-icon
+              :name="downloadStatusIcon(job.phase || job.status)"
+              :color="job.phase ? downloadStatusColor(job.phase) : 'blue-4'"
+              size="21px"
+            />
             <div class="copy">
               <div class="ellipsis" :title="job.name">
                 {{ job.name || job.downloader || job.id || tr('unknownJob') }}
               </div>
               <div class="muted">{{ detail(job) }}</div>
               <q-linear-progress
-                v-if="job.progress != null"
+                v-if="job.progress != null || job.phase"
+                :indeterminate="job.progress == null"
                 rounded
                 size="4px"
-                :value="Math.min(1, job.progress / 100)"
+                :value="Math.min(1, (job.progress ?? 0) / 100)"
                 :aria-label="job.name || tr('unknownJob')"
-                color="blue-5"
+                :color="job.phase ? downloadStatusColor(job.phase) : 'blue-5'"
                 class="q-mt-xs"
               />
             </div>
             <span class="percent" v-if="job.progress != null"
-              >{{ Math.min(100, Math.round(job.progress)) }}%</span
+              >{{ Math.min(100, Math.floor(job.progress)) }}%</span
             >
           </div>
           <div v-if="jobs.length > 1 && data.queue.speed_bps > 0" class="queue-info">
@@ -192,7 +197,12 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getStorageOverview } from 'src/features/admin/acquisition/acquisitionAdminService'
 import { formatFileSize, formatSpeed, formatTime } from 'src/shared/composables/useMediaFormatters'
-import { downloadEta, downloadStatusIcon, isKnownStatus } from './downloadStatus'
+import {
+  downloadEta,
+  downloadStatusColor,
+  downloadStatusIcon,
+  isKnownStatus,
+} from './downloadStatus'
 import ActivePlaybackList from 'src/features/admin/sessions/ActivePlaybackList.vue'
 import SystemResources from './SystemResources.vue'
 import { useDashboard } from './useDashboard'
@@ -222,7 +232,8 @@ const sessions = computed(() => data.sessions?.sessions || [])
 function detail(job) {
   const eta = downloadEta(job)
   return [
-    job.speed_bps > 0 ? formatSpeed(job.speed_bps) : status(job.status),
+    job.phase && status(job.phase),
+    job.speed_bps > 0 ? formatSpeed(job.speed_bps) : !job.phase && status(job.status),
     eta && t('adminDownloads.remaining', { time: formatTime(eta) }),
     job.total_bytes > 0 &&
       formatFileSize(job.downloaded_bytes) + ' / ' + formatFileSize(job.total_bytes),

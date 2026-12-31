@@ -14,6 +14,9 @@ const svc = vi.hoisted(() => ({
   deleteDownload: vi.fn(),
 }))
 vi.mock('../acquisitionAdminService', () => svc)
+vi.mock('src/features/admin/installations/installationService', () => ({
+  listBuilds: vi.fn(async () => ({ items: [], more: false })),
+}))
 
 function row(guid, status, extra = {}) {
   return {
@@ -152,4 +155,84 @@ it('reports partial queue failures, keeps the history during outages and recover
   await vi.advanceTimersByTimeAsync(5000)
   expect(page.text()).not.toContain(de.adminDownloads.loadError)
   expect(page.find('.overview').exists()).toBe(true)
+})
+
+it('separates extraction progress from the overlapping transfer and ignores stale ETA', async () => {
+  svc.getDownloadOverview.mockResolvedValue({
+    ...overview,
+    jobs: [
+      {
+        ...live('1', 92.15),
+        processing: { phase: 'extracting', progress: 50, processed_bytes: 4096, total_bytes: 8192 },
+      },
+      live('2', 25),
+    ],
+  })
+  await render()
+  const [unpack, transfer] = page.findAll('.service-entry')
+  expect(unpack.text()).toContain('Entpacken')
+  expect(unpack.text()).toContain('50 %')
+  expect(unpack.text()).not.toContain('92 %')
+  expect(unpack.find('.live').exists()).toBe(false)
+  expect(unpack.find('.progress-data span').text()).toMatch(/4 KB\s*\/\s*8 KB/)
+  expect(transfer.text()).toContain('25 %')
+  expect(transfer.find('.live').exists()).toBe(true)
+  expect(unpack.findAll('button')).toHaveLength(2)
+})
+
+it('refreshes history on a job switch without refetching for progress or order changes', async () => {
+  vi.useFakeTimers()
+  const extracting = {
+    ...live('1', 92.15),
+    processing: { phase: 'extracting', progress: 93 },
+  }
+  svc.listDownloads.mockResolvedValue([row('1', 'Downloading'), row('2', 'Downloading')])
+  svc.getDownloadOverview.mockResolvedValue({ ...overview, jobs: [extracting, live('2', 31)] })
+  await render()
+  expect(page.text()).toContain('Entpacken')
+  svc.getDownloadOverview.mockResolvedValue({ ...overview, jobs: [live('2', 43), extracting] })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(svc.listDownloads).toHaveBeenCalledTimes(1)
+  svc.getDownloadOverview.mockResolvedValue({ ...overview, jobs: [live('2', 52), live('3', 1)] })
+  svc.listDownloads.mockResolvedValue([
+    row('1', 'Imported'),
+    row('2', 'Downloading'),
+    row('3', 'Downloading'),
+  ])
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(svc.listDownloads).toHaveBeenCalledTimes(2)
+  expect(page.text()).toContain('Film 3')
+  expect(page.text()).not.toContain('Entpacken')
+  expect(page.text()).not.toContain('92 %')
+})
+
+it('shows real verification and repair values or an indeterminate bar when unavailable', async () => {
+  vi.useFakeTimers()
+  const show = (phase, progress) =>
+    svc.getDownloadOverview.mockResolvedValue({
+      ...overview,
+      speed_bps: 0,
+      counts: { downloading: 1 },
+      jobs: [{ ...live('1', 92.15), processing: { phase, progress } }],
+    })
+  svc.listDownloads.mockResolvedValue([row('1', 'Downloading', { status_detail: 'stale' })])
+  show('verifying', null)
+  await render()
+  expect(page.text()).toContain('Prüfen')
+  expect(page.text()).toContain('Verarbeitung')
+  expect(page.text()).not.toContain('0 B/s')
+  expect(page.text()).not.toContain('stale')
+  expect(page.find('.progress-data').exists()).toBe(false)
+  show('verifying', 40)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(page.text()).toContain('40 %')
+  expect(page.text()).not.toContain('0 B/s')
+  show('repairing', 61.5)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(page.text()).toContain('Reparieren')
+  expect(page.text()).toContain('61 %')
+  show('finalizing', null)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(page.text()).toContain('Abschließen')
+  expect(page.find('.progress-data').exists()).toBe(false)
 })

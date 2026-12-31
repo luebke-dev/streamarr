@@ -1,4 +1,4 @@
-import { downloadEta } from '../dashboard/downloadStatus'
+import { downloadEta, presentDownload } from '../dashboard/downloadStatus'
 
 export const downloadGroups = ['active', 'queued', 'paused', 'completed', 'failed']
 
@@ -33,6 +33,16 @@ function jobKey(client, id, title) {
   return JSON.stringify([client, id ? String(id) : null, id ? null : title])
 }
 
+function liveKey(job) {
+  return jobKey(job.downloader_guid ?? job.downloader, job.id, job.name)
+}
+
+export function queueChanged(previous, next) {
+  if (!previous || previous.length !== next.length) return true
+  const keys = new Set(previous.map(liveKey))
+  return next.some((job) => !keys.has(liveKey(job)))
+}
+
 function canRefresh(status) {
   return ['queued', 'paused', 'active'].includes(groupFor(status)) && status !== 'importing'
 }
@@ -40,7 +50,7 @@ function canRefresh(status) {
 export function downloadRows(downloads, jobs) {
   const active = new Map()
   for (const job of jobs) {
-    if (job.id) active.set(jobKey(job.downloader_guid ?? job.downloader, job.id), job)
+    if (job.id) active.set(liveKey(job), job)
     if (job.name) active.set(jobKey(job.downloader_guid ?? job.downloader, null, job.name), job)
   }
   return downloads.map((row) => {
@@ -52,7 +62,7 @@ export function downloadRows(downloads, jobs) {
     const group = groupFor(status)
     const progress = Math.max(0, Math.min(100, live?.progress ?? row.progress ?? 0))
     const total = live?.total_bytes || row.size_bytes || null
-    const job = {
+    const job = presentDownload({
       ...row,
       status,
       group,
@@ -62,7 +72,8 @@ export function downloadRows(downloads, jobs) {
       total_bytes: total,
       downloaded_bytes: live?.downloaded_bytes ?? (total && Math.round((total * progress) / 100)),
       speed_bps: group === 'active' ? (live?.speed_bps ?? 0) : 0,
-    }
+      processing: live?.processing,
+    })
     job.eta_seconds = downloadEta(job)
     // Keep active transfers at the top, closest to completion first.
     const rank = downloadGroups.indexOf(group)

@@ -8,7 +8,7 @@ import {
   setDownloadPaused,
   deleteDownload,
 } from './acquisitionAdminService'
-import { downloadRows } from './downloadRows'
+import { downloadRows, queueChanged } from './downloadRows'
 
 export function useDownloadQueue() {
   const overview = shallowRef(null)
@@ -23,17 +23,25 @@ export function useDownloadQueue() {
 
   async function refresh(force = false) {
     const current = ++revision
-    const readHistory = force || nextHistoryRead <= Date.now()
-    const [live, list] = await Promise.allSettled([
-      getDownloadOverview(),
-      readHistory ? listDownloads() : null,
-    ])
+    const snapshot = getDownloadOverview()
+    // Load both in parallel on a full refresh. Between polls, a changed set of
+    // jobs can mean extraction just finished or a new transfer took its place.
+    const entries =
+      force || nextHistoryRead <= Date.now()
+        ? listDownloads()
+        : snapshot.then((next) =>
+            current === revision && queueChanged(overview.value?.jobs, next.jobs ?? [])
+              ? listDownloads()
+              : null,
+          )
+    const [live, list] = await Promise.allSettled([snapshot, entries])
     if (revision !== current) return
     overview.value = live.status === 'fulfilled' ? live.value : null
-    if (list.status === 'fulfilled' && readHistory) {
+    if (list.status === 'fulfilled' && list.value) {
       history.value = list.value
       nextHistoryRead = Date.now() + 30000
     }
+    if (list.status === 'rejected') nextHistoryRead = 0
     stale.value = !overview.value || list.status === 'rejected'
     loading.value = false
   }

@@ -296,6 +296,35 @@ class TestDownloadOverview:
         # The stub client must be closed again, otherwise the HTTP session leaks.
         assert stub_downloader.closed is True
 
+    async def test_processing_keeps_transfer_counts_but_only_sums_network_traffic(
+        self, client: AsyncClient, admin_headers, stub_downloader
+    ):
+        first, second = stub_downloader.jobs
+        first["processing"] = {
+            "phase": "extracting",
+            "progress": 25,
+            "processed_bytes": 125,
+            "total_bytes": 500,
+        }
+        second.update(status="downloading", speed_bps=222, progress=12)
+        response = await client.get("/api/downloads/overview", headers=admin_headers)
+        data = response.json()
+        assert data["speed_bps"] == 222
+        assert data["counts"]["downloading"] == 2
+        unpack, transfer = data["jobs"]
+        assert unpack["processing"] == first["processing"]
+        assert unpack["progress"] == 42.5
+        assert unpack["speed_bps"] == 0
+        assert "processing" not in transfer
+
+        first["processing"] = {"phase": "recovering", "progress": 30}
+        response = await client.get("/api/downloads/overview", headers=admin_headers)
+        assert response.json()["speed_bps"] == 3_000_222
+        stub_downloader.paused = True
+        response = await client.get("/api/downloads/overview", headers=admin_headers)
+        assert all("processing" not in job for job in response.json()["jobs"])
+        assert response.json()["speed_bps"] == 0
+
     async def test_overview_survives_an_unreachable_downloader(
         self, client: AsyncClient, admin_headers, db_session: AsyncSession, monkeypatch
     ):

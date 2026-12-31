@@ -229,6 +229,7 @@ export default {
       running: 'Warteschlange läuft',
       active: 'aktiv',
       queued: 'in Warteschlange',
+      processing: 'Verarbeitung',
       idle: 'Keine aktiven Downloads',
     },
 
@@ -292,6 +293,12 @@ export default {
 
     // Status values
     statuses: {
+      verifying: 'Prüfen',
+      recovering: 'Reparaturdaten laden',
+      repairing: 'Reparieren',
+      waiting: 'Wartet auf Nachbearbeitung',
+      extracting: 'Entpacken',
+      finalizing: 'Abschließen',
       in_progress: 'Wird heruntergeladen',
       importing: 'Import',
       searching: 'Suche',

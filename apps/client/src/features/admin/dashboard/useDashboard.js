@@ -9,6 +9,7 @@ import { getActivePlaybacks, getSystemMonitor } from 'src/features/admin/system/
 import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 import { logger } from 'src/shared/utils/logger'
 import { libraryColor } from 'src/shared/utils/libraryColors'
+import { presentDownload } from './downloadStatus'
 
 const categories = [
   { type: 'MOVIES', key: 'movies', path: 'movies', icon: 'movie-outline' },
@@ -69,9 +70,9 @@ export function useDashboard() {
   const pending = new Map()
   const failures = computed(() => Object.keys(errors).filter((key) => errors[key]))
   const jobs = computed(() =>
-    (data.queue?.jobs || []).filter((job) =>
-      ['downloading', 'in_progress'].includes(String(job.status).toLowerCase()),
-    ),
+    (data.queue?.jobs || [])
+      .filter((job) => ['downloading', 'in_progress'].includes(String(job.status).toLowerCase()))
+      .map(presentDownload),
   )
   const offline = computed(
     () => data.queue?.downloaders?.filter((d) => d.error || !d.reachable) || [],

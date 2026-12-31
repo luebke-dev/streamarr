@@ -173,3 +173,29 @@ it('shows availability by platform only on games and counts storage once', async
   expect(vm.catalog.filter((row) => row.games)).toMatchObject([{ key: 'games', games, size: 123 }])
   expect(vm.indexedTotal).toBe(123)
 })
+
+it('renders the same post-processing metrics as the downloads page without changing actions', async () => {
+  api.getDownloadOverview.mockResolvedValueOnce({
+    jobs: [
+      {
+        id: 'a',
+        status: 'downloading',
+        progress: 92.15,
+        speed_bps: 999,
+        processing: { phase: 'extracting', processed_bytes: 100, total_bytes: 400, progress: 25 },
+      },
+      { id: 'b', status: 'downloading', progress: 30, speed_bps: 2048 },
+    ],
+  })
+  const vm = await start()
+  expect(vm.jobs[0]).toMatchObject({
+    status: 'downloading',
+    phase: 'extracting',
+    progress: 25,
+    downloaded_bytes: 100,
+    total_bytes: 400,
+    speed_bps: 0,
+  })
+  expect(vm.jobs[1]).toMatchObject({ progress: 30, speed_bps: 2048 })
+  expect(vm.data.queue.jobs[0].progress).toBe(92.15)
+})

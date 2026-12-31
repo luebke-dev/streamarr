@@ -220,6 +220,9 @@ class DownloadControlService:
                     continue
                 if not 0 <= progress <= 100 or min(downloaded, total, speed) < 0:
                     continue
+                processing = job.get("processing") if status == "downloading" else None
+                if processing and processing["phase"] != "recovering":
+                    speed = 0
                 speed_total += speed
                 active.append(
                     {
@@ -233,6 +236,7 @@ class DownloadControlService:
                         "status": status,
                         "progress": progress,
                         "speed_bps": speed,
+                        **({"processing": processing} if processing else {}),
                         "downloaded_bytes": downloaded,
                         "total_bytes": total,
                         "downloader": downloader.label,

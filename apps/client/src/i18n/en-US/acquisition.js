@@ -227,6 +227,7 @@ export default {
       running: 'Queue running',
       active: 'active',
       queued: 'queued',
+      processing: 'Processing',
       idle: 'No active downloads',
     },
 
@@ -290,6 +291,12 @@ export default {
 
     // Status values
     statuses: {
+      verifying: 'Verifying',
+      recovering: 'Downloading repair blocks',
+      repairing: 'Repairing',
+      waiting: 'Waiting for post-processing',
+      extracting: 'Extracting',
+      finalizing: 'Finalizing',
       in_progress: 'Downloading',
       importing: 'Importing',
       searching: 'Searching',

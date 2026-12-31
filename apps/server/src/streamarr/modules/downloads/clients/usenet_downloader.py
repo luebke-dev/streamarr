@@ -3,6 +3,35 @@ from typing import Any
 from streamarr.modules.downloads.clients.base import HttpDownloader
 
 
+def _processing(value: Any) -> dict[str, Any] | None:
+    """Expose just known live metrics, never archive names or tool output."""
+    if not isinstance(value, dict):
+        return None
+    phase = value.get("phase")
+    if phase in ("waiting", "finalizing"):
+        return {"phase": phase}
+    if phase == "extracting":
+        done, total = value.get("processed_bytes"), value.get("total_bytes")
+        if type(done) is int and type(total) is int and 0 <= done <= total <= 2**53 - 1:
+            return {
+                "phase": phase,
+                "processed_bytes": done,
+                "total_bytes": total,
+                "progress": 100 * done / total if total else None,
+            }
+        return {"phase": phase, "progress": None}
+    if phase in ("verifying", "repairing", "recovering"):
+        progress = value.get("progress")
+        if (
+            not isinstance(progress, int | float)
+            or isinstance(progress, bool)
+            or not 0 <= progress <= 100
+        ):
+            progress = None
+        return {"phase": phase, "progress": progress}
+    return None
+
+
 class UsenetDownloader(HttpDownloader):
     """Usenet downloader plugin using the usenet-downloader HTTP API.
 
@@ -45,6 +74,10 @@ class UsenetDownloader(HttpDownloader):
         # Empty destinations resolve to the local download root for Usenet only.
         row["path"] = self._map_path(job.get("destination") or "")
         row["speed_bps"] = job.get("speed_bps", 0)
+        if job.get("status") == "downloading" and (
+            phase := _processing(job.get("processing"))
+        ):
+            row["processing"] = phase
         return row
 
     async def pause_download(self, download_id: str) -> Any:

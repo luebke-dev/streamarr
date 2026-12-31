@@ -71,3 +71,49 @@ async def test_job_mapping(client_class, job, expected, monkeypatch):
         assert expected.items() <= row.items()
     finally:
         await plugin.close()
+
+
+@pytest.mark.parametrize(
+    ("metrics", "expected"),
+    [
+        (
+            {
+                "phase": "extracting",
+                "processed_bytes": 40,
+                "total_bytes": 80,
+                "path": "hidden",
+            },
+            {
+                "phase": "extracting",
+                "processed_bytes": 40,
+                "total_bytes": 80,
+                "progress": 50,
+            },
+        ),
+        (
+            {"phase": "extracting", "processed_bytes": 4, "total_bytes": 3},
+            {"phase": "extracting", "progress": None},
+        ),
+        (
+            {"phase": "verifying", "progress": float("nan")},
+            {"phase": "verifying", "progress": None},
+        ),
+        (
+            {"phase": "repairing", "progress": 36.5},
+            {"phase": "repairing", "progress": 36.5},
+        ),
+        ({"phase": "waiting", "path": "hidden"}, {"phase": "waiting"}),
+        ({"phase": "unknown"}, None),
+        ({"phase": []}, None),
+        ("invalid", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_live_processing_exposes_only_known_metrics(metrics, expected):
+    plugin = UsenetDownloader("https://example.test")
+    try:
+        job = {"status": "downloading", "processing": metrics}
+        assert plugin._download(job).get("processing") == expected
+        assert "processing" not in plugin._download({**job, "status": "completed"})
+    finally:
+        await plugin.close()
