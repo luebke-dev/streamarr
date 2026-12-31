@@ -973,6 +973,7 @@ impl DownloadWorker {
         let _ = tokio::fs::remove_dir_all(&temp_path).await;
         info!("Job {} completed successfully", job_id);
 
+        let (files, archive) = archive::import_files(&nzb, final_files, &dest_path).await;
         self.webhook_client.send(&WebhookPayload {
             id: job_id,
             status: WebhookEvent::JobCompleted.status_str(),
@@ -982,8 +983,8 @@ impl DownloadWorker {
             error: None,
             retriable: false,
             timestamp: Utc::now(),
-            archive: archive::video_source(&nzb, &final_files, &dest_path).await,
-            files: final_files,
+            archive,
+            files,
         }).await;
     }
 

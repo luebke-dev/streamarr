@@ -3,7 +3,7 @@
 mod identity;
 mod manifest;
 mod split;
-pub(super) use identity::{opaque_video, video_source};
+pub(super) use identity::{import_files, opaque_video};
 pub(super) use split::Split7z;
 
 use std::io;

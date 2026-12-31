@@ -43,7 +43,47 @@ fn single_archive(nzb: &ParsedNzb, stem: &str) -> bool {
         })
 }
 
-pub(in crate::downloader) async fn video_source(
+/// PAR2 renames damaged inputs to `<volume>.1`, `<volume>.2` and so on.
+/// Only narrow the import list after verifying the single video.
+/// Repair copies remain on disk. Ambiguous outputs keep the full list.
+pub(in crate::downloader) async fn import_files(
+    nzb: &ParsedNzb,
+    files: Vec<String>,
+    destination: &Path,
+) -> (Vec<String>, Option<ArchiveSource>) {
+    let candidate = without_repair_copies(nzb, &files);
+    if let Some(source) = video_source(nzb, candidate, destination).await {
+        return (candidate.to_vec(), Some(source));
+    }
+    (files, None)
+}
+
+fn without_repair_copies<'a>(nzb: &ParsedNzb, files: &'a [String]) -> &'a [String] {
+    if files.len() <= 1 || !nzb.files.iter().any(|part| part.is_par2()) {
+        return files;
+    }
+    let parts: std::collections::HashSet<_> = nzb
+        .files
+        .iter()
+        .filter(|part| !part.is_par2())
+        .map(|part| part.filename.as_str())
+        .collect();
+    let mut outputs = files.iter().filter(|name| {
+        let Some((part, suffix)) = name.rsplit_once('.') else {
+            return true;
+        };
+        !parts.contains(part)
+            || suffix.is_empty()
+            || suffix.starts_with('0')
+            || !suffix.bytes().all(|c| c.is_ascii_digit())
+    });
+    match (outputs.next(), outputs.next()) {
+        (Some(video), None) => std::slice::from_ref(video),
+        _ => files,
+    }
+}
+
+async fn video_source(
     nzb: &ParsedNzb,
     files: &[String],
     destination: &Path,
@@ -152,6 +192,52 @@ mod tests {
         assert!(single_archive(&nzb, STEM));
         assert_eq!(nzb.name.as_deref(), Some(TITLE));
         assert!(!single_archive(&nzb, "another"));
+    }
+
+    #[tokio::test]
+    async fn only_repair_copies_of_known_volumes_may_accompany_the_verified_video() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).await.unwrap();
+        let mkv = format!("{STEM}.mkv");
+        let meta = format!(r#"<meta type="name">{TITLE}</meta>"#);
+        let one = format!("{STEM}.part01.rar");
+        let two = format!("{STEM}.part02.rar");
+        let par = format!("{STEM}.par2");
+        let copy = format!("{two}.1");
+        fs::write(dir.join(&mkv), b"video").await.unwrap();
+        fs::write(dir.join(&copy), b"damaged").await.unwrap();
+        let nzb = descriptor(&meta, &[&one, &two, &par]);
+        let files = vec![copy.clone(), mkv.clone()];
+        let (reported, evidence) = import_files(&nzb, files.clone(), &dir).await;
+        assert_eq!(reported, std::slice::from_ref(&mkv));
+        let source = evidence.unwrap();
+        assert_eq!((source.title.as_str(), source.size), (TITLE, 5));
+        assert_eq!(fs::read(dir.join(&copy)).await.unwrap(), b"damaged");
+
+        for extra in [
+            format!("{STEM}.part03.rar.1"),
+            format!("{two}.001"),
+            format!("{two}.0"),
+            format!("{two}.1.mkv"),
+            format!("{par}.1"),
+            format!("subdir/{copy}"),
+            "other.mkv".to_owned(),
+        ] {
+            let outputs = vec![mkv.clone(), extra, copy.clone()];
+            let (reported, evidence) = import_files(&nzb, outputs.clone(), &dir).await;
+            assert_eq!(reported, outputs);
+            assert!(evidence.is_none());
+        }
+        for bad in [
+            descriptor("", &[&one, &two, &par]),
+            descriptor(&meta, &[&one, &two]),
+            descriptor(&meta, &[&one, &par]),
+        ] {
+            let (reported, evidence) = import_files(&bad, files.clone(), &dir).await;
+            assert_eq!(reported, files);
+            assert!(evidence.is_none());
+        }
+        fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]

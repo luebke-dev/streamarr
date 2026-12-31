@@ -84,7 +84,7 @@ fn clues_login(msg: &str) -> bool {
 /// embedded numbers like the `:563` port in "connect to host:563" or digits
 /// inside a `<...>` message-id can't be mistaken for a status code. Our error
 /// strings always render the code as its own token ("…failed: 481 …",
-/// "BODY failed for <id>: 430 …").
+/// `BODY failed for <id>: 430 …`).
 fn nntp_code(err: &str) -> Option<u16> {
     err.split_whitespace().find_map(|tok| {
         let t = tok.trim_end_matches([',', '.', ';']);

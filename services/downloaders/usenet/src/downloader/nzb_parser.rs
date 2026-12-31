@@ -184,10 +184,10 @@ struct NzbFileBuilder {
 }
 
 /// Extract a usable filename from the NZB subject line.
-/// Handles formats like:
-///   "My.File.txt" yEnc (1/10)
-///   My.File.txt (1/0)
-///   [group] My.File.txt yEnc (1/10)
+///
+/// - `"My.File.txt" yEnc (1/10)`
+/// - `My.File.txt (1/0)`
+/// - `[group] My.File.txt yEnc (1/10)`
 fn extract_filename(subject: &str) -> String {
     // Decode XML entities that quick-xml may not decode in attributes
     let subject = subject
