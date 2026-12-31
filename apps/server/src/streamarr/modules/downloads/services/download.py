@@ -49,6 +49,11 @@ from streamarr.modules.downloads.services.import_delivery import (
     defer_import,
     import_guard,
 )
+from streamarr.modules.downloads.services.video_source import (
+    archive_matches,
+    listed_video_paths,
+    opaque_video,
+)
 from streamarr.modules.libraries.types import (
     get_library_type_for_media_item_type,
     get_plugin_for_media_type,
@@ -149,6 +154,18 @@ def _apply_poll_item(download: Download, item: dict) -> bool:
     if previous[0] != status:
         record_download_transition(previous[0], status, "poll")
     return previous != (download.status, download.progress, download.speed_bps)
+
+
+def _unpacked_paths(folder: Path, kind: str | None, whitelist: set[Path]) -> list[Path]:
+    if whitelist and kind in ("MOVIES", "SHOWS"):
+        return list(listed_video_paths(folder, whitelist))
+    nested = kind in ("BOOKS", "MUSIC", "GAMES")
+    candidates = folder.rglob("*") if nested else folder.iterdir()
+    return [
+        path for path in candidates
+        if (not whitelist or path.relative_to(folder) in whitelist)
+        and not path.is_symlink() and path.is_file()
+    ]
 
 
 class DownloadService:
@@ -1086,8 +1103,6 @@ class DownloadService:
 
     async def _completed_files(self, folder: Path, media_type, expected_files) -> list[Path]:
         kind = get_library_type_for_media_item_type(media_type)
-        books = kind == "BOOKS"
-        nested = books or kind in ("MUSIC", "GAMES")
 
         def single_file() -> list[Path] | None:
             if not folder.is_file():
@@ -1104,14 +1119,9 @@ class DownloadService:
 
         def scan() -> list[Path]:
             try:
-                candidates = folder.rglob("*") if nested else folder.iterdir()
-                files = [
-                    path for path in candidates
-                    if (not whitelist or path.relative_to(folder) in whitelist)
-                    and not path.is_symlink() and path.is_file()
-                ]
+                files = _unpacked_paths(folder, kind, whitelist)
                 media = [path for path in files if self.is_valid_media_file(path, media_type)]
-                if books and not media:
+                if kind == "BOOKS" and not media:
                     from xml.etree.ElementTree import ParseError
 
                     from streamarr.modules.libraries.types.gutenberg import (
@@ -1132,26 +1142,6 @@ class DownloadService:
 
     async def _import_completed(self, download, release, media_item, files, path) -> dict:
         library_type = get_library_type_for_media_item_type(media_item.media_type)
-        plan = None
-        if (
-            library_type == "SHOWS"
-            and is_episode_candidate(media_item)
-            and files
-        ):
-            from streamarr.modules.libraries.services.video_import import episode_plan
-
-            plan = await episode_plan(self.db, media_item, files, self)
-            if plan == {}:
-                await self.mark_as_failed(download, "No unambiguous episode match")
-                return {
-                    "success": False,
-                    "error": "Content mismatch",
-                    "blacklisted": False,
-                    "media_item_guid": str(media_item.guid),
-                }
-        if not plan and library_type in ("SHOWS", "MOVIES"):
-            if len(files) > 1:
-                files = [await asyncio.to_thread(max, files, key=lambda file: file.stat().st_size)]
         if not files:
             logger.error("No valid media files found in %s", path)
             await self.mark_as_failed(download, "No valid media files found")
@@ -1163,40 +1153,70 @@ class DownloadService:
                 "media_item_guid": str(media_item.guid),
             }
 
-        if not plan and library_type in ("SHOWS", "MOVIES") and download.title:
+        if library_type not in ("SHOWS", "MOVIES"):
+            return await self._run_import_plugin(download, release, media_item, files, None)
+
+        # A verified title can stand in for one opaque file only. Keep the
+        # actual path for probing and honor the series' configured numbering.
+        verified_title = None
+        if len(files) == 1 and opaque_video(files[0]):
+            expected = await self._expected_release_title(media_item)
+            if not await archive_matches(download, release, media_item, files[0], expected):
+                return await self._reject_video_import(
+                    download, media_item, "Cannot verify the downloaded video against the selected release"
+                )
+            verified_title = release.title
+
+        plan = None
+        if library_type == "SHOWS" and is_episode_candidate(media_item):
+            from streamarr.modules.libraries.services.video_import import episode_plan
+
+            plan = await episode_plan(
+                self.db, media_item, files, self, verified_title=verified_title
+            )
+            if plan == {} or (verified_title and not plan):
+                return await self._reject_video_import(
+                    download, media_item, "No unambiguous episode match"
+                )
+        if not plan and not verified_title:
+            if len(files) > 1:
+                files = [await asyncio.to_thread(max, files, key=lambda file: file.stat().st_size)]
             mismatch = await self._import_mismatch(download, media_item, files[0], library_type)
             if mismatch:
                 return mismatch
         return await self._run_import_plugin(download, release, media_item, files, plan)
 
+    async def _reject_video_import(self, download, media_item, reason):
+        # The download has already finished. Fetching the same URL again
+        # cannot repair a mismatch. Preserve other mirrors and the release.
+        link = await self.db.get(MediaReleaseLink, download.media_release_link_guid)
+        if link and not link.blacklisted_reason:
+            link.blacklisted_reason = "Downloaded video did not match the selected title"
+        await self.mark_as_failed(download, reason)
+        return {
+            "success": False,
+            "error": "Content mismatch",
+            "blacklisted": False,
+            "media_item_guid": str(media_item.guid),
+        }
+
     async def _import_mismatch(self, download, media_item, file, library_type):
-        # Content guard: ensure the file we're about to import actually matches
-        # the release/download we asked for. When the rclone mount misbehaves
-        # (cross-directory listings) the picked file can be a completely
-        # different show/movie — this flips "Chicago Med S10E06" to play a
-        # Daredevil episode, etc. Reject before plugin import; don't blacklist
-        # the release (the release itself is fine, the mount handed back the
-        # wrong bytes). The caller can retry.
-        expected_title = (
+        if opaque_video(file):
+            return await self._reject_video_import(
+                download, media_item, "No unambiguous video match"
+            )
+        if not download.title:
+            return None
+        expected = (
             await self._expected_release_title(media_item)
             if library_type == "SHOWS"
             else download.title
         )
-        mismatch_reason = self._detect_content_mismatch(
-            expected_title or download.title, file.name, library_type,
+        reason = self._detect_content_mismatch(
+            expected or download.title, file.name, library_type,
         )
-        if mismatch_reason:
-            logger.error(
-                "Rejecting import for download %s: %s",
-                download.external_id, mismatch_reason,
-            )
-            await self.mark_as_failed(download, mismatch_reason)
-            return {
-                "success": False,
-                "error": "Content mismatch",
-                "blacklisted": False,
-                "media_item_guid": str(media_item.guid),
-            }
+        if reason:
+            return await self._reject_video_import(download, media_item, reason)
         return None
 
     async def _run_import_plugin(self, download, release, media_item, files, plan) -> dict:

@@ -179,7 +179,12 @@ def numbered(name, season, episodes, options):
     return []
 
 
-async def episode_plan(db, target, files, service):
+async def episode_plan(
+    db, target, files, service, *, verified_title: str | None = None
+):
+    """Apply the same episode mapping to named files and a verified single archive."""
+    if verified_title and len(files) != 1:
+        return {}
     season, show = await show_parents(db, target)
     if not season or not show:
         return None
@@ -192,8 +197,9 @@ async def episode_plan(db, target, files, service):
     matches = defaultdict(list)
     recognized = False
     for path in files:
-        parsed = ReleaseParser.parse_show_release(path.name)
-        numbers = numbered(path.name, number, episodes, opts)
+        name = verified_title or path.name
+        parsed = ReleaseParser.parse_show_release(name)
+        numbers = numbered(name, number, episodes, opts)
         recognized |= bool(numbers) or parsed.episode is not None
         if not numbers:
             continue

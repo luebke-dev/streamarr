@@ -152,6 +152,10 @@ async def _queue_import(db, download: Download, downloader_name: str, payload: d
     old_status = download.status
     if not claim_import(download, mapped_path, expected_files):
         return {"ignored": True, "reason": "already_completed"}
+    if downloader_name == "usenet" and payload.get("archive"):
+        from streamarr.modules.downloads.services.video_source import remember_archive
+
+        remember_archive(download, payload)
     await db.commit()
     record_download_transition(old_status, download.status, downloader_name)
 

@@ -9,6 +9,7 @@ import socket
 import socketserver
 import subprocess
 import time
+import zipfile
 import zlib
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
@@ -144,10 +145,12 @@ def native_downloader(src, dest, transfers, base):
                 t.join()
 
 
-def use_inline_nzb(monkeypatch, fixture_url, src, dest):
+def use_inline_nzb(monkeypatch, fixture_url, src, dest, title=None):
     """Keep the native downloader's public HTTPS policy intact in local tests."""
+    head = f'<head><meta type="name">{title}</meta></head>' if title else ""
     nzb = (
         '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">'
+        f"{head}"
         f'<file poster="test" date="{int(time.time())}" '
         f'subject="&quot;{dest.name}&quot; yEnc (1/1)">'
         "<groups><group>test</group></groups><segments>"
@@ -175,7 +178,7 @@ def local_transfer(tmp_path, scenario, monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg required")
     audio = scenario == "music"
-    native = scenario in ("native", "music")
+    native = scenario in ("native", "music", "archive")
     src = tmp_path / ("source.flac" if audio else "source.mkv")
     source = (
         [
@@ -198,6 +201,16 @@ def local_transfer(tmp_path, scenario, monkeypatch):
     incoming = tmp_path / "incoming"
     incoming.mkdir()
     dest = incoming / ("01 - Test Song.flac" if audio else "Test.Movie.720p.WEB-DL.mkv")
+    wire_src, wire_dest, title = src, dest, None
+    if scenario == "archive":
+        if not shutil.which("7z"):
+            pytest.skip("7z required for archive integration")
+        title = dest.stem
+        dest = incoming / (uuid4().hex + ".mkv")
+        wire_src = tmp_path / "source.zip"
+        wire_dest = dest.with_suffix(".zip")
+        with zipfile.ZipFile(wire_src, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(src, dest.name)
     transfers = []
     rejected = []
     callbacks = []
@@ -273,12 +286,12 @@ def local_transfer(tmp_path, scenario, monkeypatch):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         base = f"http://127.0.0.1:{server.server_port}"
         if native:
-            use_inline_nzb(monkeypatch, base + "/fixture", src, dest)
+            use_inline_nzb(monkeypatch, base + "/fixture", wire_src, wire_dest, title)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             with (
-                native_downloader(src, dest, transfers, base)
+                native_downloader(wire_src, wire_dest, transfers, base)
                 if native
                 else nullcontext(base) as host
             ):
@@ -300,12 +313,32 @@ async def test_native_rejects_loopback_descriptors(local_transfer):
                 json={"name": "Blocked", "nzb_url": origin + "/fixture"},
             )
             assert response.status_code == 400
-            assert "public HTTPS" in response.json()["error"]
+            assert response.json()["descriptor_error"] == "invalid_url"
+            assert origin not in response.text
         assert (await client.get("/api/jobs")).json() == []
     assert not transfers and not callbacks
 
 
-@pytest.mark.parametrize("scenario", ["direct", "retry", "expired", "native"])
+async def signed_completion(callbacks, scenario, release, src):
+    for _ in range(50):
+        if callbacks:
+            break
+        await asyncio.sleep(0.05)
+    ((signature, raw),) = callbacks
+    assert signature and "loopback-secret" not in signature
+    if scenario == "archive":
+        assert json.loads(raw)["archive"] == {
+            "title": release.title,
+            "size": src.stat().st_size,
+        }
+    else:
+        assert "archive" not in json.loads(raw)
+    return signature, raw
+
+
+@pytest.mark.parametrize(
+    "scenario", ["direct", "retry", "expired", "native", "archive"]
+)
 async def test_request_download_import(
     scenario, db_session, test_user, test_superuser, monkeypatch, local_transfer
 ):
@@ -319,7 +352,7 @@ async def test_request_download_import(
     release = MediaRelease(
         guid=uuid4(),
         media_item_guid=movie.guid,
-        title=dest.stem,
+        title="Test.Movie.720p.WEB-DL",
         release_metadata={"resolution": "720p", "source": "webdl"},
     )
     link = MediaReleaseLink(
@@ -426,7 +459,7 @@ async def test_request_download_import(
         download = (await db.scalars(select(Download))).one()
         assert download.status == DownloadStatus.QUEUED
         assert not queue
-        if scenario == "native":
+        if scenario in ("native", "archive"):
             async with httpx.AsyncClient(
                 auth=service_auth.DownloaderAuth("usenet")
             ) as native:
@@ -441,13 +474,8 @@ async def test_request_download_import(
             (dest,) = dest.parent.rglob(dest.name)
         assert len(transfers) == 1 and src.read_bytes() == dest.read_bytes()
         service = DownloadService(db)
-        if scenario == "native":
-            for _ in range(50):
-                if callbacks:
-                    break
-                await asyncio.sleep(0.05)
-            ((signature, raw),) = callbacks
-            assert signature and "loopback-secret" not in signature
+        if scenario in ("native", "archive"):
+            signature, raw = await signed_completion(callbacks, scenario, release, src)
             submit_import = AsyncMock()
             monkeypatch.setattr(worker.handle_completed_download, "kiq", submit_import)
 
