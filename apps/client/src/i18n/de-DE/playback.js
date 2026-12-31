@@ -93,6 +93,7 @@ export default {
     unmute: 'Ton an',
     fullscreen: 'Vollbild',
     exitFullscreen: 'Vollbild beenden',
+    pipUnavailable: 'Bild-in-Bild ist nicht verfügbar.',
     pip: 'Bild-in-Bild',
     exitPip: 'Bild-in-Bild beenden',
     skipIntro: 'Intro überspringen',

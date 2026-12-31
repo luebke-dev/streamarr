@@ -2,7 +2,7 @@
   <q-btn flat round dense icon="mdi-devices" :aria-label="$t('playPage.nativePlayback.transfer')">
     <q-menu v-model="open">
       <div class="q-pa-md column">
-        <DesktopHandoff
+        <PlaybackHandoff
           v-if="player.currentTrack && queue"
           :guid="player.currentTrack.guid"
           :position="player.currentTime"
@@ -16,7 +16,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import DesktopHandoff from 'src/features/remote-control/DesktopHandoff.vue'
+import PlaybackHandoff from 'src/features/remote-control/PlaybackHandoff.vue'
 import { useAudioPlayerStore } from 'src/features/music/audioPlayer'
 import { remoteMusicQueue, queueOptions } from 'src/features/music/musicTracks'
 

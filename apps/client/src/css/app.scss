@@ -82,15 +82,6 @@ body.streamarr-native-video .game-stream-wrapper .stream-video {
   opacity: 0;
 }
 
-// Quasar portals the group dialog outside #q-app. Keep only the sheet above Media3.
-body.streamarr-player-party {
-  background: transparent !important;
-
-  #q-app {
-    visibility: hidden;
-  }
-}
-
 // Keep remote focus visible through clipped horizontal rows and the fixed toolbar.
 [data-tv-focus] {
   outline: 3px solid white !important;

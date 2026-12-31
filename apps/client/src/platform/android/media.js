@@ -15,6 +15,6 @@ export function androidMediaVolume() {
   return {
     read: () => plugin.mediaVolume({}),
     set: (step) => plugin.mediaVolume({ step }),
-    listen: (update) => plugin.addListener('game:volume', update),
+    listen: (update) => plugin.addListener('media:volume', update),
   }
 }

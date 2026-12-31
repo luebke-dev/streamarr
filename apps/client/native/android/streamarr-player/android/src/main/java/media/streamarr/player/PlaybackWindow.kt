@@ -27,7 +27,16 @@ internal class PlaybackWindow(private val activity: Activity, private val gameBr
 
     private val previousCutout = if (Build.VERSION.SDK_INT >= 28) window.attributes.layoutInDisplayCutoutMode else 0
 
+    var fullscreen = false
+        private set
+
+    fun toggleFullscreen() {
+        fullscreen = !fullscreen
+        if (fullscreen) controller.hide(bars) else controller.show(bars)
+    }
+
     fun enter() {
+        fullscreen = true
         // Capacitor normally reserves the camera strip for the entire WebView.
         // Match the native game surface even after rotation or transient bars.
         controls?.let { web ->
@@ -57,6 +66,7 @@ internal class PlaybackWindow(private val activity: Activity, private val gameBr
     }
 
     fun exit() {
+        fullscreen = false
         controls?.let { web ->
             ViewCompat.setOnApplyWindowInsetsListener(web, null)
             web.edgeToEdgeHandler(requireNotNull(gameBridge))
@@ -69,7 +79,7 @@ internal class PlaybackWindow(private val activity: Activity, private val gameBr
         if (!alreadyAwake) window.clearFlags(keepAwake)
         controller.systemBarsBehavior = previousBehavior
         for (type in listOf(WindowInsetsCompat.Type.statusBars(), WindowInsetsCompat.Type.navigationBars())) {
-            if (previousInsets?.isVisible(type) != false) controller.show(type)
+            if (previousInsets?.isVisible(type) != false) controller.show(type) else controller.hide(type)
         }
         activity.requestedOrientation = previousOrientation
     }

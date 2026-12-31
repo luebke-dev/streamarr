@@ -28,8 +28,6 @@ export default {
       intervals: 'Time intervals',
       transfer: 'Transfer playback',
       receive: 'Continue here',
-      transferOffline: 'Connect to the server to transfer playback.',
-      transferParty: 'Leave the party before transferring playback.',
       transferFailed: 'Transfer unconfirmed. Playback continues here.',
       retry: 'Reconnecting',
       interrupted: 'Playback interrupted',
@@ -42,9 +40,6 @@ export default {
       fill: 'Fill screen',
       direct: 'Direct playback',
       drops: 'Dropped frames',
-      hint: 'Playback runs in its own window (mpv). Press F for fullscreen and Space to pause.',
-      hintAndroid:
-        'The video plays in the native player. Use the back gesture to return to the app.',
       restart: 'Start from the beginning',
       audioTrack: 'Audio track',
       subtitleTrack: 'Subtitles',

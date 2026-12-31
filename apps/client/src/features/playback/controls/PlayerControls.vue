@@ -34,7 +34,7 @@
 
     <div
       class="player-controls__inner"
-      @click.self="$emit('background')"
+      @click.self="$emit('background', $event)"
       @keydown.esc="escapePanel"
     >
       <header>
@@ -191,7 +191,7 @@
             <time>{{ duration > 0 ? formatTime(duration) : '--:--' }}</time>
           </div>
 
-          <template v-if="showVolume && volume != null">
+          <template v-if="volume != null">
             <q-btn
               flat
               round
@@ -288,10 +288,9 @@ const props = defineProps({
   canParty: Boolean,
   inParty: Boolean,
   tracks: Object,
-  desktop: Boolean,
+  nativePlayer: Boolean,
   padEnabled: Boolean,
   controlsVisible: Boolean,
-  showVolume: { type: Boolean, default: true },
   fullscreen: Boolean,
   rate: { type: Number, default: 1 },
 })
@@ -747,14 +746,35 @@ footer {
   border-radius: 6px;
 }
 
+/* Let the title use its own row before the action bar could crowd it out. */
+@media (max-width: 560px) {
+  header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  header :deep(.media-actions) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: space-evenly;
+  }
+}
 @media (max-width: 720px) {
   .tools {
     flex-wrap: wrap;
   }
   .tools-end {
     gap: 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    justify-content: space-between;
+    flex: 1 0 100%;
+  }
+  .tools-end :deep(.q-btn) {
+    min-width: 0;
+    flex: 0 1 44px;
+    padding-inline: 0;
+  }
+  .player-controls :deep(.panel) {
+    max-height: calc(100dvh - 150px);
   }
   .tools .volume {
     margin-right: 0;

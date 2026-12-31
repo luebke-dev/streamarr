@@ -36,15 +36,17 @@ The embedded Linux desktop player tone-maps HDR to SDR. If a film looks washed o
 
 [![Sintel playing with pause and ten-second jumps in the center and chapter markers on the timeline](../assets/screenshots/previews/player-800.webp)](../assets/screenshots/player.jpg)
 
-In the browser and the [desktop app](desktop.md#playing-media), move the pointer or tap the video to show the controls. Play, pause and ten-second jumps sit in the center. The header shows the title and clock. Hover over the clock for the estimated end time. Episodes also show the series, season and episode. [Android](android.md) has its own native player.
+In the browser, on [desktop](desktop.md#playing-media) and on [Android](android.md#control-playback-from-android), move the pointer or tap the video to show the controls. Play, pause and ten-second jumps sit in the center. The header shows the title and clock. Hover over the clock for the estimated end time. Episodes also show the series, season and episode.
 
 - Use the center buttons to control playback, or use [gamepad shortcuts](#gamepad-shortcuts). On a phone, use the hardware volume buttons.
 - Use the previous and next buttons to move through a series or playlist. An unavailable direction can appear disabled.
 - Select a time on the progress bar or drag to seek. Hover for the target time and a thumbnail when available.
 - Choose **Fullscreen** to fill the screen. Use **Transfer playback** to continue on another signed-in device outside a [party](watch-parties.md).
-- In a browser, use the heart to save a favorite. Smaller screens group actions such as [Identify Song](music.md#whats-that-song) and **Report Problem** in the **⋮** menu.
-- In a browser, **Mini player** keeps the video in Streamarr as you browse outside a party. **Picture-in-Picture** opens a floating window in compatible browsers.
-- On desktop, use the lock to prevent accidental input. Press **B** on your controller or **Esc** on your keyboard to unlock the controls.
+- Use the **heart** to save or remove a movie or series from your favorites. While watching an episode, the heart applies to the whole series.
+- Select the **waveform** to [identify a song](music.md#whats-that-song) at the current position. Use the **flag** to **report a problem** with the movie or episode. These actions and favorites need a server connection. On narrow screens the buttons appear just below the title.
+- **Picture-in-Picture** opens a floating window on supported Android devices and browsers. In the browser, **Mini player** keeps the video inside Streamarr as you browse outside a party.
+- Use the lock to prevent accidental input. Tap the unlock icon, press **B** on your controller or press **Esc** on your keyboard to unlock the controls.
+- Choose **Settings** to adjust brightness or playback speed, browse chapters or restart the video. The desktop app also offers subtitle styling, synchronization and dialogue enhancement.
 
 ### Quality
 
@@ -56,7 +58,7 @@ Choose a language or commentary under **Audio Track**. Switching tracks can brie
 
 ### Skip intro, outro & credits
 
-The web player shows intros in gold and outros in purple. A separate credits marker appears in teal. White ticks show where each new chapter starts.
+The timeline shows intros in gold and outros in purple. A separate credits marker appears in teal. White ticks show where each new chapter starts.
 
 Hover over the timeline to preview another scene while the film keeps playing. During a marked intro, select **Skip Intro** to jump to the end of the opening sequence.
 
@@ -74,11 +76,11 @@ For episodes, the previous/next buttons walk through the show, and when an episo
 
 ## Gamepad shortcuts
 
-Focus the browser tab or desktop window. Press **A** to pause or resume, even with the controls hidden. The legend shows the available shortcuts and fades after three seconds. You can use them at either interface size.
+Connect a controller and keep the browser tab, desktop window or Android app in the foreground. Press **A** to pause or resume, even with the controls hidden. The legend shows the available shortcuts and fades after three seconds. You can use them at either interface size.
 
 [![Controller legend over a paused episode showing LT for Previous Episode and RT for Next Episode](../assets/screenshots/previews/player-gamepad-800.webp)](../assets/screenshots/player-gamepad.jpg)
 
-The table uses Xbox button names. To browse the on-screen controls, press **Menu**. Press **B** to return to the shortcuts.
+The table uses Xbox button names. Press **Menu** to browse the on-screen controls. From the central play button, press **Up** to reach the heart. Move right to identify music or report a problem. Press **B** to close an open panel, then **B** again to leave the toolbar.
 
 | Button | During playback |
 | --- | --- |
@@ -100,12 +102,12 @@ Each trigger press moves one item. Release it before pressing again. The trigger
 
 | Key | Action |
 |-----|--------|
-| ++space++ | Play or pause. In a browser, ++k++ also works. |
+| ++space++ or ++k++ | Play or pause. |
 | ++arrow-left++ / ++arrow-right++ | Back / forward 10 seconds |
 | ++arrow-up++ / ++arrow-down++ | Volume up / down |
 | ++m++ | Mute |
 | ++f++ | Fullscreen |
-| ++esc++ | Close the current panel. In a browser, press again to exit fullscreen. |
+| ++esc++ | Close the current panel. Press again to exit fullscreen. |
 
 !!! tip
     Scrolling the mouse wheel over the player also adjusts the volume.

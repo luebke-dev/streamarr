@@ -22,9 +22,11 @@ export interface PlaybackStream {
   headers?: Record<string, string>
   /** Start position in seconds: the stored resume position, or 0 for "start over". */
   startPosition?: number
-  /** Shown in the (future) media session and lock-screen notification. */
+  /** Shown in the media session and lock-screen notification. */
   title?: string
-  episodeTitle?: string
+  streamOffset?: number
+  mediaDuration?: number
+  videoVolume?: number
   startPaused?: boolean
   gameOverlay?: boolean
   artworkUrl?: string
@@ -51,6 +53,7 @@ export interface PlaybackSummary {
   start_position: number
   is_resuming: boolean
   is_transcode: boolean
+  fullscreen: boolean
   notices: unknown[]
 }
 
@@ -61,6 +64,9 @@ export interface PlayerState {
   paused: boolean
   ended: boolean
   loaded: boolean
+  buffered_seconds: number
+  rate: number
+  tracks_revision: number
 }
 
 export interface PlayerTrack {
@@ -74,6 +80,8 @@ export interface PlayerTrack {
 }
 
 export interface PlayerTracks {
+  video: PlayerTrack[]
+  selectedVideo: number | null
   audio: PlayerTrack[]
   subtitles: PlayerTrack[]
   selectedAudio: number | null
@@ -105,7 +113,15 @@ export interface OfflineDownload {
 }
 
 /** `null` hands the choice back to Media3; `'off'` disables subtitles. */
-export type TrackSelection = { type: 'audio' | 'subtitle'; trackId: number | null | 'off' }
+export type TrackSelection =
+  | { type: 'audio' | 'video'; trackId: number | null }
+  | { type: 'subtitle'; trackId: number | null | 'off' }
+
+export interface MediaVolume {
+  step: number
+  max: number
+  fixed: boolean
+}
 
 export interface StreamarrPlayerPlugin {
   setGameMode(options: { enabled: boolean }): Promise<void>
@@ -131,8 +147,17 @@ export interface StreamarrPlayerPlugin {
   state(): Promise<PlayerState>
   stop(): Promise<{ position: number }>
   playbackExtras(options: Record<string, unknown>): Promise<void>
-  partyDialog(options: { open: boolean }): Promise<void>
-  partyRate(options: { rate: number }): Promise<void>
+  enterVideoPip(): Promise<{ active: boolean }>
+  videoMetrics(): Promise<
+    { mediaVolume: MediaVolume; pipSupported: boolean } & Record<string, unknown>
+  >
+  videoProperty(
+    options:
+      | { name: 'mute'; value: boolean }
+      | { name: 'speed' | 'brightness' | 'panscan'; value: number },
+  ): Promise<void>
+  mediaVolume(options: { step?: number; percent?: number }): Promise<MediaVolume>
+  toggleFullscreen(): Promise<{ fullscreen: boolean }>
   setPaused(options: { paused: boolean }): Promise<void>
   seek(options: { seconds: number; relative?: boolean }): Promise<void>
   setTrack(selection: TrackSelection): Promise<void>
@@ -161,9 +186,9 @@ export interface StreamarrPlayerPlugin {
       | 'player:started'
       | 'player:loaded'
       | 'player:state'
-      | 'player:party'
-      | 'player:action'
-      | 'player:back'
+      | 'player:seek'
+      | 'player:pad'
+      | 'media:volume'
       | 'player:ended'
       | 'player:stopped'
       | 'player:error'

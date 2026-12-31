@@ -31,7 +31,7 @@ export function previewManifest(manifest, session, server) {
   return { columns, rows, interval_seconds, urls }
 }
 
-export function playbackExtras(itemGuid, session, manifest, options, selected, next) {
+export function upcomingEpisode(next) {
   const server = getServerUrl(window.location.origin).replace(/\/+$/, '')
   const number =
     next?.season_number != null && next?.sequence_number != null
@@ -39,10 +39,6 @@ export function playbackExtras(itemGuid, session, manifest, options, selected, n
       : ''
   const image = next?.poster_path && getTmdbImageUrl(next.poster_path, 'w300')
   return {
-    itemGuid,
-    manifest: previewManifest(manifest, session, server),
-    qualities: ['Automatisch', ...options.map((o) => o.label)],
-    selected,
     nextTitle: next?.guid ? [number, next.title].filter(Boolean).join(' · ') : '',
     nextImage: image?.startsWith('/api/')
       ? server + image

@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { seekRegions } from 'src/features/playback/controls/useSeekTimeline'
-import NativePlaybackView from 'src/features/playback/native/NativePlaybackView.vue'
+import VideoPlayerOverlay from 'src/features/playback/controls/VideoPlayerOverlay.vue'
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock('src/shared/api/client', () => ({ api: { get } }))
@@ -39,7 +39,7 @@ it('displays chapters before opening any panel and drops old results across epis
         { start_seconds: 100 },
       ],
     })
-  const view = mount(NativePlaybackView, {
+  const view = mount(VideoPlayerOverlay, {
     props: {
       itemGuid: 'first',
       title: 'Episode',
@@ -76,8 +76,10 @@ it('uses the entire movie timeline for web seeks even after a transcode offset',
   const { createPinia } = await import('pinia')
   const { createI18n } = await import('vue-i18n')
   const { default: Controls } =
-    await import('src/features/playback/controls/CustomPlayerControls.vue')
-  get.mockResolvedValueOnce({ data: [{ start_seconds: 25, title: 'Paris' }] })
+    await import('src/features/playback/controls/BrowserPlaybackAdapter.vue')
+  get.mockImplementation(async (url) => ({
+    data: url.endsWith('/chapters') ? [{ start_seconds: 25, title: 'Paris' }] : {},
+  }))
   const view = mount(Controls, {
     props: {
       itemGuid: 'movie',
@@ -87,10 +89,7 @@ it('uses the entire movie timeline for web seeks even after a transcode offset',
     global: {
       plugins: [createPinia(), createI18n({ legacy: false, missingWarn: false })],
       stubs: {
-        StreamInfoDialog: true,
         EpisodeNavTooltip: true,
-        PlayerPickerMenu: true,
-        PlayerSecondaryActions: true,
         'q-btn': true,
         'q-icon': true,
         'q-slider': true,
@@ -116,7 +115,7 @@ it('uses the entire movie timeline for web seeks even after a transcode offset',
 })
 
 it('shows only the real forward buffer on the full timeline, including after a seek', async () => {
-  const view = mount(NativePlaybackView, {
+  const view = mount(VideoPlayerOverlay, {
     props: {
       title: 'Episode',
       duration: 200,

@@ -93,6 +93,7 @@ export default {
     unmute: 'Unmute',
     fullscreen: 'Fullscreen',
     exitFullscreen: 'Exit Fullscreen',
+    pipUnavailable: 'Picture-in-picture is unavailable.',
     pip: 'Picture-in-Picture',
     exitPip: 'Exit Picture-in-Picture',
     skipIntro: 'Skip Intro',

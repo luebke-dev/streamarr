@@ -3,7 +3,7 @@ import {
   previewManifest,
   serverQualities,
   recoveryQuality,
-  playbackExtras,
+  upcomingEpisode,
 } from 'src/features/playback/native/nativePlaybackExtras'
 import { transcodeResolution } from 'src/features/playback/controls/usePlayerControls'
 
@@ -37,7 +37,7 @@ describe('Android playback options', () => {
   })
   it('describes the upcoming episode only when navigation is available', () => {
     const next = { guid: 'abc', title: 'Preview', season_number: 2, sequence_number: 3 }
-    const options = (episode) => playbackExtras('item', '', null, [], 0, episode)
+    const options = upcomingEpisode
     expect(options(next).nextTitle).toBe('S2E3 · Preview')
     expect(options(null).nextTitle).toBe('')
   })

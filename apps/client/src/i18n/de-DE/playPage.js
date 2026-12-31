@@ -28,8 +28,6 @@ export default {
       intervals: 'Zeitabschnitte',
       transfer: 'Wiedergabe übergeben',
       receive: 'Hier weiterschauen',
-      transferOffline: 'Für die Übergabe ist eine Verbindung erforderlich.',
-      transferParty: 'Verlasse zuerst die Gruppensitzung.',
       transferFailed: 'Übergabe nicht bestätigt. Wiedergabe läuft hier weiter.',
       retry: 'Verbindung wird wiederhergestellt',
       interrupted: 'Wiedergabe unterbrochen',
@@ -42,9 +40,6 @@ export default {
       fill: 'Bildschirm füllen',
       direct: 'Direkte Wiedergabe',
       drops: 'Verworfene Bilder',
-      hint: 'Die Wiedergabe läuft im eigenen Fenster (mpv). Mit F wird es vollbild, mit Leertaste pausiert.',
-      hintAndroid:
-        'Das Video läuft im nativen Player. Mit der Zurück-Geste kehrst du zur Oberfläche zurück.',
       restart: 'Von vorne beginnen',
       audioTrack: 'Tonspur',
       subtitleTrack: 'Untertitel',

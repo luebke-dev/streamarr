@@ -5,6 +5,14 @@ import com.getcapacitor.PluginHandle;
 import media.streamarr.player.StreamarrPlayerPlugin;
 
 public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+    }
+
     private void stopBroadcastDevices() {
         if (bridge != null) bridge.triggerWindowJSEvent("streamarr-stop-capture");
     }
@@ -17,13 +25,13 @@ public class MainActivity extends BridgeActivity {
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         StreamarrPlayerPlugin plugin = player();
-        return (plugin != null && plugin.gameKey(event)) || super.dispatchKeyEvent(event);
+        return (plugin != null && plugin.padKey(event)) || super.dispatchKeyEvent(event);
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
         StreamarrPlayerPlugin plugin = player();
-        return (plugin != null && plugin.gameMotion(event)) || super.dispatchGenericMotionEvent(event);
+        return (plugin != null && plugin.padMotion(event)) || super.dispatchGenericMotionEvent(event);
     }
 
     @Override

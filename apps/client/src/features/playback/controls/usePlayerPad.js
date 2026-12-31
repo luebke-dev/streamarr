@@ -1,5 +1,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { targets, neighbour } from 'src/shared/navigation/tvNavigation'
+import { androidPlayerPads } from 'src/platform/android/playerPads'
 import { useGamepadShortcuts } from 'src/shared/navigation/useCouchMode'
 
 const directions = ['up', 'down', 'left', 'right']
@@ -9,7 +10,8 @@ function adjacentRow(element, action, buttons) {
   if (action === 'up') {
     if (element.closest('.tools')) return match('.seek-track input')
     if (element.closest('.seek-track, .up-next, .skip-overlay')) return match('[data-tv-default]')
-    if (element.closest('.transport')) return match('header button')
+    if (element.closest('.transport'))
+      return match('header [data-test="player-favorite"]') || match('header button')
   }
   if (action === 'down') {
     if (element.closest('header')) return match('[data-tv-default]')
@@ -20,7 +22,7 @@ function adjacentRow(element, action, buttons) {
   }
 }
 
-// The common reader owns both SDL and browser gamepads. Only the player knows
+// The common reader owns SDL, Android and browser gamepads. Only the player knows
 // which episode, tracks and timeline are actually available.
 export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle, labels }) {
   const browsing = ref(false)
@@ -29,7 +31,9 @@ export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle
   const canSeek = () => !props.busy && props.duration > 0
   const enabled = () => props.padEnabled
 
+  let panelOpener
   function resetPad() {
+    panelOpener = null
     browsing.value = false
     if (scrubbing.value) preview.value = null
     scrubbing.value = false
@@ -41,8 +45,22 @@ export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle
       if (!visible) resetPad()
     },
   )
-  watch(panel, (value) => {
-    if (!value) browsing.value = false
+  // Only a panel opened while browsing the toolbar returns there. Direct
+  // shortcuts (X, Y) go straight back to transport mode when dismissed.
+  watch(panel, (value, previous) => {
+    if (value) {
+      if (!previous && browsing.value && root.value?.contains(document.activeElement))
+        panelOpener = document.activeElement
+      return
+    }
+    const opener = panelOpener
+    panelOpener = null
+    if (!opener || !browsing.value) return resetPad()
+    void nextTick(() => {
+      if (!browsing.value || panel.value) return
+      if (root.value?.contains(opener)) focus(opener)
+      else focusFirst()
+    })
   })
   function back() {
     if (locked.value) locked.value = false
@@ -106,6 +124,7 @@ export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle
         element.click()
         return nextTick(() => {
           if (panel.value && panel.value !== previousPanel) focusFirst()
+          else if (previousPanel && !panel.value) resetPad()
         })
       } else if (panel.value) emit('dismiss')
       else resetPad()
@@ -113,6 +132,12 @@ export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle
     }
     if (action === 'left' || action === 'right') {
       const delta = action === 'right' ? 1 : -1
+      // A narrow display puts the actions on a second row. Keep the same
+      // left/right order and access to Back regardless of the viewport.
+      if (element.closest('header')) {
+        const row = [...controls.values()].filter((el) => el.closest('header'))
+        return focus(row[row.indexOf(element) + delta])
+      }
       if (element.matches('select')) {
         const previous = element.selectedIndex
         element.selectedIndex = Math.min(element.options.length - 1, Math.max(0, previous + delta))
@@ -213,6 +238,7 @@ export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle
     return keys
   }
   useGamepadShortcuts({
+    listenPads: props.nativePlayer ? androidPlayerPads : null,
     enabled,
     handle,
     legend,
@@ -238,7 +264,7 @@ export function usePlayerPad({ root, props, emit, locked, panel, preview, toggle
     emit('activity')
     if (action === 'back' || action === 'escape') return back()
     if (locked.value) return
-    if (action === 'menu') return toggle(props.desktop ? 'settings' : 'tracks')
+    if (action === 'menu') return toggle('settings')
     if (action === 'search') return toggle('chapters')
     if (action === 'play') {
       if (props.isPaused) emit('toggle-pause')

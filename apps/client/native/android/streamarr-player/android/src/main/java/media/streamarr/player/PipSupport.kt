@@ -17,10 +17,13 @@ internal fun pipContent(videoPlaying: Boolean, gameReady: Boolean) = when {
 
 /** Enter synchronously from onUserLeaveHint, before the activity goes into the background. */
 object PipSupport {
+    fun available(activity: Activity) =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
     fun enter(activity: Activity, width: Int, height: Int): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.isFinishing ||
-            activity.isInPictureInPictureMode ||
-            !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+            activity.isInPictureInPictureMode || !available(activity)
         ) return false
 
         val params = PictureInPictureParams.Builder().apply {

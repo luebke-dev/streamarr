@@ -197,7 +197,9 @@ internal class GamePad(
 
     fun key(event: KeyEvent): Boolean {
         val pad = event.device ?: return false
-        if (!pad.supportsSource(InputDevice.SOURCE_GAMEPAD) && !pad.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false
+        if (!event.isFromSource(InputDevice.SOURCE_GAMEPAD) &&
+            !pad.supportsSource(InputDevice.SOURCE_GAMEPAD) &&
+            !pad.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false
         if (!active) return false
         val slot = slots.connect(pad.id) ?: return false
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {

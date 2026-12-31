@@ -870,7 +870,6 @@ const player = props.browser
   : useNativePlayback({
       gameOverlay: true,
       releaseSession: props.desktop ? (id, token) => stopStreaming(id, token, false) : undefined,
-      onBack: close,
       onProgress: report,
       onSeek: restart,
     })

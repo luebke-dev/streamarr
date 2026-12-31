@@ -72,8 +72,10 @@ if ! grep -q 'android:host="controller"' "$main/AndroidManifest.xml"; then
   }' "$main/AndroidManifest.xml"
 fi
 grep -q 'android:host="controller"' "$main/AndroidManifest.xml"
+# MainActivity sets this only on Android 10 and newer, including on an existing generated project.
+sed -i '/android:enforceNavigationBarContrast/d' "$res/values/styles.xml"
 if ! grep -q 'android:windowBackground' "$res/values/styles.xml"; then
-  sed -i '/android:background">@null/a\        <item name="android:windowBackground">@android:color/black</item>\n        <item name="android:enforceNavigationBarContrast">false</item>' "$res/values/styles.xml"
+  sed -i '/android:background">@null/a\        <item name="android:windowBackground">@android:color/black</item>' "$res/values/styles.xml"
 fi
 if ! grep -q 'release-signing.gradle' "$1/app/build.gradle"; then
   printf '\napply from: "../../../native/android/release-signing.gradle"\n' >> "$1/app/build.gradle"

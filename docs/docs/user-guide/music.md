@@ -127,7 +127,7 @@ If the title stays unavailable, check your permissions, the music categories on 
 
 ## What's That Song?
 
-While watching a movie or episode, select **Identify Song** in the video player. On smaller screens, open the **⋮** menu. Streamarr uses the audio in the server file at your playback position. It does not use your microphone.
+While watching a movie or episode, select the waveform beside the heart in the [video player](streaming.md#player-controls). **Identify Song** works in the browser, on desktop and on Android while connected to your server. Streamarr uses the audio in the server file at your playback position. It does not use your microphone.
 
 The server extracts a short sample with FFmpeg and uses Shazam for recognition. A match can include the title, artist and album. If no match appears, try a section with less dialogue. If extraction fails, ask your administrator to check the [compute configuration](../administration/transcoding.md).
 

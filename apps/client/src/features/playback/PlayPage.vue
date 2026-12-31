@@ -127,55 +127,35 @@
       @disconnected="leavePlayback"
     />
 
-    <!--
-      Native playback: the video is rendered beneath this transparent overlay,
-      inside this same desktop window.
-    -->
-    <native-playback-view
-      ref="nativeView"
-      @volume-status="nativeVolume = $event"
+    <!-- mpv and Media3 render behind the shared overlay. -->
+    <VideoPlayerOverlay
       v-else-if="status === 'native-streaming'"
-      :title="contentTitle"
-      :hint="nativePlaybackHint"
+      ref="nativeView"
+      v-bind="overlayProps"
+      v-on="overlayActions"
+      :desktop="isDesktopApp()"
       :loaded="nativePlayer.state.value.loaded"
       :position="nativePlayer.state.value.position"
       :buffered-seconds="nativePlayer.state.value.bufferedSeconds"
       :duration="nativePlayer.state.value.duration || videoDuration || 0"
-      @seek-to="nativePlayer.seek"
       :tracks="nativeTracks"
       :notices="nativePlayer.state.value.notices"
-      :subtitle="contentSubtitle"
-      :desktop="isDesktopApp()"
-      :item-guid="uuid"
-      :offline="localOnly()"
       :retry="desktopRetry"
-      :trickplay="desktopSprites"
-      :next-up="nextUp"
-      :markers="markers"
-      :skip="nativeSkip"
-      :qualities="qualityChoices"
-      :quality="selectedQuality"
+      :trickplay="nativeSprites"
+      :qualities="nativeQualities"
+      :quality="nativeQuality"
       :transcoding="nativePlayer.summary.value?.is_transcode"
-      @change-quality="changeDesktopQuality"
-      @cancel-next="cancelNext"
+      :rate="nativePlayer.state.value.rate || 1"
+      :is-paused="nativePlayer.state.value.paused"
+      :fullscreen="nativePlayer.fullscreen.value"
+      @volume-status="nativeVolume = $event"
+      @seek-to="nativePlayer.seek"
+      @change-quality="changeNativeQuality"
       @skip="seekNativeMarker"
       @property="nativePlayer.setTrackProperty"
-      :rate="nativePlayer.state.value.rate || 1"
-      :in-party="partyStore.isInParty"
-      :show-navigation="showPlaybackNavigation"
-      :playlist="!!playlistId"
-      :has-previous="hasPreviousPlaybackItem"
-      :has-next="hasNextPlaybackItem"
-      @previous="playPreviousPlaybackItem"
-      @next="playNextPlaybackItem"
-      :can-party="canUseParty"
-      @party="openPlayerDialog(false)"
       @speed="nativePlayer.setTrackProperty('speed', $event)"
-      :is-paused="nativePlayer.state.value.paused"
-      @close="goBack"
       @toggle-pause="onNativeTogglePause"
       @seek="onNativeSeek"
-      :fullscreen="nativePlayer.fullscreen.value"
       @toggle-fullscreen="nativePlayer.toggleFullscreen"
       @restart="restartNativePlayback"
       @select-audio="onSelectAudioTrack"
@@ -224,57 +204,25 @@
           @click="emit('dismiss')"
         />
       </div>
-      <CustomPlayerControls
+      <BrowserPlaybackAdapter
         ref="webControls"
         v-show="!mini"
+        v-bind="overlayProps"
+        v-on="overlayActions"
         :mini="mini"
-        :in-party="partyStore.isInParty"
-        :can-party="canUseParty"
-        @party="openPlayerDialog(false)"
-        :next-up="!partyStore.isInParty ? nextUp : null"
-        :skip-action="activeSkip"
-        @skip="skipToPosition"
-        :offline="localOnly()"
-        @cancel-next="cancelNext"
-        :item-guid="uuid"
-        :markers="markers"
         :player-state="playerControlState"
-        :media-state="mediaControlState"
-        :navigation-state="navigationControlState"
-        :stream-state="streamControlState"
         :trickplay="trickplayManifest"
+        :transcoding="!!streamInfo?.transcoding"
+        @skip="skipToPosition"
         @seek="handleSeek"
         @change-audio-track="handleAudioTrackChange"
         @toggle-play="togglePlayPause"
         @toggle-mute="toggleMute"
         @volume-change="setVolume"
         @toggle-fullscreen="toggleFullscreen"
-        @back="goBack"
-        @next-episode="playNextPlaybackItem"
-        @previous-episode="playPreviousPlaybackItem"
-        @toggle-favorite="toggleFavorite"
         @select-quality="handleQualityChange"
-        @identify-song="handleIdentifySong"
-        @report-problem="showReportDialog = true"
       >
         <template #window-control>
-          <q-btn
-            v-if="!partyStore.isInParty && !localOnly()"
-            flat
-            round
-            dense
-            icon="mdi-devices"
-            :aria-label="t('playPage.nativePlayback.transfer')"
-          >
-            <q-menu
-              ><div class="q-pa-md column">
-                <DesktopHandoff
-                  :guid="uuid"
-                  :position="wsStore.currentPlayback.value.position"
-                  @sent="goBack"
-                /></div
-            ></q-menu>
-          </q-btn>
           <q-btn
             v-if="!isAndroidApp() && !isDesktopApp() && !partyStore.isInParty"
             class="minimize-video"
@@ -287,14 +235,26 @@
             @click="emit('minimize')"
           />
         </template>
-      </CustomPlayerControls>
-
-      <!-- Report Problem Dialog -->
-      <ReportProblemDialog v-model="showReportDialog" :media-uuid="uuid" @submitted="goBack" />
-
-      <!-- Song Identification Result -->
-      <IdentifySongDialog v-model="showSongDialog" :song="identifiedSong" :error="songError" />
+      </BrowserPlaybackAdapter>
     </div>
+
+    <ReportProblemDialog
+      v-if="showReportDialog"
+      v-model="showReportDialog"
+      :media-uuid="uuid"
+      @submitted="goBack"
+    />
+    <IdentifySongDialog
+      v-if="showSongDialog"
+      v-model="showSongDialog"
+      :song="identifiedSong"
+      :error="songError"
+    />
+    <StreamInfoDialog
+      v-if="authStore.isSuperuser && streamInfo"
+      v-model="showSourceInfo"
+      :stream-info="streamInfo"
+    />
   </q-page>
 </template>
 
@@ -342,7 +302,6 @@ import {
   usesNativePlayback,
 } from 'src/features/playback/native/useNativePlayback'
 import { registerDeviceCapabilities } from 'src/shared/devices/registerDevice'
-import DesktopHandoff from 'src/features/remote-control/DesktopHandoff.vue'
 import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
 import {
   preloadWindow,
@@ -354,7 +313,7 @@ import { getPlaybackResume, getPositionHistory } from 'src/features/playback/pro
 import { localContentUrl } from 'src/platform/nativeOffline'
 import { gameResolutionOptions } from 'src/features/gaming/sessions/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
-import NativePlaybackView from 'src/features/playback/native/NativePlaybackView.vue'
+import VideoPlayerOverlay from './controls/VideoPlayerOverlay.vue'
 import { useStreamSwap } from 'src/features/playback/useStreamSwap'
 import { usePlaybackStatus } from 'src/features/playback/usePlaybackStatus'
 import { useVideoPlayerEvents } from 'src/features/playback/useVideoPlayerEvents'
@@ -389,8 +348,8 @@ import 'video.js/dist/video-js.css'
 const VideoPlayer = defineAsyncComponent(() =>
   import('@videojs-player/vue').then((module) => module.VideoPlayer),
 )
-const CustomPlayerControls = defineAsyncComponent(
-  () => import('src/features/playback/controls/CustomPlayerControls.vue'),
+const BrowserPlaybackAdapter = defineAsyncComponent(
+  () => import('src/features/playback/controls/BrowserPlaybackAdapter.vue'),
 )
 const GameStreamView = defineAsyncComponent(
   () => import('src/features/gaming/streaming/GameStreamView.vue'),
@@ -399,6 +358,7 @@ const BookReader = defineAsyncComponent(() => import('src/features/books/BookRea
 const PlayStatusScreen = defineAsyncComponent(
   () => import('src/features/playback/PlayStatusScreen.vue'),
 )
+const StreamInfoDialog = defineAsyncComponent(() => import('./controls/StreamInfoDialog.vue'))
 const ReportProblemDialog = defineAsyncComponent(
   () => import('src/features/acquisition/ReportProblemDialog.vue'),
 )
@@ -503,6 +463,7 @@ const playlistIndex = computed(() => {
 const playerState = ref(null)
 const {
   isFavorited,
+  toggling: favoriteBusy,
   checkStatus: loadFavoriteStatus,
   toggle: toggleFavorite,
 } = useFavorite(() => {
@@ -531,6 +492,11 @@ const playerWrapperRef = ref(null)
 
 // Report problem
 const showReportDialog = ref(false)
+const showSourceInfo = ref(false)
+watch(uuid, () => {
+  showReportDialog.value = false
+  showSourceInfo.value = false
+})
 
 // Download status
 const streamInfo = ref(null) // Stream info for admin debug panel
@@ -625,8 +591,10 @@ const { bookFileUrl, bookFormat, bookFileName, openBookFile } = useBookPlayback(
 const { identifyingSong, identifiedSong, showSongDialog, songError, handleIdentifySong } =
   useSongIdentification({
     uuid,
-    transcodeStartPosition,
-    streamPosition,
+    position: () =>
+      status.value === 'native-streaming'
+        ? nativePlayer.state.value.position
+        : transcodeStartPosition.value + streamPosition.value,
     t,
   })
 
@@ -721,27 +689,51 @@ const playerControlState = computed(() => ({
   isPlaying: isPlaying.value,
 }))
 
-const mediaControlState = computed(() => ({
-  contentId: uuid.value,
-  contentType: contentType.value,
+// Keep media actions independent of the decoder. Only the player bindings above
+// translate between Video.js, Media3 and mpv.
+const overlayProps = computed(() => ({
+  itemGuid: uuid.value,
+  offline: localOnly(),
   title: contentTitle.value,
   subtitle: contentSubtitle.value,
-  isFavorited: isFavorited.value,
-  identifyingLoading: identifyingSong.value,
-}))
-
-const navigationControlState = computed(() => ({
-  showEpisodeControls: showPlaybackNavigation.value,
+  mediaState: {
+    contentType: contentType.value,
+    isFavorited: isFavorited.value,
+    favoriteBusy: favoriteBusy.value,
+    identifyingLoading: identifyingSong.value,
+  },
+  adminStreamInfo: !!(authStore.isSuperuser && streamInfo.value),
+  markers: markers.value,
+  skip: activeSkip.value,
+  nextUp: nextUp.value,
+  canParty: canUseParty.value,
+  inParty: partyStore.isInParty,
+  showNavigation: showPlaybackNavigation.value,
   playlist: !!playlistId.value,
-  hasPreviousEpisode: hasPreviousPlaybackItem.value,
-  hasNextEpisode: hasNextPlaybackItem.value,
-  previousEpisodeData: previousPlaybackItemData.value,
-  nextEpisodeData: nextPlaybackItemData.value,
+  hasPrevious: hasPreviousPlaybackItem.value,
+  hasNext: hasNextPlaybackItem.value,
+  previousEpisode: previousPlaybackItemData.value,
+  nextEpisode: nextPlaybackItemData.value,
 }))
-
-const streamControlState = computed(() => ({
-  streamInfo: streamInfo.value,
-}))
+const overlayActions = {
+  close: () => goBack(),
+  previous: () => playPreviousPlaybackItem(),
+  next: () => playNextPlaybackItem(),
+  party: () => openPartyDialog(),
+  'cancel-next': () => cancelNext(),
+  'toggle-favorite': async () => {
+    const id = uuid.value
+    if (!favoriteBusy.value && !(await toggleFavorite()) && id === uuid.value)
+      Notify.create({ type: 'negative', message: t('common.failedToUpdateFavorites') })
+  },
+  'identify-song': handleIdentifySong,
+  'report-problem': () => {
+    showReportDialog.value = true
+  },
+  'source-info': () => {
+    showSourceInfo.value = true
+  },
+}
 
 // Set once per playback bootstrap; stream swaps load their source directly
 // via player.src() so the reactive binding must not fire a second load.
@@ -963,7 +955,6 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
         ? { streamOffset: transcodeStartPosition.value, mediaDuration: videoDuration.value }
         : {}),
       title: contentTitle.value,
-      episodeTitle: contentSubtitle.value,
       startPaused: !!negotiatedOptions?.startPaused,
       itemGuid: uuid.value,
       isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
@@ -1032,21 +1023,14 @@ onBeforeUnmount(() => {
   playerDisposed = true
 })
 
-const { openPlayerDialog, presentPlayerDialog, dialogBusy } = usePlayerDialogs({
+const { openPartyDialog, presentPlayerDialog, dialogBusy } = usePlayerDialogs({
   uuid,
   status,
   contentType,
-  nativeSurfaceRequested,
   localOnly,
-  partyStore,
-  position: () => nativePlayer.state.value.position,
-  goBack: () => goBack(),
 })
 const nativePlayer = useNativePlayback({
   releaseSession: (id, token) => stopStreaming(id, token, false),
-  onParty: () => openPlayerDialog(false),
-  onAction: handleNativeAction,
-  onBack: () => goBack(),
   onSeek: (seconds, paused) => restartNegotiatedStream(seconds, false, null, paused),
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
@@ -1075,9 +1059,19 @@ const desktopSession = computed(() => (isDesktopApp() ? nativePlayer.summary.val
 watch(desktopSession, (session) => {
   if (session && session.item_guid === uuid.value) markers.value = session.markers ?? null
 })
-async function changeDesktopQuality(index) {
+async function changeNativeQuality(index) {
+  if (!Number.isInteger(index) || index < 0 || switchingSurface) return
+  const { position, paused } = nativePlayer.state.value
+  const videos = nativeTracks.value?.video
+  if (videos?.length > 1) {
+    if (index > videos.length) return
+    await nativePlayer.setTrackProperty('vid', index === 0 ? 'auto' : videos[index - 1].id)
+    return refreshNativeTracks()
+  }
   const height = qualityChoices.value[index - 1]?.height
-  if (switchingSurface || (index && !height)) return
+  if (localOnly() || (index && !height)) return
+  if (nativeSurfaceRequested.value)
+    return restartNegotiatedStream(position, false, { index, paused })
   const generation = nativeGeneration
   switchingSurface = true
   try {
@@ -1159,24 +1153,6 @@ const {
     void nativePlayer.stop()
   },
 })
-
-function handleNativeAction({ action, index, position, paused }) {
-  if (!nativeSurfaceRequested.value || switchingSurface) return
-  if (action === 'handoff') return openPlayerDialog(true)
-  if (action === 'previousItem' && hasPreviousPlaybackItem.value) return playPreviousPlaybackItem()
-  if (action === 'nextItem' && hasNextPlaybackItem.value) return playNextPlaybackItem()
-  if (action === 'cancel') cancelAdvance.value = true
-  if (action === 'next' && hasNextPlaybackItem.value) return onVideoEnded()
-  if (
-    action === 'quality' &&
-    Number.isInteger(index) &&
-    index >= 0 &&
-    index <= qualityChoices.value.length &&
-    Number.isFinite(position)
-  ) {
-    return restartNegotiatedStream(position, false, { index, paused })
-  }
-}
 
 const recovery = usePlaybackRetry(uuid)
 const webSourceVersion = ref(0)
@@ -1357,7 +1333,7 @@ watch(
       state.itemGuid !== uuid.value
     )
       return
-    if (isDesktopApp() && state.duration > 0) videoDuration.value = state.duration
+    if (state.duration > 0) videoDuration.value = state.duration
     streamPosition.value = Math.max(0, state.position - transcodeStartPosition.value)
   },
 )
@@ -1381,23 +1357,9 @@ watch(
 )
 
 const activeSkip = computed(() => skipAction(t))
-const nativeSkip = computed(() => {
-  if (!usingNativePlayer.value || !nativePlayer.state.value.loaded) return null
-  return activeSkip.value ?? ['', 0]
-})
-watch(nativeSkip, (action) => {
-  if (nativeSurfaceRequested.value && action)
-    getNativePlayer()
-      ?.skipAction?.(...action)
-      .catch((e) => logger.debug('Skip button unavailable', e))
-})
-
-const nativePlaybackHint = computed(() =>
-  isAndroidApp() ? t('playPage.nativePlayback.hintAndroid') : '',
-)
 const updateProgressRef = { current: null }
 
-// Report native mpv state through the same device channel as the web player.
+// Report native state through the same device channel as the web player.
 // Throttle by integer position/state so per-frame native events do not flood it.
 const nativeView = ref(null)
 const nativeVolume = ref(null)
@@ -1410,42 +1372,39 @@ const playbackStatus = usePlaybackStatus({
   nativeVolume,
 })
 
-/**
- * mpv's track list, read when a native playback starts.
- *
- * Read *after* the player reported the file loaded, not before: mpv fills its
- * track list while opening the file, and asking too early returns the previous
- * file's tracks or none at all. That is why this is a `watch` on the loaded flag
- * rather than a call in `startNativePlayback`.
- */
 const webControls = ref(null)
 const nativeTracks = ref(null)
+// Adaptive Media3 variants are selected in the decoder. A single rendition
+// can instead switch to an available server transcode.
+const nativeQualities = computed(() => {
+  const videos = nativeTracks.value?.video
+  return videos?.length > 1 ? videos : qualityChoices.value
+})
+const nativeQuality = computed(() => {
+  const tracks = nativeTracks.value
+  return tracks?.video?.length > 1
+    ? tracks.video.findIndex((v) => v.id === tracks.selectedVideo) + 1
+    : selectedQuality.value
+})
 
+let trackRequest = 0
+async function refreshNativeTracks() {
+  const request = ++trackRequest
+  const { loaded, itemGuid } = nativePlayer.state.value
+  if (!loaded || itemGuid !== uuid.value) {
+    nativeTracks.value = null
+    return
+  }
+  const tracks = await nativePlayer.fetchTracks()
+  if (request === trackRequest && itemGuid === uuid.value && !playerDisposed) {
+    nativeTracks.value = tracks
+  }
+}
 watch(
-  () => nativePlayer.state.value.loaded,
-  async (loaded) => {
-    if (!loaded) {
-      nativeTracks.value = null
-      return
-    }
-    try {
-      nativeTracks.value = await nativePlayer.fetchTracks()
-    } catch (error) {
-      // Not fatal: playback continues, only the selection panel stays hidden.
-      logger.warn('Tonspuren konnten nicht gelesen werden:', error)
-      nativeTracks.value = null
-    }
-  },
+  [() => nativePlayer.state.value.loaded, () => nativePlayer.state.value.tracksRevision, uuid],
+  refreshNativeTracks,
 )
 
-/** Switches mpv's audio track. `null` restores mpv's own choice. */
-/**
- * The transport controls of the native panel.
- *
- * Each one is a command to the shell, because the shell owns the player: this page has no media
- * element to read a position from or write a pause to. Fullscreen reuses the existing handler
- * rather than growing a second way to do the same thing.
- */
 const onNativeTogglePause = async () => {
   await nativePlayer.setPaused(!nativePlayer.state.value.paused)
 }
@@ -1483,13 +1442,13 @@ const onSelectAudioTrack = async (trackId) => {
   await nativePlayer.selectAudioTrack(trackId)
   // Re-read so the panel shows what mpv actually selected, not what was asked
   // for — mpv may refuse, and showing the request would hide that.
-  nativeTracks.value = await nativePlayer.fetchTracks().catch(() => nativeTracks.value)
+  await refreshNativeTracks()
 }
 
 /** Switches mpv's subtitle track, or turns subtitles off with `null`. */
 const onSelectSubtitleTrack = async (trackId) => {
   await nativePlayer.selectSubtitleTrack(trackId)
-  nativeTracks.value = await nativePlayer.fetchTracks().catch(() => nativeTracks.value)
+  await refreshNativeTracks()
 }
 
 const startPlayback = async (recoveryPosition = null) => {
@@ -1732,8 +1691,7 @@ const nativePartyPlayer = {
   pause: () => nativePlayer.setPaused(true),
   playbackRate: (rate) => {
     if (rate == null) return nativePlayer.state.value.rate || 1
-    if (isDesktopApp()) return nativePlayer.setTrackProperty('speed', rate)
-    return getNativePlayer()?.partyRate?.(rate)
+    return nativePlayer.setTrackProperty('speed', rate)
   },
 }
 const partySync = usePartySync({
@@ -1893,18 +1851,12 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, trickplayMan
     playNextEpisode: playNextPlaybackItem,
   })
 
-const { desktopSprites, desktopNext: nextUp } = useNativePlaybackExtras({
+const { nativeSprites, nextUp } = useNativePlaybackExtras({
   trickplayManifest,
   previewSession,
   cancelAdvance,
-  navigationControlState,
+  nextEpisode: computed(() => (hasNextPlaybackItem.value ? nextPlaybackItemData.value : null)),
   contentType,
-  uuid,
-  qualityChoices,
-  selectedQuality,
-  sessionId,
-  nativePlayer,
-  nativeSurfaceRequested,
 })
 
 // Navigation

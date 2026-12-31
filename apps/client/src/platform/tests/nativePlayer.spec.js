@@ -22,8 +22,14 @@ import {
   resetNativePlayer,
   NATIVE_PLAYER_CONTRACT_VERSION,
 } from 'src/platform/nativePlayer'
-import { createCapacitorAdapter, toAndroidTrackSelection } from 'src/platform/android/nativePlayerCapacitor'
-import { useNativePlayback, usesNativePlayback } from 'src/features/playback/native/useNativePlayback'
+import {
+  createCapacitorAdapter,
+  toAndroidTrackSelection,
+} from 'src/platform/android/nativePlayerCapacitor'
+import {
+  useNativePlayback,
+  usesNativePlayback,
+} from 'src/features/playback/native/useNativePlayback'
 
 /** A plugin stub shaped like the real bridge: methods plus `addListener`. */
 function fakePlugin(overrides = {}) {
@@ -140,31 +146,34 @@ describe('capacitor adapter', () => {
     expect(plugin.load).toHaveBeenCalledWith(stream)
   })
 
-  it.each([true, false])('keeps buffered video across route changes (overlay %s)', async (gameOverlay) => {
-    const local = 'https://home.test'
-    const remote = 'https://remote.test'
-    const plugin = fakePlugin({ setStreamRoute: vi.fn() })
-    const adapter = createCapacitorAdapter(plugin)
-    setServerUrl(local)
-    try {
-      await adapter.open({ url: local + '/api/stream/live/playlist.m3u8', gameOverlay })
-      linkRoute.value = { local, remote }
-      await nextTick()
-      expect(plugin.setStreamRoute).toHaveBeenCalledWith({ source: local, target: remote })
-      linkRoute.value = null
-      await nextTick()
-      expect(plugin.setStreamRoute).toHaveBeenLastCalledWith({ source: local, target: local })
-      expect(plugin.load).toHaveBeenCalledOnce()
-      expect(plugin.stop).not.toHaveBeenCalled()
-      await adapter.stop()
-      linkRoute.value = { local, remote }
-      await nextTick()
-      expect(plugin.setStreamRoute).toHaveBeenCalledTimes(2)
-    } finally {
-      linkRoute.value = null
-      localStorage.removeItem(SERVER_URL_KEY)
-    }
-  })
+  it.each([true, false])(
+    'keeps buffered video across route changes (overlay %s)',
+    async (gameOverlay) => {
+      const local = 'https://home.test'
+      const remote = 'https://remote.test'
+      const plugin = fakePlugin({ setStreamRoute: vi.fn() })
+      const adapter = createCapacitorAdapter(plugin)
+      setServerUrl(local)
+      try {
+        await adapter.open({ url: local + '/api/stream/live/playlist.m3u8', gameOverlay })
+        linkRoute.value = { local, remote }
+        await nextTick()
+        expect(plugin.setStreamRoute).toHaveBeenCalledWith({ source: local, target: remote })
+        linkRoute.value = null
+        await nextTick()
+        expect(plugin.setStreamRoute).toHaveBeenLastCalledWith({ source: local, target: local })
+        expect(plugin.load).toHaveBeenCalledOnce()
+        expect(plugin.stop).not.toHaveBeenCalled()
+        await adapter.stop()
+        linkRoute.value = { local, remote }
+        await nextTick()
+        expect(plugin.setStreamRoute).toHaveBeenCalledTimes(2)
+      } finally {
+        linkRoute.value = null
+        localStorage.removeItem(SERVER_URL_KEY)
+      }
+    },
+  )
 
   it('reports the same event names the desktop emits', async () => {
     const plugin = fakePlugin()
@@ -203,22 +212,81 @@ describe('useNativePlayback on the UI-negotiated path', () => {
     return { playback, scope }
   }
 
-  it.each([
-    ['player:party', 'onParty'],
-    ['player:back', 'onBack'],
-  ])('handles %s only for the current Android playback', async (event, handler) => {
-    const plugin = fakePlugin()
+  it('puts UI-negotiated playback under the shared controls and reports live state', async () => {
+    const plugin = fakePlugin({
+      load: vi.fn().mockResolvedValue({ item_guid: 'abc', fullscreen: true }),
+      toggleFullscreen: vi.fn().mockResolvedValue({ fullscreen: false }),
+    })
     window.Capacitor = { Plugins: { StreamarrPlayer: plugin } }
-    const callback = vi.fn()
-    const { playback, scope } = withPlayback({ [handler]: callback })
-    await playback.subscribe()
+    const { playback, scope } = withPlayback()
+    try {
+      await playback.subscribe()
+      await playback.open(stream)
+      await nextTick()
+      expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
+      expect(playback.fullscreen.value).toBe(true)
+      await playback.toggleFullscreen()
+      expect(playback.fullscreen.value).toBe(false)
+      plugin.emit('player:state', {
+        position: 11,
+        buffered_seconds: 18,
+        tracks_revision: 3,
+        paused: true,
+      })
+      expect(playback.state.value).toMatchObject({
+        position: 11,
+        bufferedSeconds: 18,
+        tracksRevision: 3,
+        paused: true,
+      })
+    } finally {
+      scope.stop()
+    }
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+  })
+
+  it('leaves game overlays in control of their own WebView backdrop', async () => {
+    window.Capacitor = { Plugins: { StreamarrPlayer: fakePlugin() } }
+    const { playback, scope } = withPlayback({ gameOverlay: true })
     await playback.open(stream)
-    plugin.emit(event, { itemGuid: 'previous' })
-    plugin.emit(event, { itemGuid: 'abc' })
-    plugin.emit('player:stopped', {})
-    plugin.emit(event, { itemGuid: 'abc' })
-    expect(callback).toHaveBeenCalledTimes(1)
+    await nextTick()
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
     scope.stop()
+  })
+
+  it('routes shared decoder, audio and display controls to Media3', async () => {
+    const plugin = fakePlugin({
+      enterVideoPip: vi.fn().mockResolvedValue({ active: true }),
+      videoProperty: vi.fn(),
+      mediaVolume: vi.fn(),
+      videoMetrics: vi.fn().mockResolvedValue({ mediaVolume: { step: 9, max: 15 }, width: 1920 }),
+    })
+    const player = createCapacitorAdapter(plugin)
+    expect(await player.metrics()).toMatchObject({ width: 1920, volume: 60 })
+    expect(await player.enterPictureInPicture()).toBe(true)
+    expect(plugin.enterVideoPip).toHaveBeenCalledOnce()
+    for (const [name, value] of [
+      ['speed', 1.25],
+      ['brightness', -26],
+      ['panscan', 1],
+      ['mute', true],
+    ]) {
+      await player.setTrackProperty(name, value)
+      expect(plugin.videoProperty).toHaveBeenLastCalledWith({ name, value })
+    }
+    await player.setTrackProperty('volume', 55)
+    expect(plugin.mediaVolume).toHaveBeenCalledWith({ percent: 55 })
+    const update = vi.fn()
+    await player.listenVolume(update)
+    plugin.emit('media:volume', { step: 5, max: 20 })
+    expect(update).toHaveBeenCalledWith(0.25)
+    for (const [value, trackId] of [
+      [0, 0],
+      ['auto', null],
+    ]) {
+      await player.setTrackProperty('vid', value)
+      expect(plugin.setTrack).toHaveBeenLastCalledWith({ type: 'video', trackId })
+    }
   })
 
   it('routes server seeks only for the current Android playback', async () => {

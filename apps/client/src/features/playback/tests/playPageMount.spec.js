@@ -66,6 +66,74 @@ it('initializes the page including native skip watchers before playback', async 
   view.unmount()
 })
 
+it.each(['native-streaming', 'streamable'])(
+  'uses the parent show for favorites and the exact episode position for recognition in %s',
+  async (mode) => {
+    const { view } = await mountEpisode()
+    const page = view.vm
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { is_favorited: true } })
+    try {
+      page.nativePlayer.stop = vi.fn().mockResolvedValue(null)
+      page.nativePlayer.tracks = vi.fn().mockResolvedValue(null)
+      page.contentInfo = { show_guid: 'parent-series' }
+      page.loading = false
+      page.status = mode
+      page.nativePlayer.state.value = {
+        active: true,
+        loaded: true,
+        paused: true,
+        position: 72.25,
+        duration: 300,
+      }
+      page.transcodeStartPosition = 60
+      page.streamPosition = 18.5
+      await page.overlayActions['toggle-favorite']()
+      expect(post).toHaveBeenCalledWith('/api/favorites/shows/parent-series')
+      expect(page.overlayProps.mediaState.isFavorited).toBe(true)
+      const pending = Promise.withResolvers()
+      post.mockReturnValue(pending.promise)
+      const request = page.overlayActions['identify-song']()
+      await page.overlayActions['identify-song']()
+      expect(post.mock.calls.filter(([url]) => url.endsWith('identify-song'))).toEqual([
+        [
+          '/api/play/test/identify-song',
+          null,
+          { params: { position: mode === 'native-streaming' ? 72.25 : 78.5 } },
+        ],
+      ])
+      expect(page.overlayProps.mediaState.identifyingLoading).toBe(true)
+      pending.resolve({ data: { status: 'identified', song: { title: 'Test signal' } } })
+      await request
+      expect(page.identifiedSong.title).toBe('Test signal')
+      expect(page.showSongDialog).toBe(true)
+      expect(page.overlayProps.mediaState.identifyingLoading).toBe(false)
+      page.overlayActions['report-problem']()
+      expect(page.showReportDialog).toBe(true)
+    } finally {
+      view.unmount()
+      post.mockRestore()
+    }
+  },
+)
+
+it('ignores a delayed song result after moving to another episode', async () => {
+  const { view, router } = await mountEpisode()
+  const pending = Promise.withResolvers()
+  const post = vi.spyOn(api, 'post').mockReturnValue(pending.promise)
+  try {
+    const request = view.vm.overlayActions['identify-song']()
+    await router.push('/play/another?type=episode')
+    pending.resolve({ data: { status: 'identified', song: { title: 'Previous result' } } })
+    await request
+    expect(view.vm.identifiedSong).toBeNull()
+    expect(view.vm.showSongDialog).toBe(false)
+    expect(view.vm.overlayProps.mediaState.identifyingLoading).toBe(false)
+  } finally {
+    view.unmount()
+    post.mockRestore()
+  }
+})
+
 it('saves a paused native episode before switching to the requested game on the same route', async () => {
   const { view, router } = await mountEpisode()
   const page = view.vm

@@ -13,11 +13,11 @@ export const DEFAULT_TRANSCODE_OPTIONS = {
 }
 
 export function transcodeResolution(height) {
-  return 2 * Math.round(height * 8 / 9) + 'x' + height
+  return 2 * Math.round((height * 8) / 9) + 'x' + height
 }
 
 /**
- * Handlers wired into <CustomPlayerControls>: seek, audio-track switch,
+ * Handlers wired into <BrowserPlaybackAdapter>: seek, audio-track switch,
  * quality switch, play/pause, mute, volume, fullscreen.
  *
  * The handlers delegate stream re-encoding to swapStreamSource (from
@@ -159,7 +159,7 @@ export function usePlayerControls({
     })
   }
 
-  // Quality change from CustomPlayerControls
+  // Quality change from BrowserPlaybackAdapter
   async function handleQualityChange(level) {
     if (isSeeking.value) return
     if (level.source !== 'transcode' && !level.file_guid) return

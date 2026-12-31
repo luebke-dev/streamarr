@@ -53,7 +53,8 @@ class PlayerEngine(
 ) {
     private val dialogue = DialogueMeter()
     private var player: ExoPlayer? = null
-    private var controller: Player? = null
+    private var timeline: Player? = null
+    private var trackRevision = 0
     private var streamRoute: StreamRoute? = null
 
     fun setStreamRoute(source: String, target: String) {
@@ -68,7 +69,6 @@ class PlayerEngine(
     private val ticker = object : Runnable {
         override fun run() {
             emitState()
-            surface.tick()
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -101,11 +101,8 @@ class PlayerEngine(
         dialogue.enabled = false
         val created = playerOrCreate(request.gameOverlay)
 
-        // `PlayerView.player` wires the video surface *and* the controller. Assigning the
-        // player to the view rather than the other way round is what Media3 expects; a
-        // second `setVideoSurfaceView` on top of it would fight the view's own handling.
         val durationMs = (request.mediaDuration * 1000).toLong()
-        val timeline = if (request.isTranscode && durationMs > 0) {
+        timeline = if (request.isTranscode && durationMs > 0) {
             val clock = StreamClock((request.streamOffset * 1000).toLong(), durationMs)
             StreamTimeline(created, clock) { target ->
                 val wasPaused = !created.playWhenReady
@@ -117,17 +114,7 @@ class PlayerEngine(
                 })
             }
         } else created
-        val action: (String, Int) -> Unit = { event, index ->
-            emit(if (event.startsWith("player:")) event else "player:action", JSObject().apply {
-                put("itemGuid", player?.currentMediaItem?.mediaId)
-                put("action", event)
-                put("index", index)
-                put("position", positionSeconds())
-                put("paused", player?.playWhenReady == false)
-            })
-        }
-        controller = if (request.gameOverlay) timeline else PlaybackNavigation(timeline, action)
-        surface.attach(request, action).player = controller
+        surface.attach(request).player = timeline
         val mediaItem = MediaItem.Builder()
             .setUri(request.url)
             .setMimeType(request.mimeType)
@@ -192,7 +179,7 @@ class PlayerEngine(
 
         handler.removeCallbacks(ticker)
         handler.post(ticker)
-        return request.summary()
+        return request.summary().apply { put("fullscreen", surface.fullscreen) }
     }
 
     /** The current state, for a WebView that reloaded mid-playback. */
@@ -206,10 +193,39 @@ class PlayerEngine(
 
     internal fun systemPip(content: PipContent) = surface.systemPip(content)
 
-    fun showPartyDialog(open: Boolean) = surface.showPartyDialog(open)
+    fun toggleFullscreen() = surface.toggleFullscreen()
 
-    fun setPartyRate(rate: Float) {
-        player?.setPlaybackSpeed(rate.coerceIn(0.25f, 4f))
+    fun metrics(): JSObject = JSObject().apply {
+        val current = player ?: return@apply
+        put("brightness", surface.brightness)
+        put("panscan", if (surface.zoomed) 1 else 0)
+        put("mute", if (current.volume == 0f) "yes" else "no")
+        current.videoFormat?.let { video ->
+            put("width", video.width.takeIf { it > 0 })
+            put("height", video.height.takeIf { it > 0 })
+            put("container-fps", video.frameRate.takeIf { it > 0 })
+            put("video-format", video.sampleMimeType?.removePrefix("video/"))
+            put("video-bitrate", video.bitrate.takeIf { it > 0 })
+        }
+        current.audioFormat?.let { audio ->
+            put("audio-codec-name", audio.sampleMimeType?.removePrefix("audio/"))
+            put("audio-params/channel-count", audio.channelCount.takeIf { it > 0 })
+            put("audio-bitrate", audio.bitrate.takeIf { it > 0 })
+        }
+    }
+
+    fun setVideoProperty(name: String, value: Any?): Boolean {
+        val current = player ?: return false
+        val number = (value as? Number)?.toFloat()?.takeIf { it.isFinite() }
+        when (name) {
+            "brightness" -> surface.brightness = number?.coerceIn(-100f, 100f)?.toInt() ?: return false
+            "panscan" -> surface.zoom((number ?: return false) > 0)
+            "mute" -> current.volume = if (value as? Boolean ?: return false) 0f else 1f
+            "speed" -> current.setPlaybackSpeed(number?.coerceIn(0.25f, 4f) ?: return false)
+            else -> return false
+        }
+        emitState()
+        return true
     }
 
     fun setPaused(paused: Boolean) {
@@ -218,17 +234,8 @@ class PlayerEngine(
         emitState()
     }
 
-    fun skipAction(label: String, seconds: Double) {
-        surface.skipAction(label) {
-            if (mediaDuration > 0 && seconds >= mediaDuration) {
-                player?.pause()
-                emit("player:ended", JSObject().apply { put("position", mediaDuration) })
-            } else seek(seconds, false)
-        }
-    }
-
     fun seek(seconds: Double, relative: Boolean) {
-        val current = controller ?: return
+        val current = timeline ?: return
         val target = (if (relative) current.currentPosition else 0L) + (seconds * 1000).toLong()
         current.seekTo(target.coerceAtLeast(0L))
         emitState()
@@ -245,6 +252,7 @@ class PlayerEngine(
     fun setTrack(type: String, trackId: Any?) {
         val current = player ?: return
         val trackType = when (type) {
+            "video" -> C.TRACK_TYPE_VIDEO
             "audio" -> C.TRACK_TYPE_AUDIO
             "subtitle" -> C.TRACK_TYPE_TEXT
             else -> return
@@ -252,7 +260,7 @@ class PlayerEngine(
 
         val builder = current.trackSelectionParameters.buildUpon()
 
-        if (trackId == OFF) {
+        if (trackType == C.TRACK_TYPE_TEXT && trackId == OFF) {
             builder.setTrackTypeDisabled(trackType, true)
             current.trackSelectionParameters = builder.build()
             emitState()
@@ -272,7 +280,7 @@ class PlayerEngine(
         emitState()
     }
 
-    /** The audio and subtitle tracks Media3 resolved after demuxing. */
+    /** Only report a manual video choice when adaptive selection was overridden. */
     fun tracks(): JSObject {
         val current = player ?: return JSObject().apply {
             put("audio", JSArray())
@@ -282,6 +290,8 @@ class PlayerEngine(
         }
 
         return JSObject().apply {
+            put("video", entries(current, C.TRACK_TYPE_VIDEO))
+            put("selectedVideo", selectedId(current, C.TRACK_TYPE_VIDEO) ?: JSONObject.NULL)
             put("audio", entries(current, C.TRACK_TYPE_AUDIO))
             put("subtitles", entries(current, C.TRACK_TYPE_TEXT))
             // Explicit JSON null instead of a Kotlin null: the bridge serialises the payload
@@ -341,10 +351,6 @@ class PlayerEngine(
                 // Media3 reports the failure after `load()` already returned, so the
                 // interface learns about it as an event — never as a rejected call it would
                 // have to attribute to the wrong step.
-                //
-                // The surface is released here as well. It sits **above** the WebView, so a
-                // player that fails and keeps it leaves the user on a black screen with no
-                // interface and no way back — the exact shape of "streaming doesn't work".
                 emit("player:error", JSObject().apply {
                     put("message", error.message ?: error.errorCodeName)
                     put("code", error.errorCode)
@@ -356,7 +362,10 @@ class PlayerEngine(
                 surface.detach()
             }
 
-            override fun onTracksChanged(tracks: Tracks) = emitState()
+            override fun onTracksChanged(tracks: Tracks) {
+                trackRevision++
+                emitState()
+            }
         })
     }
 
@@ -365,7 +374,7 @@ class PlayerEngine(
         val current = player
         player = null
         streamRoute = null
-        controller = null
+        timeline = null
         loaded = false
         if (current != null) {
             if (PlaybackHolder.session?.player === current) {
@@ -422,11 +431,10 @@ class PlayerEngine(
             put("position", positionSeconds())
             put("duration", durationSeconds())
             put("rate", current?.playbackParameters?.speed ?: 1f)
-            // "Paused" is answered from the player's own state: a buffering player is not
-            // playing, but calling it paused would make the interface show a pause button
-            // the user did not press.
+            put("tracks_revision", trackRevision)
+            put("buffered_seconds", (current?.totalBufferedDuration ?: 0L).coerceAtLeast(0L) / 1000.0)
             put("dialogue", current?.isPlaying == true && (dialogue.active() || current.currentCues.cues.any { !it.text.isNullOrBlank() }))
-            put("paused", current != null && !current.isPlaying && current.playbackState != Player.STATE_BUFFERING)
+            put("paused", current?.playWhenReady == false || current?.playbackState == Player.STATE_ENDED)
             put("ended", current?.playbackState == Player.STATE_ENDED)
             put("loaded", loaded)
         }
@@ -454,7 +462,7 @@ class PlayerEngine(
         for (group in current.currentTracks.groups) {
             if (group.type != trackType) continue
             for (index in 0 until group.length) {
-                entries.add(group to index)
+                if (group.isTrackSupported(index)) entries.add(group to index)
             }
         }
         return entries
@@ -467,7 +475,9 @@ class PlayerEngine(
             val format = group.getTrackFormat(index)
             array.put(JSObject().apply {
                 put("id", id)
-                put("label", format.label ?: format.language ?: "Track ${id + 1}")
+                put("label", if (trackType == C.TRACK_TYPE_VIDEO) {
+                    videoTrackLabel(format.width, format.height, format.bitrate) ?: format.label
+                } else format.label ?: format.language ?: "Track ${id + 1}")
                 put("language", format.language)
                 put("codec", format.sampleMimeType)
                 // `external` marks a sidecar subtitle file, which the interface labels
@@ -481,7 +491,10 @@ class PlayerEngine(
 
     private fun selectedId(current: ExoPlayer, trackType: Int): Int? {
         enumerateTracks(current, trackType).forEachIndexed { id, entry ->
-            if (entry.first.isTrackSelected(entry.second)) return id
+            if (trackType == C.TRACK_TYPE_VIDEO) {
+                val override = current.trackSelectionParameters.overrides[entry.first.mediaTrackGroup]
+                if (override?.trackIndices == listOf(entry.second)) return id
+            } else if (entry.first.isTrackSelected(entry.second)) return id
         }
         return null
     }

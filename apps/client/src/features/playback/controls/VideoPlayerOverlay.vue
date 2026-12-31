@@ -1,8 +1,11 @@
 <template>
   <div
-    class="native-playback"
-    data-test="native-playback"
-    :class="{ 'controls-hidden': !controlsVisible }"
+    class="video-player-overlay"
+    :data-test="browser ? 'browser-playback' : 'native-playback'"
+    :class="[
+      browser ? 'custom-controls-overlay' : 'native-playback',
+      { 'controls-hidden': !controlsVisible },
+    ]"
     @mousemove="showControls"
     @wheel="wheel"
     @dblclick="doubleClick"
@@ -23,6 +26,9 @@
       :aria-label="label('unlock')"
       @click="locked = false"
     />
+    <div v-if="feedback" role="status" class="gesture-feedback">
+      <q-icon :name="feedback.icon" /> {{ feedback.value }}%
+    </div>
     <div v-if="retry && !loaded" role="status" class="reconnecting">
       {{ label('retry') }} · {{ retry }}/{{ desktopRetryDelays.length }}
     </div>
@@ -31,13 +37,13 @@
       v-model:preview="preview"
       v-model:panel="panel"
       :controls-visible="controlsVisible"
-      :desktop="desktop"
+      :native-player="!browser"
       :fullscreen="fullscreen"
-      :pad-enabled="desktop"
+      :pad-enabled="!mini"
       v-model:locked="locked"
       :title="title"
       :subtitle="subtitle"
-      :busy="loaded ? '' : $t('playPage.startingPlayback')"
+      :busy="busy || (loaded ? '' : $t('playPage.startingPlayback'))"
       :is-paused="isPaused"
       :position="position"
       :duration="duration"
@@ -48,23 +54,23 @@
       :markers="markers"
       :embedded-chapters="metrics.chapters"
       :trickplay="trickplay"
-      :next-up="desktop ? nextUp : null"
-      :skip="desktop ? skip : null"
+      :next-up="!inParty ? nextUp : null"
+      :skip="skip"
       @skip="emit('skip', $event)"
       :show-navigation="showNavigation"
       :playlist="playlist"
       :has-previous="hasPrevious"
       :has-next="hasNext"
-      :volume="desktop ? volume : undefined"
+      :volume="volume"
       :muted="muted"
       :tracks="tracks"
-      :can-party="desktop && canParty"
+      :can-party="canParty"
       :in-party="inParty"
       @select-audio="$emit('select-audio', $event)"
       @select-subtitle="$emit('select-subtitle', $event)"
       @party="runAction('party')"
       @activity="showControls"
-      @background="dismiss"
+      @background="backgroundClick"
       @dismiss="dismiss"
       @close="$emit('close')"
       @previous="$emit('previous')"
@@ -77,34 +83,85 @@
       @volume-change="adjustVolume"
       @toggle-fullscreen="$emit('toggle-fullscreen')"
     >
+      <template #window-control>
+        <PlayerMediaActions
+          :media="mediaState"
+          :loaded="loaded"
+          :offline="offline"
+          @toggle-favorite="runAction('toggle-favorite')"
+          @identify-song="runAction('identify-song')"
+          @report-problem="runAction('report-problem')"
+        >
+          <q-btn
+            v-if="!offline && itemGuid && !inParty"
+            flat
+            round
+            icon="mdi-devices"
+            :title="label('transfer')"
+            :aria-label="label('transfer')"
+            :aria-expanded="panel === 'handoff'"
+            @click="toggle('handoff')"
+          />
+          <q-btn
+            v-if="browser?.pipSupported || metrics.pipSupported"
+            flat
+            round
+            :icon="
+              browser?.isPip
+                ? 'mdi-picture-in-picture-bottom-right-outline'
+                : 'mdi-picture-in-picture-bottom-right'
+            "
+            :aria-label="$t(browser?.isPip ? 'player.exitPip' : 'player.pip')"
+            :title="$t(browser?.isPip ? 'player.exitPip' : 'player.pip')"
+            @click="pictureInPicture"
+          />
+          <slot name="window-control" />
+        </PlayerMediaActions>
+      </template>
+      <template #previous-tooltip="{ label: text }">
+        <EpisodeNavTooltip
+          v-if="previousEpisode"
+          :episode="previousEpisode"
+          :fallback-label="text"
+        />
+      </template>
+      <template #next-tooltip="{ label: text }">
+        <EpisodeNavTooltip v-if="nextEpisode" :episode="nextEpisode" :fallback-label="text" />
+      </template>
       <template #panels>
         <div v-if="panel === 'quality'" class="panel">
           <strong>{{ $t('player.quality') }}</strong>
           <q-btn
-            v-for="(text, i) of [$t('player.autoQuality'), ...qualities.map((q) => q.label)]"
+            v-for="(level, i) of qualityChoices"
             :key="i"
             flat
             no-caps
-            :label="text"
+            :label="level.label || level.height + 'p'"
             :aria-current="quality === i"
             :icon="quality === i ? 'mdi-check' : undefined"
+            :disable="level.source === 'release' || level.is_available === false"
             @click="chooseQuality(i)"
-          />
+          >
+            <q-badge v-if="level.source === 'release'" color="grey" class="q-ml-sm">
+              {{ $t('player.downloadRequired') }}
+            </q-badge>
+            <q-badge v-else-if="level.source === 'transcode'" color="info" class="q-ml-sm">
+              {{ $t('player.transcode') }}
+            </q-badge>
+            <q-badge
+              v-else-if="level.is_downloaded && !level.is_current"
+              color="positive"
+              class="q-ml-sm"
+            >
+              {{ $t('player.downloaded') }}
+            </q-badge>
+          </q-btn>
         </div>
         <div v-if="panel === 'handoff'" class="panel">
-          <DesktopHandoff :guid="itemGuid" :position="position" @sent="runAction('close')" />
+          <PlaybackHandoff :guid="itemGuid" :position="position" @sent="runAction('close')" />
         </div>
         <div v-if="panel === 'settings'" class="panel">
           <q-btn
-            v-if="!offline && itemGuid && !inParty"
-            flat
-            no-caps
-            icon="mdi-devices"
-            :label="label('transfer')"
-            @click="toggle('handoff')"
-          />
-          <q-btn
-            v-if="desktop"
             flat
             no-caps
             icon="mdi-book-open-page-variant-outline"
@@ -113,7 +170,7 @@
           />
 
           <label
-            >{{ label('brightness') }} · {{ brightness }}
+            >{{ label('brightness') }} · {{ Math.round((brightness + 100) / 2) }}%
             <input
               type="range"
               min="-100"
@@ -178,15 +235,24 @@
         </div>
         <div v-if="panel === 'info'" class="panel">
           <strong>{{ $t('player.streamInfo') }}</strong>
-          <div>{{ transcoding ? $t('player.transcode') : label('direct') }}</div>
+          <div v-if="transcoding != null">
+            {{ transcoding ? $t('player.transcode') : label('direct') }}
+          </div>
+          <q-btn
+            v-if="adminStreamInfo"
+            flat
+            no-caps
+            icon="mdi-file-document-outline"
+            :label="$t('player.sourceFile')"
+            @click="runAction('source-info')"
+          />
           <div v-for="line in details" :key="line">{{ line }}</div>
           <div v-for="(notice, index) in notices" :key="index" data-test="notice">
             {{ $t('playPage.nativePlayback.notice.' + notice.kind, noticeParams(notice)) }}
           </div>
-          <div v-if="hint">{{ hint }}</div>
         </div>
       </template>
-      <template v-if="desktop" #tools-before>
+      <template #tools-before>
         <q-btn
           flat
           round
@@ -214,7 +280,6 @@
         />
       </template>
       <q-btn
-        v-if="desktop || notices.length || hint"
         flat
         round
         icon="mdi-information-outline"
@@ -224,7 +289,6 @@
         @click="toggle('info')"
       />
       <q-btn
-        v-if="desktop"
         flat
         round
         icon="mdi-cog-outline"
@@ -240,8 +304,11 @@
 
 <script setup>
 import { desktopRetryDelays } from 'src/features/playback/native/useDesktopContinuity'
-import PlayerControls from 'src/features/playback/controls/PlayerControls.vue'
+import PlayerControls from './PlayerControls.vue'
+import EpisodeNavTooltip from './EpisodeNavTooltip.vue'
+import PlayerMediaActions from './PlayerMediaActions.vue'
 import { getNativePlayer } from 'src/platform/nativePlayer'
+import { Notify } from 'quasar'
 import {
   defineAsyncComponent,
   reactive,
@@ -254,21 +321,21 @@ import {
 } from 'vue'
 import { useInterval } from 'src/shared/composables/useInterval'
 import { formatTime } from 'src/shared/composables/useMediaFormatters'
-import { useControlsAutoHide } from 'src/features/playback/controls/useControlsAutoHide'
+import { useControlsAutoHide } from './useControlsAutoHide'
+import { usePlayerInput } from './usePlayerInput'
+import { logger } from 'src/shared/utils/logger'
 
-/**
- * What the player has to say, as structured facts.
- *
- * The core crate produces these as typed variants rather than sentences, because the
- * default language here is `en-US` and a sentence assembled in Rust could not be
- * translated afterwards — the position of a number differs between languages. Each
- * variant carries a `kind`, which is its translation key, plus whatever data the message
- * needs.
- */
-const DesktopHandoff = defineAsyncComponent(
-  () => import('src/features/remote-control/DesktopHandoff.vue'),
+const PlaybackHandoff = defineAsyncComponent(
+  () => import('src/features/remote-control/PlaybackHandoff.vue'),
 )
 const props = defineProps({
+  previousEpisode: Object,
+  nextEpisode: Object,
+  browser: Object,
+  mini: Boolean,
+  busy: String,
+  mediaState: { type: Object, default: () => ({}) },
+  adminStreamInfo: Boolean,
   markers: Array,
   bufferedSeconds: { type: Number, default: 0 },
   desktop: Boolean,
@@ -278,7 +345,7 @@ const props = defineProps({
   retry: Number,
   quality: Number,
   qualities: { type: Array, default: () => [] },
-  transcoding: Boolean,
+  transcoding: { type: Boolean, default: null },
   trickplay: Object,
   nextUp: Object,
   skip: Array,
@@ -294,12 +361,10 @@ const props = defineProps({
   position: { type: Number, default: 0 },
   duration: { type: Number, default: 0 },
   loaded: { type: Boolean, default: true },
-  hint: { type: String, default: '' },
   notices: { type: Array, default: () => [] },
-  /// Whether the shell currently reports a pause, so the button can show the other action.
   isPaused: { type: Boolean, default: false },
   /**
-   * The track list from mpv, or `null` before one has arrived.
+   * The decoder's track list, or `null` before one has arrived.
    *
    * `null` rather than an empty list: "not read yet" and "this file has no
    * subtitle tracks" are different, and the panel must not claim the second while
@@ -309,6 +374,11 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
+  'toggle-favorite',
+  'identify-song',
+  'report-problem',
+  'source-info',
+  'pip',
   'volume-status',
   'skip',
   'cancel-next',
@@ -336,6 +406,14 @@ function reflectVolume(level) {
 }
 defineExpose({ reflectVolume })
 const muted = ref(false)
+watch(
+  [() => props.browser?.volume, () => props.browser?.muted],
+  ([level, silent]) => {
+    if (level != null) reflectVolume(level)
+    if (silent != null) muted.value = silent
+  },
+  { immediate: true },
+)
 watch([volume, muted], () => emit('volume-status', muted.value ? 0 : volume.value / 100))
 const brightness = ref(0)
 const zoom = ref(false)
@@ -364,7 +442,16 @@ const details = computed(() => {
     .filter(Boolean)
 })
 async function refreshMetrics(initial = false) {
-  if (!props.desktop || !props.loaded) return
+  if (!props.loaded) return
+  if (props.browser) {
+    const video = props.browser.videoElement
+    metrics.value = {
+      width: video?.videoWidth,
+      height: video?.videoHeight,
+      'frame-drop-count': video?.getVideoPlaybackQuality?.().droppedVideoFrames,
+    }
+    return
+  }
   const id = props.itemGuid
   const data = await getNativePlayer()
     ?.metrics?.()
@@ -393,6 +480,10 @@ useInterval(
   1000,
   { immediate: true },
 )
+const qualityChoices = computed(() => {
+  if (props.browser && props.qualities.length) return props.qualities
+  return [{ label: instance.proxy.$t('player.autoQuality') }, ...props.qualities]
+})
 function chooseQuality(i) {
   dismiss()
   if (props.quality !== i) emit('change-quality', i)
@@ -422,7 +513,6 @@ function changeZoom() {
 function lock() {
   dismiss()
   locked.value = true
-
   preview.value = null
 }
 const preview = ref(null)
@@ -443,113 +533,59 @@ function dismiss() {
   panel.value = ''
   showControls()
 }
+async function pictureInPicture() {
+  dismiss()
+  if (props.browser) return emit('pip')
+  const active = await getNativePlayer()
+    ?.enterPictureInPicture?.()
+    .catch(() => false)
+  if (!active) Notify.create({ message: instance.proxy.$t('player.pipUnavailable') })
+}
+watch([() => props.itemGuid, () => props.mini], () => {
+  dismiss()
+  preview.value = null
+  locked.value = false
+})
 const { controlsVisible, showControls } = useControlsAutoHide({
-  isPlayingRef: computed(() => props.loaded && !props.isPaused),
+  isPlayingRef: computed(() => props.loaded && !props.isPaused && !props.busy && !props.mini),
   isDraggingRef: computed(() => panel.value !== '' || preview.value !== null),
 })
-function wheel(e) {
-  if (!props.desktop || locked.value || !e.deltaY || e.target.closest('.panel')) return
-  e.preventDefault()
-  adjustVolume(volume.value - Math.sign(e.deltaY) * 5)
-}
-function doubleClick(e) {
-  if (
-    !props.desktop ||
-    locked.value ||
-    e.sourceCapabilities?.firesTouchEvents ||
-    e.target.closest('button,footer,header,.up-next')
-  )
-    return
-  emit('toggle-fullscreen')
-}
-function keyboard(e) {
-  if (
-    !props.desktop ||
-    e.altKey ||
-    e.ctrlKey ||
-    e.metaKey ||
-    e.defaultPrevented ||
-    document.querySelector('.q-dialog__inner,.q-menu') ||
-    e.target.closest?.('input,select,textarea,[contenteditable=true]')
-  )
-    return
-  if (e.key === ' ' && e.target.closest?.('button:focus-visible')) return
-  if (locked.value) {
-    if (e.key === 'Escape') {
-      locked.value = false
-      showControls()
-    }
-    return
-  }
-  const action = {
-    ' ': () => {
-      if (!e.repeat) emit('toggle-pause')
-    },
-    ArrowLeft: () => emit('seek', -10),
-    ArrowRight: () => emit('seek', 10),
-    ArrowUp: () => adjustVolume(volume.value + 5),
-    ArrowDown: () => adjustVolume(volume.value - 5),
-    f: () => emit('toggle-fullscreen'),
-    m: toggleMute,
-    Escape: dismiss,
-  }[e.key]
-  if (typeof action !== 'function') return
-  e.preventDefault()
-  e.stopPropagation()
-  showControls()
-  action()
-}
-let touch, longPress, lastTap
-function clearTouch() {
-  clearTimeout(longPress)
-  touch = null
-}
-function touchStart(e) {
-  if (
-    e.pointerType !== 'touch' ||
-    !props.desktop ||
-    locked.value ||
-    e.target.closest('button,header,footer')
-  )
-    return
-  touch = { x: e.clientX, y: e.clientY, volume: volume.value, brightness: brightness.value }
-  longPress = setTimeout(() => {
-    if (props.tracks) toggle('tracks')
-    clearTouch()
-  }, 600)
-}
-function touchMove(e) {
-  if (!touch || e.pointerType !== 'touch') return
-  const delta = (touch.y - e.clientY) / window.innerHeight
-  if (Math.abs(delta) < 0.025 && !touch.moved) return
-  clearTimeout(longPress)
-  touch.moved = true
-  if (touch.x < window.innerWidth / 2) adjustBrightness(touch.brightness + delta * 200)
-  else adjustVolume(touch.volume + delta * 100)
-}
-function touchEnd(e) {
-  if (!touch) return
-  if (!touch.moved) {
-    const side = touch.x / window.innerWidth
-    if (
-      lastTap &&
-      e.timeStamp - lastTap.time < 300 &&
-      Math.abs(lastTap.x - touch.x) < 60 &&
-      (side < 0.4 || side > 0.6)
-    ) {
-      emit('seek', side < 0.4 ? -10 : 10)
-      lastTap = null
-    } else lastTap = { x: touch.x, time: e.timeStamp }
-  }
-  clearTouch()
-}
+const {
+  wheel,
+  backgroundClick,
+  doubleClick,
+  feedback,
+  touchStart,
+  touchMove,
+  touchEnd,
+  clearTouch,
+} = usePlayerInput(props, emit, {
+  locked,
+  panel,
+  controlsVisible,
+  showControls,
+  togglePanel: toggle,
+  dismiss,
+  brightness,
+  volume,
+  adjustBrightness,
+  adjustVolume,
+  toggleMute,
+})
+
+let volumeListener
 onMounted(() => {
+  if (!props.browser)
+    volumeListener = Promise.resolve(getNativePlayer()?.listenVolume?.(reflectVolume)).catch(
+      (error) => logger.warn('Volume listener unavailable', error),
+    )
   showControls()
-  window.addEventListener('keydown', keyboard, true)
 })
 onBeforeUnmount(() => {
-  clearTouch()
-  window.removeEventListener('keydown', keyboard, true)
+  if (volumeListener)
+    void volumeListener
+      .then((listener) => listener?.remove())
+      .catch((error) => logger.warn('Volume listener cleanup failed', error))
 })
 
 const ranges = {
@@ -614,6 +650,7 @@ function noticeParams(notice) {
 </script>
 
 <style scoped>
+.gesture-feedback,
 .reconnecting {
   position: absolute;
   top: 15%;
@@ -623,12 +660,26 @@ function noticeParams(notice) {
   border-radius: 20px;
   padding: 8px 18px;
   z-index: 2;
+  pointer-events: none;
+}
+.gesture-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
 }
 .native-playback {
   position: fixed;
+  z-index: 2001;
+}
+.custom-controls-overlay {
+  position: absolute;
+  z-index: 10;
+  overflow: hidden;
+}
+.video-player-overlay {
   touch-action: none;
   inset: 0;
-  z-index: 2001;
   color: white;
   font-variant-numeric: tabular-nums;
   --gutter: clamp(16px, 2vw, 48px);

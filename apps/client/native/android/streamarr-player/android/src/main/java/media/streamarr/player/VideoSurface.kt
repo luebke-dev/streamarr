@@ -11,15 +11,18 @@ import kotlin.math.roundToInt
 
 internal const val GAME_VIDEO_TAG = "streamarr.game.video"
 
-// The game renderer, this Media3 surface and the transparent controller WebView
-// share one parent. The WebView owns hit testing, including dragging the video.
+// Keep the controller WebView on top of both Media3 surfaces. Regular playback
+// uses a SurfaceView. The movable companion needs a TextureView for blending.
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun gameVideo(web: WebView): PlayerView {
+internal fun videoBehindControls(web: WebView, gameOverlay: Boolean): PlayerView {
     val parent = web.parent as ViewGroup
-    // A TextureView blends the video and its letterbox with the native game below.
-    val overlay = LayoutInflater.from(web.context).inflate(R.layout.streamarr_game_video, parent, false)
-    val view = (overlay as PlayerView).apply {
-        tag = GAME_VIDEO_TAG
+    val view = if (gameOverlay) {
+        val layout = LayoutInflater.from(web.context)
+        (layout.inflate(R.layout.streamarr_game_video, parent, false) as PlayerView).apply {
+            tag = GAME_VIDEO_TAG
+        }
+    } else PlayerView(web.context)
+    view.apply {
         useController = false
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         isFocusable = false
@@ -27,7 +30,8 @@ internal fun gameVideo(web: WebView): PlayerView {
         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
     }
     web.setBackgroundColor(Color.TRANSPARENT)
-    parent.addView(view, parent.indexOfChild(web), ViewGroup.LayoutParams(1, 1))
+    val size = if (gameOverlay) 1 else ViewGroup.LayoutParams.MATCH_PARENT
+    parent.addView(view, parent.indexOfChild(web), ViewGroup.LayoutParams(size, size))
     return view
 }
 

@@ -33,16 +33,8 @@ import { ref, shallowRef, watch, onScopeDispose } from 'vue'
 import { getNativePlayer, NATIVE_PLAYER_CONTRACT_VERSION } from 'src/platform/nativePlayer'
 import { logger } from 'src/shared/utils/logger'
 
-/**
- * Lets the native picture through while it plays.
- *
- * The shell renders into a Wayland subsurface *below* the webview, so the page is
- * transparent only while something is actually being drawn underneath. Toggled from the
- * playback state rather than from a page lifecycle, because the picture outlives a route change
- * and must not linger after it ends.
- *
- * A missing `document` is not an error: the composable is also used in tests.
- */
+// Media3 and mpv draw under the WebView. A companion video shares the
+// backdrop of the current game and must leave that backdrop in place.
 export function applyVideoBackdrop(isActive) {
   if (typeof document === 'undefined' || !document.body) {
     return
@@ -78,6 +70,7 @@ export function reducePlayerEvent(state, eventName, payload) {
       next.position = payload?.position ?? state.position
       next.duration = payload?.duration ?? state.duration
       next.bufferedSeconds = payload?.buffered_seconds ?? 0
+      if (payload?.tracks_revision != null) next.tracksRevision = payload.tracks_revision
       if (payload?.rate || payload?.speed) next.rate = payload.rate || payload.speed
       next.paused = Boolean(payload?.paused)
       next.dialogue = Boolean(payload?.dialogue)
@@ -155,9 +148,6 @@ export function useNativePlayback({
   releaseSession,
   onProgress,
   onSeek,
-  onParty,
-  onBack,
-  onAction,
   gameOverlay = false,
 } = {}) {
   const state = ref(initialPlayerState())
@@ -166,7 +156,12 @@ export function useNativePlayback({
   watch(
     () => state.value.active,
     (active, _, onCleanup) => {
-      if (!active || gameOverlay || getNativePlayer()?.platform !== 'desktop') return
+      if (!active || gameOverlay) return
+      if (
+        typeof document !== 'undefined' &&
+        document.body?.classList.contains('streamarr-native-video')
+      )
+        return
       applyVideoBackdrop(true)
       // The route may unmount before the asynchronous player stop event arrives.
       onCleanup(() => applyVideoBackdrop(false))
@@ -182,17 +177,6 @@ export function useNativePlayback({
   const REPORT_STEP_SECONDS = 10
 
   function apply({ name, payload }) {
-    if (name === 'player:action') {
-      if (state.value.active && payload?.itemGuid === state.value.itemGuid) onAction?.(payload)
-      return
-    }
-    if (name === 'player:party' || name === 'player:back') {
-      if (state.value.active && payload?.itemGuid === state.value.itemGuid) {
-        if (name === 'player:party') onParty?.()
-        else onBack?.()
-      }
-      return
-    }
     if (name === 'player:seek') {
       if (
         state.value.active &&
@@ -284,6 +268,7 @@ export function useNativePlayback({
   let stopping = null
   async function acceptStart(result) {
     summary.value = result
+    if (typeof result?.fullscreen === 'boolean') fullscreen.value = result.fullscreen
     if (state.value.error) {
       const error = new Error(state.value.error)
       await stop()
@@ -387,7 +372,7 @@ export function useNativePlayback({
     return stopping
   }
 
-  // The desktop window owns fullscreen, independently of document.fullscreenElement.
+  // The native window owns fullscreen, independently of document.fullscreenElement.
   const fullscreen = ref(false)
   async function toggleFullscreen() {
     const active = await requirePlayer().toggleFullscreen?.()

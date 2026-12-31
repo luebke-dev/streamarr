@@ -52,14 +52,19 @@ const emit = (action) =>
 
 // Shortcut layers reuse this reader. Dialogs, text input and games keep priority.
 let shortcuts = null
+let shortcutPads = null
 export function useGamepadShortcuts(binding) {
   onMounted(() => {
+    shortcutPads?.close()
+    shortcutPads = binding.listenPads?.(poll) ?? null
     shortcuts = binding
     hints.hide()
   })
   watch(binding.enabled, () => hints.hide())
   onBeforeUnmount(() => {
     if (shortcuts === binding) {
+      shortcutPads?.close()
+      shortcutPads = null
       shortcuts = null
       hints.hide()
     }
@@ -295,7 +300,7 @@ async function dispatch(action, gamepad) {
       return
     }
   } else if (emit(action)) {
-    if (['menu', 'search'].includes(action) && !document.querySelector('.native-playback')) {
+    if (['menu', 'search'].includes(action) && !activeShortcuts()) {
       navigating.value = true
       refresh()
     }
@@ -366,7 +371,9 @@ async function poll() {
     const skip = discardInput
     discardInput = false
     let connected
-    if (isDesktopApp()) {
+    if (shortcutPads) {
+      connected = shortcutPads.read()
+    } else if (isDesktopApp()) {
       // SDL returns standard button indices and axes. Never read a second
       // copy from WebKit while the native controller subsystem is active.
       connected = await desktopPads()

@@ -12,7 +12,10 @@
  * them lets mpv re-select the subtitle the user just turned off.
  */
 
-import { describe, it, expect, vi } from 'vitest'
+import { enableAutoUnmount } from '@vue/test-utils'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+
+enableAutoUnmount(afterEach)
 
 vi.mock('src/shared/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -20,7 +23,7 @@ vi.mock('src/shared/utils/logger', () => ({
 
 async function mountView(props = {}) {
   const { mount } = await import('@vue/test-utils')
-  const View = (await import('src/features/playback/native/NativePlaybackView.vue')).default
+  const View = (await import('src/features/playback/controls/VideoPlayerOverlay.vue')).default
   // Mounted *directly*, not wrapped in a `h()` parent: with a wrapper the
   // emitted events land on the wrapper's vnode and `wrapper.emitted()` on the
   // component sees nothing — which made three tests fail on `undefined` while
@@ -48,7 +51,7 @@ const tracks = {
   selectedSubtitle: null,
 }
 
-describe('NativePlaybackView track selection', () => {
+describe('VideoPlayerOverlay track selection', () => {
   it("lists mpv's own tracks, not a browser list", async () => {
     const wrapper = await mountView({ tracks })
     const audio = wrapper.find('[data-test="player-audio-select"]')
@@ -173,7 +176,7 @@ describe('native playback controls', () => {
   })
 })
 
-describe('NativePlaybackView progress', () => {
+describe('VideoPlayerOverlay progress', () => {
   it('previews a drag across position updates and sends one absolute seek on release', async () => {
     const view = await mountView({ position: 75, duration: 3700 })
     const slider = view.get('[data-test="player-progress"]')
@@ -410,7 +413,7 @@ describe('desktop player extensions', () => {
       await sliders[3].setValue('50')
       await view.findAll('.panel select')[1].setValue('#FFDD55')
       await view.findAll('.panel select')[2].setValue('#A6000000')
-      await view.get('button[aria-pressed]').trigger('click')
+      await view.get('.panel button[aria-pressed]').trigger('click')
       expect(view.emitted('property')).toEqual(
         expect.arrayContaining([
           ['sub-scale', 1.5],

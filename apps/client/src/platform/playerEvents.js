@@ -7,11 +7,5 @@ export const SHELL_EVENTS = [
   'player:error',
 ]
 
-// Media3 also reports actions from the native player controls.
-export const ANDROID_PLAYER_EVENTS = [
-  ...SHELL_EVENTS,
-  'player:seek',
-  'player:party',
-  'player:action',
-  'player:back',
-]
+// A seek beyond the current transcoded playlist needs a new stream from the server.
+export const ANDROID_PLAYER_EVENTS = [...SHELL_EVENTS, 'player:seek']

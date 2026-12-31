@@ -65,7 +65,10 @@ describe('native playback notices', () => {
     // The core sends `position_seconds` as a number and the interface formats it, so the
     // message must have somewhere to put it. A missing placeholder would silently show a
     // sentence without the time.
-    for (const [name, locale] of [['de-DE', deDE], ['en-US', enUS]]) {
+    for (const [name, locale] of [
+      ['de-DE', deDE],
+      ['en-US', enUS],
+    ]) {
       const message = locale.playPage.nativePlayback.notice.resuming
       expect(message, `${name} must interpolate the position`).toContain('{position}')
     }
@@ -75,21 +78,9 @@ describe('native playback notices', () => {
     ['de-DE', deDE],
     ['en-US', enUS],
   ])('the status screen has its own strings in %s', (name, locale) => {
-    expect(locale.playPage.nativePlayback.hint, `${name} hint`).toBeTruthy()
+    for (const key of ['lock', 'unlock', 'fit', 'fill', 'brightness', 'volume', 'chapters']) {
+      expect(locale.playPage.nativePlayback[key], name + ' ' + key).toBeTruthy()
+    }
     expect(locale.playPage.nativePlayback.restart, `${name} restart`).toBeTruthy()
-  })
-
-  it.each([
-    ['de-DE', deDE],
-    ['en-US', enUS],
-  ])('the Android hint exists in %s and does not mention mpv', (name, locale) => {
-    // Android reuses the desktop's status screen but not its sentence: there is no separate
-    // mpv window and no keyboard there. A missing key would render the raw key on a phone,
-    // and a copied sentence would tell the user to press F.
-    const hint = locale.playPage.nativePlayback.hintAndroid
-    expect(hint, `${name} is missing playPage.nativePlayback.hintAndroid`).toBeTruthy()
-    expect(hint.toLowerCase()).not.toContain('mpv')
-    expect(hint.toLowerCase()).not.toContain('leertaste')
-    expect(hint.toLowerCase()).not.toContain('space')
   })
 })

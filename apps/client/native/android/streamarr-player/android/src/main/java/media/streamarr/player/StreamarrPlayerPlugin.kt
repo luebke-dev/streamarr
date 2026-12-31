@@ -188,6 +188,25 @@ class StreamarrPlayerPlugin : Plugin() {
 
     private var engine: PlayerEngine? = null
     private var pad: GamePad? = null
+    private var videoControls = false
+    private var padTarget: String? = null
+
+    /** Exactly one owner. A video playing over a game must never take its controller. */
+    private fun updateControls(target: Activity, controllers: Int = 1) {
+        val event = when {
+            gameWindow != null -> "game:pad"
+            videoControls -> "player:pad"
+            else -> null
+        }
+        if (event == padTarget) return
+        pad?.close()
+        padTarget = event
+        pad = event?.let { channel ->
+            GamePad(target, if (gameWindow != null) controllers else 4) { notifyListeners(channel, it) }
+        }
+        observeVolume(event != null)
+    }
+
     @PluginMethod
     fun gameRumble(call: PluginCall) {
         val target = activity ?: return call.reject("No activity")
@@ -213,8 +232,8 @@ class StreamarrPlayerPlugin : Plugin() {
         }
     }
 
-    fun gameKey(event: android.view.KeyEvent) = pad?.key(event) == true
-    fun gameMotion(event: android.view.MotionEvent) = pad?.motion(event) == true
+    fun padKey(event: android.view.KeyEvent) = systemPip == PipContent.NONE && pad?.key(event) == true
+    fun padMotion(event: android.view.MotionEvent) = systemPip == PipContent.NONE && pad?.motion(event) == true
 
     override fun handleOnResume() {
         super.handleOnResume()
@@ -271,13 +290,13 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     // A visible PiP WebView may never receive DOM blur or visibilitychange.
-    private fun releaseGameInputs() {
+    private fun releaseInputs() {
         hideLens()
-        if (gameWindow != null) notifyListeners("game:pad", JSObject().put("reset", true))
+        padTarget?.let { notifyListeners(it, JSObject().put("reset", true)) }
     }
 
     override fun handleOnPause() {
-        releaseGameInputs()
+        releaseInputs()
         pad?.pause()
         RemoteMedia.foreground = false
         super.handleOnPause()
@@ -309,7 +328,7 @@ class StreamarrPlayerPlugin : Plugin() {
                 val step = state.getInt("step")
                 if (step == lastStep) return
                 lastStep = step
-                notifyListeners("game:volume", state)
+                notifyListeners("media:volume", state)
             }
         }
         context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
@@ -322,8 +341,9 @@ class StreamarrPlayerPlugin : Plugin() {
         val target = activity ?: return call.reject("No activity")
         target.runOnUiThread {
             val stream = AudioManager.STREAM_MUSIC
-            val step = call.getInt("step")
-            if (step != null && gameWindow != null && !audio.isVolumeFixed) {
+            val step = call.getInt("step") ?: call.data.optDouble("percent", Double.NaN)
+                .takeIf { it.isFinite() }?.let { volumeStep(it, audio.getStreamMaxVolume(stream)) }
+            if (step != null && (gameWindow != null || videoControls) && !audio.isVolumeFixed) {
                 try {
                     audio.setStreamVolume(stream, step.coerceIn(0, audio.getStreamMaxVolume(stream)), 0)
                 } catch (_: SecurityException) {
@@ -375,31 +395,43 @@ class StreamarrPlayerPlugin : Plugin() {
         }
     }
 
-    fun enterPictureInPicture() {
-        releaseGameInputs()
+    @PluginMethod
+    fun enterVideoPip(call: PluginCall) {
+        withPlayer(call) {
+            if (videoControls && gameWindow == null) enterPictureInPicture(explicitVideo = true)
+            call.resolve(JSObject().put("active", systemPip == PipContent.VIDEO))
+        }
+    }
+
+    fun enterPictureInPicture() = enterPictureInPicture(explicitVideo = false)
+
+    private fun enterPictureInPicture(explicitVideo: Boolean) {
+        releaseInputs()
         val target = activity ?: return
         if (systemPip != PipContent.NONE) return
         val player = PlaybackHolder.player
         val gameSize = gameDisplay.videoSize
         val game = gameWindow != null
-        val content = pipContent(player?.isPlaying == true, game && (gameSize != null || webGameReady))
+        // An explicit press may keep a paused picture. Leaving the app must not do that.
+        val content = pipContent(
+            player != null && (player.isPlaying || explicitVideo),
+            game && (gameSize != null || webGameReady),
+        )
         if (content == PipContent.NONE) return
         val video = if (content == PipContent.VIDEO) player?.videoSize else null
         val web = bridge.webView
-        if (game) {
-            systemPip = content
-            engine?.systemPip(content)
-            // Keep the WebView attached so signalling and the session heartbeat survive.
-            if (content == PipContent.GAME && webGameReady) {
-                web.evaluateJavascript("document.body.classList.add('game-system-pip')", null)
-            } else web.alpha = 0f
-        }
+        systemPip = content
+        engine?.systemPip(content)
+        // Keep the WebView attached so playback state and game signalling survive.
+        if (content == PipContent.GAME && webGameReady) {
+            web.evaluateJavascript("document.body.classList.add('game-system-pip')", null)
+        } else web.alpha = 0f
         if (!PipSupport.enter(target, video?.width ?: gameSize?.width ?: web.width,
                 video?.height ?: gameSize?.height ?: web.height)) systemPipChanged(false)
     }
 
     fun systemPipChanged(active: Boolean) {
-        if (active) return releaseGameInputs()
+        if (active) return releaseInputs()
         if (systemPip == PipContent.NONE) return
         systemPip = PipContent.NONE
         val web = bridge.webView
@@ -489,7 +521,6 @@ class StreamarrPlayerPlugin : Plugin() {
         val target = activity ?: return call.reject("Keine aktive Oberfläche")
         val enabled = call.getBoolean("enabled") ?: return call.reject("enabled fehlt")
         target.runOnUiThread {
-            observeVolume(enabled)
             // Only joystick motion bypasses Android's frame batching. Leave
             // WebView scrolling and touch resampling alone.
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -502,15 +533,10 @@ class StreamarrPlayerPlugin : Plugin() {
                 val current = gameWindow ?: PlaybackWindow(target, bridge).also { gameWindow = it }
                 current.enter()
                 watchGameNetwork(target)
-                if (pad == null) pad = GamePad(target, call.getInt("controllers") ?: 1) {
-                    notifyListeners("game:pad", it)
-                }
             } else {
                 systemPipChanged(false)
                 webGameReady = false
                 closeGamePeers()
-                pad?.close()
-                pad = null
                 hideLens()
                 gameDisplay.release(bridge.webView)
                 stopNetworkWatch?.invoke()
@@ -518,6 +544,7 @@ class StreamarrPlayerPlugin : Plugin() {
                 gameWindow?.exit()
                 gameWindow = null
             }
+            updateControls(target, call.getInt("controllers") ?: 1)
             call.resolve()
         }
     }
@@ -625,27 +652,27 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun partyDialog(call: PluginCall) {
+    fun videoMetrics(call: PluginCall) {
         withPlayer(call) { player ->
-            player.showPartyDialog(call.data.optBoolean("open", false))
-            call.resolve()
+            call.resolve(player.metrics().apply {
+                put("mediaVolume", volumeState())
+                put("pipSupported", videoControls && activity?.let(PipSupport::available) == true)
+            })
         }
     }
 
     @PluginMethod
-    fun partyRate(call: PluginCall) {
+    fun videoProperty(call: PluginCall) {
         withPlayer(call) { player ->
-            player.setPartyRate(call.data.optDouble("rate", 1.0).toFloat())
-            call.resolve()
+            if (videoControls && player.setVideoProperty(call.data.optString("name"), call.data.opt("value"))) {
+                call.resolve()
+            } else call.reject("Unsupported video property")
         }
     }
 
     @PluginMethod
-    fun skipAction(call: PluginCall) {
-        withPlayer(call) { player ->
-            player.skipAction(call.data.optString("label", ""), call.data.optDouble("seconds", 0.0))
-            call.resolve()
-        }
+    fun toggleFullscreen(call: PluginCall) {
+        withPlayer(call) { player -> call.resolve(JSObject().put("fullscreen", player.toggleFullscreen())) }
     }
 
     @PluginMethod
@@ -659,7 +686,7 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     /**
-     * Selects an audio or subtitle track.
+     * Selects a video, audio or subtitle track.
      *
      * `trackId` is nullable by contract: `null` means "let Media3 choose" and is carried as
      * JSON null, while `"off"` disables subtitles entirely. The two are not the same
@@ -671,8 +698,8 @@ class StreamarrPlayerPlugin : Plugin() {
         val type = call.data.optString("type", "")
         val trackId = if (call.data.isNull("trackId")) null else call.data.opt("trackId")
         withPlayer(call) { player ->
-            if (type != "audio" && type != "subtitle") {
-                call.reject("Unbekannter Spurtyp: '$type' (erwartet: audio, subtitle).")
+            if (type != "audio" && type != "subtitle" && type != "video") {
+                call.reject("Unbekannter Spurtyp: '$type' (erwartet: audio, subtitle, video).")
                 return@withPlayer
             }
             player.setTrack(type, trackId)
@@ -806,6 +833,7 @@ class StreamarrPlayerPlugin : Plugin() {
             closeGamePeers()
             pad?.close()
             pad = null
+            padTarget = null
             hideLens()
             gameDisplay.release(bridge.webView)
             gameWindow?.exit()
@@ -841,7 +869,10 @@ class StreamarrPlayerPlugin : Plugin() {
         engine?.let { return it }
         val created = PlayerEngine(
             context = target.applicationContext,
-            surface = PlayerSurface(target, bridge.webView),
+            surface = PlayerSurface(target, bridge.webView) { active ->
+                videoControls = active
+                updateControls(target)
+            },
             emit = { name, payload -> notifyListeners(name, payload) },
         )
         engine = created

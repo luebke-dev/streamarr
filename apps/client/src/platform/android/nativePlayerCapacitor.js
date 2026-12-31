@@ -24,8 +24,8 @@
 
 import { watch } from 'vue'
 import { getConfiguredServerUrl, getServerUrl } from 'src/platform/authStorage'
-import {nativePlugin} from './plugin'
-import {ANDROID_PLAYER_EVENTS} from 'src/platform/playerEvents'
+import { nativePlugin } from './plugin'
+import { ANDROID_PLAYER_EVENTS } from 'src/platform/playerEvents'
 import { logger } from 'src/shared/utils/logger'
 
 /**
@@ -39,8 +39,8 @@ import { logger } from 'src/shared/utils/logger'
  * and only this file knows there are two vocabularies.
  */
 export function toAndroidTrackSelection(name, value) {
-  if (name === 'aid') {
-    return { type: 'audio', trackId: value === 'auto' ? null : value }
+  if (name === 'aid' || name === 'vid') {
+    return { type: name === 'aid' ? 'audio' : 'video', trackId: value === 'auto' ? null : value }
   }
   if (name === 'sid') {
     // `no` disables subtitles; `auto` would let Media3 pick one the user just turned off.
@@ -140,16 +140,22 @@ export function createCapacitorAdapter(runtime = null) {
       return call('playbackExtras', options)
     },
 
-    partyDialog(open) {
-      return call('partyDialog', { open })
+    async toggleFullscreen() {
+      return (await call('toggleFullscreen'))?.fullscreen
     },
 
-    partyRate(rate) {
-      return call('partyRate', { rate })
+    async enterPictureInPicture() {
+      return (await call('enterVideoPip')).active
     },
 
-    async skipAction(label, seconds) {
-      return call('skipAction', { label, seconds })
+    async metrics() {
+      const { mediaVolume, ...metrics } = await call('videoMetrics')
+      if (mediaVolume) metrics.volume = (mediaVolume.step * 100) / mediaVolume.max
+      return metrics
+    },
+
+    listenVolume(onChange) {
+      return plugin.addListener('media:volume', ({ step, max }) => onChange(step / max))
     },
 
     async seek(seconds, relative = false) {
@@ -157,6 +163,10 @@ export function createCapacitorAdapter(runtime = null) {
     },
 
     async setTrackProperty(name, value) {
+      if (name === 'volume') return call('mediaVolume', { percent: value })
+      if (['panscan', 'brightness', 'speed', 'mute'].includes(name)) {
+        return call('videoProperty', { name, value })
+      }
       const selection = toAndroidTrackSelection(name, value)
       if (!selection) {
         // Unknown property: the desktop would pass it to mpv, which may or may not know

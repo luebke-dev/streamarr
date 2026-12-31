@@ -309,7 +309,7 @@ it('links the Android game mixer to media steps without applying the master twic
   const plugin = {
     mediaVolume,
     addListener: (name, fn) => {
-      if (name === 'game:volume') update = fn
+      if (name === 'media:volume') update = fn
       return { remove }
     },
   }

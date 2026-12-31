@@ -38,7 +38,13 @@ Connect to the server's network and check that Android trusts the certificate fo
 
 ## Control playback from Android
 
-Play a movie or episode, then open the Android notification shade. Use the system media card to pause, resume or seek. Previous and next episode actions depend on the queue.
+Tap the picture to show playback controls. Double-tap the left or right side to jump back or forward ten seconds. Swipe vertically on the left for brightness and on the right for media volume. Press and hold the picture to choose audio or subtitles.
+
+The [player toolbar](streaming.md#player-controls) puts the heart, song recognition and problem reports together. Tap the waveform to [identify a song](music.md#whats-that-song) from the video. If your device supports **Picture-in-Picture**, tap its icon to open a floating window or return to the Android home screen while the video is playing.
+
+A connected controller uses the same [gamepad shortcuts](streaming.md#gamepad-shortcuts) as the browser and desktop app. Press **A** to pause or resume and show the shortcut legend. **LT** and **RT** switch to the previous or next episode or playlist item when available. During a game, the controller stays with the game even if you open a video alongside it.
+
+Open the Android notification shade to pause, resume or seek from the system media card.
 
 !!! note "Music and audiobooks"
     Start a track and leave the app. The media card shows its title, artist, playback position and available artwork. You can pause, resume, seek or change tracks from the notification shade or lock screen. Audiobook chapters use the same controls. If you have updated the server, update the Android app as well.
