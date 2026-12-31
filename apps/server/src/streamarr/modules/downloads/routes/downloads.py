@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.infrastructure.storage import capacity
+from streamarr.modules.downloads.clients.base import JobFinished
 from streamarr.modules.downloads.services import download_queue
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.download_status import retry_receipts
@@ -26,6 +27,9 @@ class DownloadResponse(BaseModel):
     priority: int
     status_phase: str | None = None
     status_detail: str | None = None
+    downloader_result: (
+        Literal["completed", "failed", "missing_segments", "cancelled"] | None
+    ) = None
     retry_action: str | None = None
     can_retry_submission: bool = False
     progress: float | None
@@ -162,6 +166,10 @@ async def _change_download(
     change = service.pause if paused else service.resume
     try:
         download = await change(download_id)
+    except JobFinished as exc:
+        raise HTTPException(
+            409, detail={"code": "download_finished", "status": exc.status}
+        ) from None
     except (TimeoutError, httpx.HTTPError, ValueError):
         raise HTTPException(
             502, "Downloader did not confirm the requested state"

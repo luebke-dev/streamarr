@@ -1,6 +1,8 @@
 """Read the download queue and dashboard previews without running import code."""
 
+import asyncio
 import logging
+from collections import defaultdict
 from uuid import UUID
 
 from sqlalchemy import select
@@ -15,6 +17,7 @@ from streamarr.modules.downloads.services.download_status import (
     can_retry_submission,
     download_phase,
 )
+from streamarr.modules.downloads.services.queue_results import show_queue_results
 from streamarr.modules.media.models.media import (
     MediaItem,
     MediaRelease,
@@ -144,11 +147,14 @@ async def list_downloads(
     query = query.options(
         _title_path(),
         joinedload(Download.started_by).load_only(User.first_name, User.last_name),
-        joinedload(Download.downloader).load_only(Downloader.label, Downloader.type),
+        joinedload(Download.downloader).load_only(
+            Downloader.label, Downloader.type, Downloader.host, Downloader.verify_ssl
+        ),
     ).order_by(Download.created_at.desc(), Download.guid)
     downloads = await db.scalars(query)
 
     response = []
+    candidates: dict[Downloader, list[dict]] = defaultdict(list)
     for download in downloads:
         meta = display_metadata(download)
         # Keep the original record, but don't offer live controls on a
@@ -209,4 +215,14 @@ async def list_downloads(
             }
         )
 
+        if (
+            download.downloader
+            and download.external_id
+            and status.lower() in ("queued", "paused", "downloading", "in_progress")
+        ):
+            candidates[download.downloader].append(response[-1])
+
+    await asyncio.gather(
+        *(show_queue_results(d, rows) for d, rows in candidates.items())
+    )
     return response

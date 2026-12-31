@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from typing import Any
 from uuid import UUID
 
+import httpx
+
 from streamarr.infrastructure.http.http import make_async_client
 from streamarr.infrastructure.storage.download_paths import map_download_path
 from streamarr.modules.downloads.service_auth import DownloaderAuth
@@ -12,6 +14,23 @@ from streamarr.modules.downloads.service_auth import DownloaderAuth
 NORMAL = 5
 PREFETCH = 9
 PLAY_NOW = 10
+
+
+class JobFinished(ValueError):
+    """The named job finished before a pause or resume could take effect."""
+
+    def __init__(self, status: str):
+        self.status = status
+        super().__init__(f"Download already {status}")
+
+
+def terminal_status(job: object, job_id: str) -> str | None:
+    """A missing entry, a similar name or another ID never proves completion."""
+    if isinstance(job, dict) and job.get("id") == job_id:
+        status = job.get("status")
+        if isinstance(status, str) and status in ("completed", "failed", "cancelled"):
+            return status
+    return None
 
 
 class HttpDownloader(ABC):
@@ -28,7 +47,18 @@ class HttpDownloader(ABC):
     async def _change_job(self, download_id: str, *, paused: bool) -> dict[str, Any]:
         job_id = str(UUID(str(download_id)))
         action = "pause" if paused else "resume"
-        job = await self._request("POST", f"/api/jobs/{job_id}/{action}")
+        try:
+            job = await self._request("POST", f"/api/jobs/{job_id}/{action}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            # A restarted service may only keep the job in its history.
+            # A read can explain a refusal but can never acknowledge a change.
+            if status := terminal_status(await self.get_job(job_id), job_id):
+                raise JobFinished(status) from None
+            raise
+        if status := terminal_status(job, job_id):
+            raise JobFinished(status)
         expected = ("paused",) if paused else ("queued", "downloading")
         if (
             not isinstance(job, dict)

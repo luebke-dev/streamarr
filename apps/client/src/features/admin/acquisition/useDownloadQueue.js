@@ -11,6 +11,13 @@ import {
 } from './acquisitionAdminService'
 import { downloadRows, queueChanged } from './downloadRows'
 
+function controlError(key, response) {
+  if (key === 'delete') return 'adminDownloads.deleteError'
+  if (response?.status !== 409) return 'adminDownloaders.activity.controlFailed'
+  if (response.data?.detail?.code === 'download_finished') return 'adminDownloads.alreadyFinished'
+  return 'adminDownloaders.activity.storage'
+}
+
 export function useDownloadQueue() {
   const overview = shallowRef(null)
   const history = shallowRef([])
@@ -61,13 +68,7 @@ export function useDownloadQueue() {
     try {
       await run()
     } catch (e) {
-      error.value =
-        errorLabel ??
-        (key === 'delete'
-          ? 'adminDownloads.deleteError'
-          : e.response?.status === 409
-            ? 'adminDownloaders.activity.storage'
-            : 'adminDownloaders.activity.controlFailed')
+      error.value = errorLabel ?? controlError(key, e.response)
     } finally {
       nextHistoryRead = 0
       await refresh(true)

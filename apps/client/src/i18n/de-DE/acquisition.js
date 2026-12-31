@@ -209,6 +209,9 @@ export default {
     unavailable: '{names} nicht erreichbar',
     remaining: 'noch ca. {time}',
     failureDetails: 'Fehlerdetails',
+    transferOnly: 'Download fertig. Import nicht bestätigt.',
+    missingSegments: 'Im Usenet fehlen Teile dieses Releases.',
+    alreadyFinished: 'Dieser Download ist bereits beendet.',
     trackMismatch: 'Die Audiodatei ließ sich dem Titel nicht eindeutig zuordnen.',
     retry: {
       audio_review:

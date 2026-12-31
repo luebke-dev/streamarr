@@ -21,7 +21,12 @@ from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
 )
-from streamarr.modules.downloads.clients.base import NORMAL, PLAY_NOW, PREFETCH
+from streamarr.modules.downloads.clients.base import (
+    NORMAL,
+    PLAY_NOW,
+    PREFETCH,
+    JobFinished,
+)
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.queries import SUPPORTED_DOWNLOAD, unblocked_source
@@ -239,6 +244,9 @@ class DownloadService:
         download = await self.db.get(Download, download_id)
         if not download:
             return None
+        status = download.status.lower()
+        if status in ("completed", "imported", "failed", "cancelled"):
+            raise JobFinished(status)
         if not (download.external_id and download.downloader_id):
             raise ValueError("Download has not been submitted")
 

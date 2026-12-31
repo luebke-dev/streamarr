@@ -87,7 +87,7 @@
         v-if="detail"
         class="note"
         :class="{
-          ellipsis: !row.can_retry_submission,
+          ellipsis: !row.can_retry_submission && !row.downloader_result,
           'text-red-4': failed,
           'text-warning': row.can_retry_submission,
         }"

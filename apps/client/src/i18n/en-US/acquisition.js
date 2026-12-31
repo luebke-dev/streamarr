@@ -207,6 +207,9 @@ export default {
     unavailable: '{names} unavailable',
     remaining: 'about {time} left',
     failureDetails: 'Error details',
+    transferOnly: 'Download complete. Import unconfirmed.',
+    missingSegments: 'Parts of this release are missing on Usenet.',
+    alreadyFinished: 'This download has already ended.',
     trackMismatch: 'The audio file could not be matched to a single recording.',
     retry: {
       audio_review:

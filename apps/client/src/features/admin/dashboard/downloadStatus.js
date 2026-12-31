@@ -121,6 +121,10 @@ function submissionDetail(detail, t) {
 export function downloadDetail(row, t) {
   if (row.phase) return ''
   const state = normalize(row.status)
+  if (state === 'completed' && row.downloader_result === 'completed')
+    return t('adminDownloads.transferOnly')
+  if (state === 'failed' && row.downloader_result === 'missing_segments')
+    return t('adminDownloads.missingSegments')
   if (state === 'pending' && (row.status_detail || row.error_reason)) {
     return submissionDetail(row.status_detail || row.error_reason, t)
   }

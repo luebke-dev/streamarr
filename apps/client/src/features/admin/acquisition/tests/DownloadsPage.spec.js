@@ -291,3 +291,35 @@ it('retains the denial and never retries on a timer after another refusal', asyn
   await vi.advanceTimersByTimeAsync(35000)
   expect(svc.retrySubmission).toHaveBeenCalledTimes(1)
 })
+
+it('separates a finished transfer from an import and hides controls on terminal results', async () => {
+  svc.listDownloads.mockResolvedValue([
+    row('1', 'Completed', { downloader_result: 'completed', progress: 100 }),
+    row('2', 'Failed', { downloader_result: 'missing_segments' }),
+    row('3', 'Imported'),
+  ])
+  await render()
+  expect(page.text()).toContain('Download fertig. Import nicht bestätigt.')
+  expect(page.text()).toContain('Im Usenet fehlen Teile dieses Releases.')
+  expect(page.text()).toContain('Importiert')
+  expect(page.find('[aria-label^="Pausieren · Film"]').exists()).toBe(false)
+  expect(page.find('[aria-label^="Fortsetzen · Film"]').exists()).toBe(false)
+  expect(svc.setDownloadPaused).not.toHaveBeenCalled()
+})
+
+it('refreshes a finished transfer on a stale click without reporting a storage failure', async () => {
+  svc.getDownloadOverview.mockResolvedValue({ ...overview, jobs: [] })
+  svc.listDownloads.mockResolvedValue([row('1', 'Paused')])
+  svc.setDownloadPaused.mockRejectedValueOnce({
+    response: { status: 409, data: { detail: { code: 'download_finished', status: 'completed' } } },
+  })
+  await render()
+  svc.listDownloads.mockResolvedValue([row('1', 'Completed', { downloader_result: 'completed' })])
+  await page.get('[aria-label="Fortsetzen · Film 1"]').trigger('click')
+  await flushPromises()
+  expect(page.text()).toContain('Dieser Download ist bereits beendet.')
+  expect(page.text()).toContain('Import nicht bestätigt.')
+  expect(page.text()).not.toContain('freien Speicher')
+  expect(page.find('[aria-label="Fortsetzen · Film 1"]').exists()).toBe(false)
+  expect(svc.setDownloadPaused).toHaveBeenCalledExactlyOnceWith('1', false)
+})
