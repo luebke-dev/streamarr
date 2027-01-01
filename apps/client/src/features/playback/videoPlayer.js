@@ -1,27 +1,9 @@
 import { defineStore } from 'pinia'
 
-/**
- * Central state for the video player (PlayPage).
- *
- * Mirrors the role that `src/features/music/audioPlayer.js` plays for music: it holds the
- * streaming/control state that was previously spread across ~25 loose `ref()`
- * declarations in PlayPage.vue and injected into ~20 composables as parameters.
- *
- * Design notes:
- *   - The Video.js player instance itself (`videoJsPlayer`) intentionally stays
- *     in the component (it is DOM-near and must be disposed with the component).
- *     Only the *control* state lives here.
- *   - `currentAudioStreamIndex` is the single source of truth for the selected
- *     audio track (the ffmpeg `-map 0:a:N` stream index that is sent to the
- *     backend). `useMediaTracks` derives its list-index view from this value
- *     instead of holding a second copy.
- *   - `seek()` / `startPlayback()` are exposed as actions that delegate to
- *     handlers registered by PlayPage once the player controls are wired up.
- *     This replaces the forward-reference closures (`onSeek`, `onAvailable`)
- *     that previously had to be threaded through several composables.
- */
-export const useVideoPlayerStore = defineStore('videoPlayer', {
-  state: () => ({
+// Keep the DOM player on the page. Store the transport state shared by the
+// controls, remote commands and party sync for just the current title.
+function playbackState() {
+  return {
     // Playback lifecycle
     status: '', // 'streamable', 'downloading', 'no-release', 'error', ...
     errorMessage: '',
@@ -44,6 +26,7 @@ export const useVideoPlayerStore = defineStore('videoPlayer', {
     isSeeking: false,
 
     // Track selection (single source of truth)
+    trackPreferences: null,
     currentAudioStreamIndex: null, // ffmpeg audio stream index (-map 0:a:N)
     currentMediaSourceId: null, // Selected MediaFile GUID
 
@@ -51,8 +34,12 @@ export const useVideoPlayerStore = defineStore('videoPlayer', {
     audioTracks: [],
     subtitleTracks: [],
     qualityLevels: [],
+  }
+}
 
-    // Handlers registered by PlayPage (kept out of reactive control flow)
+export const useVideoPlayerStore = defineStore('videoPlayer', {
+  state: () => ({
+    ...playbackState(),
     _seekHandler: null,
     _startPlaybackHandler: null,
   }),
@@ -64,18 +51,12 @@ export const useVideoPlayerStore = defineStore('videoPlayer', {
   },
 
   actions: {
-    /**
-     * Register the seek handler (3-tier seek). PlayPage calls this once
-     * usePlayerControls has produced `handleSeek`; composables that need to
-     * seek (remote control, party sync, skip markers) call `seek()`.
-     */
-    registerSeekHandler(fn) {
-      this._seekHandler = fn
-    },
-
-    /** Register the startPlayback trigger (owned by PlayPage). */
-    registerStartPlaybackHandler(fn) {
-      this._startPlaybackHandler = fn
+    registerPlayer({ seek, startPlayback }) {
+      this._seekHandler = seek
+      this._startPlaybackHandler = startPlayback
+      return () => {
+        if (this._startPlaybackHandler === startPlayback) this.$reset()
+      }
     },
 
     /** Seek to an absolute position; delegates to the registered handler. */
@@ -88,23 +69,9 @@ export const useVideoPlayerStore = defineStore('videoPlayer', {
       return this._startPlaybackHandler ? this._startPlaybackHandler() : undefined
     },
 
-    /**
-     * Reset the streaming/session state for new content. Mirrors the fields
-     * that PlayPage's resetState() previously cleared for these refs. Track
-     * lists and the selected audio track are intentionally left untouched —
-     * useMediaTracks reloads them per content and the backend re-supplies the
-     * audio track, matching the previous behaviour.
-     */
+    // A route change reuses the same controls for the new title.
     reset() {
-      this.status = ''
-      this.errorMessage = ''
-      this.sessionId = ''
-      this.playToken = ''
-      this.directStreamUrl = ''
-      this.playbackTargetOptions = {}
-      this.duration = 0
-      this.videoDuration = 0
-      this.currentMediaSourceId = null
+      Object.assign(this, playbackState())
     },
   },
 })

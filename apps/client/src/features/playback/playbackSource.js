@@ -33,3 +33,24 @@ export function playbackMimeType(playback, files = [], music = false) {
   }
   return music ? 'audio/mpeg' : 'video/mp4'
 }
+
+// Both a fresh play and an HLS switch commit the same session fields. A switch
+// can omit the selected track or file when it hasn't changed.
+export function applyStreamSource(
+  state,
+  response,
+  { url = response.direct_file_url || '', position = 0, source = null, preserveAudio = false } = {},
+) {
+  state.playToken.value = response.token || ''
+  state.sessionId.value = response.session_id || ''
+  state.streamInfo.value = response.stream_info || null
+  state.playbackMethod.value =
+    response.playback_method || (response.direct_play ? 'direct_play' : null)
+  state.directStreamUrl.value = url
+  state.transcodeStartPosition.value = response.start_position ?? position
+  state.streamPosition.value = 0
+  state.currentMediaSourceId.value =
+    response.media_source_id || response.stream_info?.source_file?.file_guid || source
+  if (!preserveAudio && response.audio_track != null)
+    state.currentAudioStreamIndex.value = response.audio_track
+}

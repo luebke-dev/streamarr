@@ -17,7 +17,9 @@ vi.mock('quasar', async (original) => ({
 }))
 vi.mock('src/features/library/mediaService', async (original) => ({
   ...(await original()),
-  getItemSubtitles: async () => [],
+  getItemSubtitles: vi.fn(async () => []),
+  getMediaUserData: vi.fn(async () => ({})),
+  getItemSubtitleContent: vi.fn(async () => 'caption'),
   getMediaAvailability: vi.fn(),
 }))
 const play = vi.hoisted(() => vi.fn())
@@ -67,6 +69,35 @@ it('initializes the page including native skip watchers before playback', async 
   const { view } = await mountEpisode()
   expect(checkContent).toHaveBeenCalledOnce()
   view.unmount()
+})
+
+it('passes the original Video.js player and track event target to the controls', async () => {
+  const { view } = await mountEpisode()
+  const tracks = {}
+  const player = { tracks }
+  try {
+    view.vm.videoJsPlayer = player
+    expect(view.vm.playerControlState.player).toBe(player)
+    expect(view.vm.playerControlState.player.tracks).toBe(tracks)
+  } finally {
+    view.vm.videoJsPlayer = null
+    view.unmount()
+  }
+})
+
+it('releases the playback token, positions and remote controls when leaving the player', async () => {
+  const { view } = await mountEpisode()
+  const store = view.vm.videoPlayerStore
+  store.playToken = 'old'
+  store.transcodeStartPosition = 100
+  store.streamPosition = 50
+  store.status = 'streamable'
+  view.unmount()
+  expect(store.playToken).toBe('')
+  expect(store.realPosition).toBe(0)
+  expect(store.status).toBe('')
+  expect(store.startPlayback()).toBeUndefined()
+  expect(store.seek(17)).toBeUndefined()
 })
 
 it.each(['native-streaming', 'streamable'])(
@@ -301,9 +332,9 @@ it('releases a late offline video after the player closes and rejects a differen
     .fn()
     .mockResolvedValueOnce(entry)
     .mockReturnValueOnce(pending.promise)
-  expect(await page.tryOfflinePlayback('different')).toBeNull()
+  expect(await page.offline.tryOfflinePlayback('different')).toBeNull()
   expect(release).toHaveBeenCalledWith('test', entry.url)
-  const late = page.tryOfflinePlayback('first')
+  const late = page.offline.tryOfflinePlayback('first')
   view.unmount()
   pending.resolve(entry)
   expect(await late).toBeNull()
@@ -320,15 +351,15 @@ it('prefers a permitted local copy on a normal online play route', async () => {
     .fn()
     .mockReturnValue({ status: 'ready', file_guid: 'file' })
   localPlaybackUrl.mockResolvedValueOnce('file:///movie.mp4')
-  expect(await page.tryOfflinePlayback('alternate')).toBeNull()
-  expect(await page.tryOfflinePlayback('file')).toMatchObject({
+  expect(await page.offline.tryOfflinePlayback('alternate')).toBeNull()
+  expect(await page.offline.tryOfflinePlayback('file')).toMatchObject({
     direct_file_url: 'file:///movie.mp4',
     offlineKey: 'local-key',
   })
   localPlaybackUrl.mockResolvedValueOnce(null)
-  expect(await page.tryOfflinePlayback()).toBeNull()
+  expect(await page.offline.tryOfflinePlayback()).toBeNull()
   page.offlineStore.findManifestItem.mockReturnValue(null)
-  expect(await page.tryOfflinePlayback()).toBeNull()
+  expect(await page.offline.tryOfflinePlayback()).toBeNull()
   expect(localPlaybackUrl).toHaveBeenCalledTimes(2)
   view.unmount()
 })
@@ -342,10 +373,53 @@ it('uses the normal player offline without fetching a server manifest', async ()
   page.nativeSurfaceRequested = true
   page.offlineStore.fetchManifest = vi.fn()
   localPlaybackUrl.mockResolvedValueOnce('file:///saved.mp4')
-  expect(await page.tryOfflinePlayback()).toMatchObject({ direct_file_url: 'file:///saved.mp4' })
+  expect(await page.offline.tryOfflinePlayback()).toMatchObject({
+    direct_file_url: 'file:///saved.mp4',
+  })
   expect(page.offlineStore.fetchManifest).not.toHaveBeenCalled()
   view.unmount()
 })
+
+it.each([403, 404])(
+  'releases a failed HLS recovery once without starting another session after HTTP %i',
+  async (status) => {
+    const { view } = await mountEpisode()
+    const page = view.vm
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ status, data: {} })
+    const stop = vi.spyOn(api, 'delete').mockResolvedValue({ data: {} })
+    vi.useFakeTimers()
+    try {
+      page.playbackPrefs = {}
+      page.status = 'streamable'
+      page.loading = false
+      page.session.negotiatedOptions.value = { media_source_id: 'source' }
+      play.mockReset().mockResolvedValue({ session_id: 'pending', token: 'test-token' })
+      expect(page.retryTransport({ code: 2 }, 72, false)).toBe(true)
+      await vi.advanceTimersByTimeAsync(45000)
+      expect(play).toHaveBeenCalledOnce()
+      const probes = get.mock.calls.filter(([url]) => url.endsWith('/playlist.m3u8'))
+      expect(probes).toHaveLength(status === 403 ? 1 : 30)
+      expect(page.status).toBe('error')
+      expect(page.recovery.waiting.value).toBe(false)
+      expect(page.sessionId).toBe('')
+      expect(page.playToken).toBe('')
+      expect(stop).toHaveBeenCalledWith(
+        '/api/stream/pending',
+        expect.objectContaining({
+          params: { delete_library_file: false },
+          headers: { Authorization: 'Bearer test-token' },
+        }),
+      )
+    } finally {
+      view.unmount()
+      get.mockRestore()
+      vi.useRealTimers()
+      const stopRequests = stop.mock.calls.length
+      stop.mockRestore()
+      expect(stopRequests).toBe(1)
+    }
+  },
+)
 
 it.each(['browser', 'android'])(
   'resumes %s after a temporary server failure at the interrupted position',
@@ -360,7 +434,7 @@ it.each(['browser', 'android'])(
       page.status = android ? 'native-streaming' : 'streamable'
       page.loading = false
       page.nativeSurfaceRequested = android
-      page.negotiatedOptions = { media_source_id: 'source' }
+      page.session.negotiatedOptions.value = { media_source_id: 'source' }
       page.nativePlayer.subscribe = vi.fn()
       page.nativePlayer.open = vi.fn()
       play
@@ -409,7 +483,7 @@ it.each(['searching', 'downloading'])('waits for import during desktop %s', asyn
     page.nativePlayer.start = vi.fn().mockResolvedValue({
       play_action: { status, download_phase: status, download_progress: 17 },
     })
-    await page.startNativePlayback(null, page.nativeGeneration)
+    await page.session.startNativePlayback(null)
     expect(page.status).toBe('downloading')
     expect(page.preparation.downloadPhase).toBe(status)
     expect(page.preparation.downloadProgress).toBe(17)
@@ -483,14 +557,14 @@ it('waits for an explicit source confirmation, ignores double clicks and forgets
     expect(page.status).toBe('downloading')
     expect(page.preparation.downloadPhase).toBe('queued')
     page.nativePlayer.start = vi.fn().mockResolvedValue({ play_action: { status: 'no-release' } })
-    await page.startNativePlayback(null, page.nativeGeneration)
+    await page.session.startNativePlayback(null)
     expect(page.nativePlayer.start.mock.lastCall[2]).toMatchObject({
       confirmedQuality: 'chosen-release',
     })
     await router.replace('/play/next?type=episode')
     await flushPromises()
     expect(page.preparation.qualityWarning).toBeNull()
-    await page.startNativePlayback(null, page.nativeGeneration)
+    await page.session.startNativePlayback(null)
     expect(page.nativePlayer.start.mock.lastCall[2].confirmedQuality).toBeNull()
   } finally {
     view.unmount()
@@ -585,5 +659,44 @@ it('keeps the confirmed browser output on track changes and seeks, then allows f
     view.unmount()
     post.mockRestore()
     get.mockRestore()
+  }
+})
+
+it.each(['navigate', 'unmount'])('drops old Android subtitle work on %s', async (action) => {
+  const { setNativePlayerFactory, resetNativePlayer } = await import('src/platform/nativePlayer')
+  const { getItemSubtitles, getItemSubtitleContent } =
+    await import('src/features/library/mediaService')
+  const { view, router } = await mountEpisode()
+  const page = view.vm
+  const subtitle = Promise.withResolvers()
+  vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' })
+  setNativePlayerFactory(() => ({ negotiation: 'ui' }))
+  try {
+    page.playbackPrefs = {}
+    page.nativePlayer.subscribe = vi.fn()
+    const open = (page.nativePlayer.open = vi.fn())
+    page.offlineStore.fetchManifest = vi.fn()
+    page.offlineStore.findManifestItem = vi.fn().mockReturnValue(null)
+    play.mockReset().mockResolvedValueOnce({
+      status: 'ready',
+      direct_play: true,
+      direct_file_url: 'https://example.test/first.mp4',
+      token: 'old',
+      duration: 300,
+    })
+    getItemSubtitles.mockReturnValueOnce(subtitle.promise)
+    getItemSubtitleContent.mockClear()
+    const starting = page.startPlayback()
+    await flushPromises()
+    expect(getItemSubtitles).toHaveBeenLastCalledWith('test')
+    if (action === 'unmount') view.unmount()
+    else await router.replace('/play/next?type=episode')
+    subtitle.resolve([{ id: 42 }])
+    await starting
+    expect(getItemSubtitleContent).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  } finally {
+    resetNativePlayer()
+    if (action !== 'unmount') view.unmount()
   }
 })

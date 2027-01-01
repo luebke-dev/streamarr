@@ -1,68 +1,41 @@
 import { logger } from 'src/shared/utils/logger'
-import { seekPlayback as seekUnifiedPlayback, getPlaylistUrl } from 'src/features/playback/usePlay'
-import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
-import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
+import {
+  seekPlayback as seekUnifiedPlayback,
+  getPlaylistUrl,
+  releaseStreamSession,
+} from 'src/features/playback/usePlay'
+import { onBeforeUnmount } from 'vue'
 
-/**
- * Helpers for swapping the active HLS stream source on a Video.js player
- * without re-mounting the component. Used by Tier-3 seek, audio-track
- * switch and quality-switch — all three perform the same sequence:
- *
- *   start new transcode → pause current → wait for playlist →
- *   swap refs → load new src → re-attach XHR auth → play
- *
- * Also exposes:
- *   - isPositionBuffered(rel)  : Tier-1 seek check
- *   - abortPendingHlsRequests(): cancel in-flight VHS segment loaders
- *   - setupXhrAuth(label)      : re-attach the bearer-token beforeRequest
- *                                hook (must be called after any src() reset)
- *
- * Args (all reactive refs unless noted):
- *   - videoJsPlayer
- *   - playToken
- *   - sessionId
- *   - uuid
- *   - transcodeStartPosition
- *   - streamPosition
- *   - currentAudioTrackIndex
- *   - playbackTargetOptions, streamInfo, playbackMethod
- *   - isSeeking
- *   - onSwapError(label)  optional callback invoked when a swap fails
- */
-export function useStreamSwap({
-  videoJsPlayer,
-  playToken,
-  sessionId,
-  uuid,
-  transcodeStartPosition,
-  streamPosition,
-  currentAudioTrackIndex,
-  currentMediaSourceId,
-  playbackTargetOptions,
-  streamInfo,
-  playbackMethod,
-  directStreamUrl,
-  isSeeking,
-  onSwapError,
-}) {
-  const { waitForHlsStreamReady } = useStreamReadiness()
-  const streamSwapTimers = useTimeoutRegistry()
+import { applyStreamSource } from './playbackSource'
+
+// A seek outside the buffer, a quality change and a track switch replace
+// the same Video.js source. Only the most recent request may publish it.
+export function useStreamSwap({ state, uuid, readiness, onSwapError }) {
+  const {
+    videoJsPlayer,
+    sessionId,
+    currentMediaSourceId,
+    playbackTargetOptions,
+    streamInfo,
+    isSeeking,
+  } = state
+  const { waitForHlsStreamReady, cancelStreamReadiness } = readiness
+  let generation = 0
+  function cancelStreamSwap() {
+    generation++
+    cancelStreamReadiness()
+    isSeeking.value = false
+  }
+  onBeforeUnmount(cancelStreamSwap)
 
   // Check if a stream-relative position is within any client-buffered range
   function isPositionBuffered(targetPosition) {
     if (!videoJsPlayer.value) return false
 
     const buffered = videoJsPlayer.value.buffered()
-    const absolutePosition = transcodeStartPosition.value + targetPosition
-
     for (let i = 0; i < buffered.length; i++) {
-      const start = transcodeStartPosition.value + buffered.start(i)
-      const end = transcodeStartPosition.value + buffered.end(i)
-
-      // Add small tolerance (2 seconds) for near-buffered positions
-      if (absolutePosition >= start - 2 && absolutePosition <= end + 2) {
+      if (targetPosition >= buffered.start(i) - 2 && targetPosition <= buffered.end(i) + 2)
         return true
-      }
     }
     return false
   }
@@ -81,31 +54,18 @@ export function useStreamSwap({
     }
   }
 
-  // Re-configure the VHS XHR beforeRequest hook (lost after src() resets the tech)
-  function setupXhrAuth(logLabel = 'Stream') {
-    try {
-      const tech = videoJsPlayer.value?.tech?.({ IWillNotUseThisInPlugins: true })
-      if (tech?.vhs) {
-        tech.vhs.xhr.beforeRequest = (reqOptions) => {
-          reqOptions.headers = reqOptions.headers || {}
-          reqOptions.headers.Authorization = `Bearer ${playToken.value}`
-          return reqOptions
-        }
-        logger.debug(`[${logLabel}] Re-configured XHR auth for new source`)
-      }
-    } catch (e) {
-      logger.debug(`[${logLabel}] Could not re-configure XHR auth:`, e)
-    }
-  }
-
   // Swap the active stream source by requesting a new transcode at the
   // given position with the given options. Returns true on success.
   async function swapStreamSource({ position, options, label, persistAudioTrack = true }) {
+    cancelStreamSwap()
+    const request = generation
     isSeeking.value = true
     const oldSessionId = sessionId.value
     const item = uuid.value
-    const stale = () => item !== uuid.value || oldSessionId !== sessionId.value
+    const stale = () =>
+      request !== generation || item !== uuid.value || oldSessionId !== sessionId.value
 
+    let candidate
     try {
       const seekOptions = {
         ...playbackTargetOptions.value,
@@ -115,11 +75,11 @@ export function useStreamSwap({
       if (limits?.max_resolution) seekOptions.client_max_resolution = limits.max_resolution
       if (limits?.max_bitrate) seekOptions.client_max_bitrate = limits.max_bitrate
       const seekResponse = await seekUnifiedPlayback(item, position, oldSessionId, seekOptions)
+      candidate = seekResponse
       if (stale()) return false
 
       const newPlayToken = seekResponse.token
       const newSessionId = seekResponse.session_id
-      const newStartPosition = seekResponse.start_position ?? position
 
       // Stop old playback immediately (BEFORE waiting for new playlist)
       if (videoJsPlayer.value) {
@@ -139,24 +99,12 @@ export function useStreamSwap({
         return false
       }
 
-      // NOW update refs
-      playToken.value = newPlayToken
-      sessionId.value = newSessionId
-      streamInfo.value = seekResponse.stream_info || null
-      playbackMethod.value = seekResponse.playback_method || null
-      directStreamUrl.value = seekResponse.direct_file_url || ''
-      transcodeStartPosition.value = newStartPosition
-      streamPosition.value = 0
-      if (seekResponse.media_source_id) {
-        currentMediaSourceId.value = seekResponse.media_source_id
-      } else if (options?.media_source_id) {
-        currentMediaSourceId.value = options.media_source_id
-      }
-
-      if (persistAudioTrack && seekResponse.audio_track != null) {
-        currentAudioTrackIndex.value = seekResponse.audio_track
-      }
-
+      applyStreamSource(state, seekResponse, {
+        position,
+        source: options?.media_source_id || currentMediaSourceId.value,
+        preserveAudio: !persistAudioTrack,
+      })
+      candidate = null
       const newPlaylistUrl = getPlaylistUrl(newSessionId, newPlayToken)
 
       if (videoJsPlayer.value) {
@@ -170,27 +118,30 @@ export function useStreamSwap({
           type: 'application/x-mpegURL',
         })
 
-        // Try immediately and also after a short delay (tech might not be ready yet)
-        setupXhrAuth(label)
-        streamSwapTimers.schedule(() => setupXhrAuth(label), 100)
-
         videoJsPlayer.value.play().catch((e) => {
           logger.warn('Autoplay prevented:', e)
         })
       }
       return true
     } catch (error) {
-      logger.error(`${label} swap failed:`, error)
+      if (!stale()) {
+        logger.error(`${label} swap failed:`, error)
+        if (candidate) onSwapError?.(label)
+      }
       return false
     } finally {
-      isSeeking.value = false
+      if (request === generation) isSeeking.value = false
+      // A replacement session may be allocated after the user has left.
+      const id = candidate?.session_id
+      if (id && id !== oldSessionId && id !== sessionId.value && candidate.token) {
+        void releaseStreamSession(id, candidate.token)
+      }
     }
   }
 
   return {
     isPositionBuffered,
-    abortPendingHlsRequests,
-    setupXhrAuth,
+    cancelStreamSwap,
     swapStreamSource,
   }
 }

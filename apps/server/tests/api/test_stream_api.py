@@ -615,7 +615,8 @@ class TestGetSegment:
         assert resp.status_code == 404
         assert "Segment not found" in resp.json()["detail"]
 
-    async def test_success(self, client: AsyncClient, tmp_path, hls):
+    @pytest.mark.parametrize("probe", [True, False])
+    async def test_segment_and_browser_readiness_probe(self, client: AsyncClient, tmp_path, hls, probe):
         hls(1)
         segment_file = tmp_path / "test-session_000.ts"
         segment_file.write_bytes(b"\x00" * 188)
@@ -626,9 +627,13 @@ class TestGetSegment:
             return_value=mock_service,
         ):
             resp = await client.get(
-                "/api/stream/test-session/test-session_000.ts?token=tok"
+                "/api/stream/test-session/test-session_000.ts?token=tok",
+                headers={"Range": "bytes=0-0"} if probe else {},
             )
-        assert resp.status_code == 200
+        assert resp.status_code == (206 if probe else 200)
+        assert resp.content == b"\x00" * (1 if probe else 188)
+        if probe:
+            assert resp.headers["content-range"] == "bytes 0-0/188"
         mock_service.extend_ttl.assert_called_once()
 
     async def test_token_from_header(self, client: AsyncClient, hls):

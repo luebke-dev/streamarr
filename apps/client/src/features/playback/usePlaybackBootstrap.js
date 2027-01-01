@@ -1,3 +1,4 @@
+import { onScopeDispose } from 'vue'
 import { getMediaItem, getMediaSummary } from 'src/features/library/mediaApi'
 import { logger } from 'src/shared/utils/logger'
 
@@ -37,6 +38,9 @@ export function usePlaybackBootstrap({
   t,
 }) {
   let pending
+  onScopeDispose(() => {
+    pending = null
+  }, true)
 
   // A remote play command may not carry a video type. Learning that the
   // selected ID is an episode must not invalidate its own pending start.

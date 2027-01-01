@@ -1,5 +1,6 @@
 import { ref, onUnmounted, toRaw, watch } from 'vue'
-import { getTrickplayManifest } from 'src/features/playback/usePlay'
+import { bindHlsAuth } from './hlsAuth'
+import { getPlaylistUrl, getTrickplayManifest } from 'src/features/playback/usePlay'
 import { logger } from 'src/shared/utils/logger'
 import { realPlayerTime, timelineOffset } from 'src/features/playback/progress/playbackPosition'
 
@@ -25,7 +26,6 @@ export function useVideoPlayerEvents({
   contentType,
   uuid,
   partySync,
-  setupXhrAuth,
   onPlayerError,
   setupMediaSession,
   navigationReady,
@@ -116,9 +116,11 @@ export function useVideoPlayerEvents({
     playerState.value = state
     videoElement.value = video
 
-    if (playToken.value) {
-      setupXhrAuth('Mount')
-    }
+    bindHlsAuth(vjsPlayer, () => {
+      const id = sessionId.value
+      if (!id || id === 'direct' || !playToken.value) return null
+      return { url: getPlaylistUrl(id, playToken.value), token: playToken.value }
+    })
 
     setupTrickplaySprites()
 
@@ -193,10 +195,6 @@ export function useVideoPlayerEvents({
   }
 
   function onPlayerReady() {
-    if (playToken.value && videoJsPlayer.value) {
-      setTimeout(() => setupXhrAuth('Ready'), 100)
-    }
-
     // A transcode that starts at `start_position` already begins at the resume
     // point, so seeking to the absolute position again would skip that much
     // content a second time - the player then reported positions far beyond the

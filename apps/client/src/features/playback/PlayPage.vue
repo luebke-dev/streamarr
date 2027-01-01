@@ -236,6 +236,7 @@ import {
   computed,
   defineAsyncComponent,
   ref,
+  shallowRef,
   onMounted,
   onBeforeUnmount,
   onUnmounted,
@@ -247,7 +248,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useVideoPlayerStore } from 'src/features/playback/videoPlayer'
 import { usePlaybackMarkers } from 'src/features/playback/markers/usePlaybackMarkers'
-import { playbackMimeType } from 'src/features/playback/playbackSource'
+import { usePlaybackSession } from './usePlaybackSession'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
 import { useFavorite } from 'src/features/library/useFavorite'
 import { useOfflineSource } from './useOfflineSource'
@@ -258,35 +259,21 @@ import { Notify } from 'quasar'
 import { formatFileSize } from 'src/shared/composables/useMediaFormatters'
 import { usePartyStore } from 'src/features/parties/party'
 import { usePartyConnection } from 'src/features/parties/usePartyWebSocket'
-import {
-  startPlayback as startUnifiedPlayback,
-  requestPlayback,
-  getDirectFileUrl,
-  getPlaylistUrl,
-  stopStreaming,
-} from 'src/features/playback/usePlay'
+import { releaseStreamSession, requestPlayback, stopStreaming } from 'src/features/playback/usePlay'
 import { logger } from 'src/shared/utils/logger'
 import { realPlayerTime } from 'src/features/playback/progress/playbackPosition'
 import { getTmdbImageUrl } from 'src/shared/composables/useMediaFormatters'
 import { usePlaybackPreparation } from 'src/features/playback/usePlaybackPreparation'
 import { useViewingProgress } from 'src/features/playback/progress/useViewingProgress'
-import {
-  useNativePlayback,
-  usesNativePlayback,
-} from 'src/features/playback/native/useNativePlayback'
-import { registerDeviceCapabilities } from 'src/shared/devices/registerDevice'
+import { useNativePlayback } from 'src/features/playback/native/useNativePlayback'
 import { confirmPlayback } from 'src/features/remote-control/mediaHandoff'
 import {
   preloadWindow,
   useDesktopContinuity,
 } from 'src/features/playback/native/useDesktopContinuity'
-import { getNativePlayer } from 'src/platform/nativePlayer'
-import { offlineItem, describeDownload } from 'src/features/downloads/offlineLibrary'
-import { getPlaybackResume, getPositionHistory } from 'src/features/playback/progress/historyApi'
-import { localContentUrl } from 'src/platform/nativeOffline'
+import { offlineItem } from 'src/features/downloads/offlineLibrary'
 import { isDesktopApp, isAndroidApp } from 'src/platform/runtime'
 import VideoPlayerOverlay from './controls/VideoPlayerOverlay.vue'
-import { useStreamSwap } from 'src/features/playback/useStreamSwap'
 import { usePlaybackStatus } from 'src/features/playback/usePlaybackStatus'
 import { useVideoPlayerEvents } from 'src/features/playback/useVideoPlayerEvents'
 import { useReadingPresence } from 'src/features/books/useReadingPresence'
@@ -294,11 +281,7 @@ import { useBookPlayback } from 'src/features/books/useBookPlayback'
 import { usePlaybackTitles } from 'src/features/playback/usePlaybackTitles'
 import { useNativePlaybackExtras } from 'src/features/playback/native/useNativePlaybackExtras'
 import { useNativeQuality } from 'src/features/playback/native/useNativeQuality'
-import {
-  usePlayerControls,
-  DEFAULT_TRANSCODE_OPTIONS,
-  transcodeResolution,
-} from 'src/features/playback/controls/usePlayerControls'
+import { usePlayerControls } from 'src/features/playback/controls/usePlayerControls'
 import { useGameLaunch } from 'src/features/gaming/sessions/useGameLaunch'
 import { useGameParty } from 'src/features/parties/useGameParty'
 import { useNextDownload } from 'src/features/downloads/useNextDownload'
@@ -306,15 +289,10 @@ import { useEpisodeNavigation } from 'src/features/playback/useEpisodeNavigation
 import { usePlaylistNavigation } from 'src/features/playback/usePlaylistNavigation'
 import { playbackMetadata, usePlaybackBootstrap } from 'src/features/playback/usePlaybackBootstrap'
 import { useSongIdentification } from 'src/features/playback/controls/useSongIdentification'
-import { usePlaybackRetry, transportFailure } from 'src/features/playback/usePlaybackRetry'
 import { useSkipMarkers } from 'src/features/playback/markers/useSkipMarkers'
 import { useMediaSession } from 'src/features/playback/useMediaSession'
 import { controlVideo } from 'src/features/remote-control/videoRemote'
 import { usePartySync } from 'src/features/parties/usePartySync'
-import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
-import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
-import * as mediaService from 'src/features/library/mediaService'
-import { getServerUrl } from 'src/platform/authStorage'
 import 'video.js/dist/video-js.css'
 
 const VideoPlayer = defineAsyncComponent(() =>
@@ -382,8 +360,6 @@ const offlineStore = useOfflineStore()
 const remoteControlStore = useRemoteControlStore()
 const partyStore = usePartyStore()
 const partyWs = usePartyConnection()
-const playbackTimers = useTimeoutRegistry()
-const { waitForHlsStreamReady } = useStreamReadiness()
 
 // Central video-player state (session, positions, track selection, status).
 // The refs below are storeToRefs-backed writable refs — they are injected into
@@ -398,7 +374,6 @@ const {
   sessionId,
   playToken,
   directStreamUrl,
-  playbackTargetOptions,
   transcodeStartPosition,
   streamPosition,
   videoDuration,
@@ -413,11 +388,10 @@ const {
 // Component-local state (DOM-near player handles + one-off UI state)
 const loading = ref(true)
 const contentInfo = ref(null)
-const isStartingPlayback = ref(false) // Guard against duplicate startPlayback calls
-let playbackGuardTimer = null
-const savedTrackPreferences = ref(null)
 const videoElement = ref(null)
-const videoJsPlayer = ref(null)
+// Video.js keys event handlers by track-list identity. Vue proxies would
+// register remote captions on a different target from the visible list.
+const videoJsPlayer = shallowRef(null)
 const uuid = computed(() => {
   return route.params.id || route.params.guid || ''
 })
@@ -478,51 +452,6 @@ const streamInfo = ref(null)
 const playbackMethod = ref(null)
 const downloadKey = ref(null)
 const playingDownload = computed(() => Boolean(downloadKey.value))
-let bypassDownload = false
-let localOpening = false
-async function openDownload(response) {
-  const id = uuid.value
-  if (response.book) {
-    const url = await localContentUrl(response.offlineKey, response.direct_file_url).catch(
-      () => null,
-    )
-    if (!url) return false
-    if (id !== uuid.value || offlineItem(id)?.key !== response.offlineKey) {
-      if (url.startsWith('blob:')) URL.revokeObjectURL(url)
-      return false
-    }
-    openBookFile({ book_format: response.book.format, file_name: response.book.title }, url)
-    return true
-  }
-  localOpening = true
-  downloadKey.value = response.offlineKey
-  try {
-    if (isDesktopApp()) {
-      await nativePlayer.start(id, requestedStartPosition.value, {
-        offlineKey: response.offlineKey,
-      })
-      status.value = 'native-streaming'
-      loading.value = false
-      if (!localOnly()) {
-        void loadPlaybackPreferences()
-        startProgressUpdates()
-      }
-    } else {
-      await setupStreamablePlayback(response)
-    }
-    if (isAndroidApp() && !localOnly() && contentType.value === 'episode' && !nextEpisodeData.value)
-      void checkEpisodeNavigation()
-    if (nativePlayer.state.value.error || status.value === 'error')
-      throw Error('Local playback failed')
-    return true
-  } catch {
-    downloadKey.value = null
-    await nativePlayer.stop()
-    return false
-  } finally {
-    localOpening = false
-  }
-}
 
 const gameParty = useGameParty({ store: partyStore, auth: authStore, uuid, contentInfo, route, t })
 const { controller: partyController, guest: partyGuest, localPads } = gameParty
@@ -573,28 +502,8 @@ const { identifyingSong, identifiedSong, showSongDialog, songError, handleIdenti
     t,
   })
 
-function numericRouteQuery(name) {
-  const value = Array.isArray(route.query[name]) ? route.query[name][0] : route.query[name]
-  if (value === undefined || value === null || value === '') return null
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-function stringRouteQuery(name) {
-  const value = Array.isArray(route.query[name]) ? route.query[name][0] : route.query[name]
-  return value ? String(value) : ''
-}
-
 // Download polling (composable owns interval + ws subscription).
-const {
-  screen: preparation,
-  confirmedQuality,
-  acceptQuality,
-  showQualityWarning,
-  handlePlayAction,
-  startDownloadPolling,
-  reset: resetPreparation,
-} = usePlaybackPreparation({
+const playbackPreparation = usePlaybackPreparation({
   uuid,
   status,
   loading,
@@ -609,11 +518,13 @@ const {
     return localOnly() ? checkContent() : videoPlayerStore.startPlayback()
   },
 })
-
-function releaseStartGuard() {
-  playbackTimers.clear(playbackGuardTimer)
-  isStartingPlayback.value = false
-}
+const {
+  screen: preparation,
+  acceptQuality,
+  handlePlayAction,
+  startDownloadPolling,
+  reset: resetPreparation,
+} = playbackPreparation
 
 function retryStart() {
   releaseStartGuard()
@@ -724,257 +635,25 @@ const overlayActions = {
 // Set once per playback bootstrap; stream swaps load their source directly
 // via player.src() so the reactive binding must not fire a second load.
 const videoSources = ref([])
-
-/**
- * Whether this playback goes to the native decoder instead of the `<video>` element.
- *
- * Only the UI-negotiated shell (Android) gets here: it needs a resolved stream URL, which
- * `setupStreamablePlayback` produces below. The desktop shell resolves the stream itself
- * and is started before the play endpoint is asked at all.
- */
+// Android receives a URL negotiated by the UI. The desktop shell negotiates its own.
 const nativeSurfaceRequested = ref(false)
-const { prefersOfflinePlayback, localOnly, tryOfflinePlayback, releaseOfflineSource } =
-  useOfflineSource({
-    route,
-    uuid,
-    contentType,
-    contentInfo,
-    authStore,
-    offlineStore,
-    nativeSurfaceRequested,
-  })
+const switchingSurface = ref(false)
+const offline = useOfflineSource({
+  route,
+  uuid,
+  contentType,
+  contentInfo,
+  authStore,
+  offlineStore,
+  nativeSurfaceRequested,
+})
+const { localOnly, releaseOfflineSource } = offline
 const canUseParty = computed(
   () => !localOnly() && (authStore.user?.party_join !== false || partyStore.isInParty),
 )
 const usingNativePlayer = computed(
   () => nativeSurfaceRequested.value || status.value === 'native-streaming',
 )
-
-/**
- * The start position this playback was asked for, in seconds.
- *
- * Kept next to `options.start_position` on purpose: the server's own `start_position` echo
- * is not the same number for a direct play, and a resume that silently starts at 0 is the
- * bug users describe as "it forgot where I was".
- */
-const requestedStartPosition = ref(0)
-
-// Load auto-skip preferences (intro/outro/credits) once per session.
-const loadPlaybackPreferences = async () => {
-  if (playbackPrefs.value) return
-  try {
-    playbackPrefs.value = await authStore.fetchPlaybackPreferences()
-  } catch (e) {
-    logger.warn('Failed to load playback preferences, using defaults', e)
-    playbackPrefs.value = {
-      skip_intro_mode: 'button',
-      skip_outro_mode: 'button',
-      skip_credits_mode: 'button',
-    }
-  }
-}
-
-const loadSavedTrackPreferences = async () => {
-  const id = uuid.value
-  if (savedTrackPreferences.value || !id) return
-  try {
-    const preferences = await mediaService.getMediaUserData(id)
-    if (uuid.value === id) savedTrackPreferences.value = preferences
-  } catch (error) {
-    logger.debug('Failed to load saved track preferences:', error)
-    if (uuid.value === id) savedTrackPreferences.value = {}
-  }
-}
-
-const resolveDirectStreamUrl = (url, token, directPlay) => {
-  if (url && /^http:/i.test(url.trim()) && (isDesktopApp() || isAndroidApp())) {
-    throw new Error(t('auth.serverAddressInvalid'))
-  }
-  if (url?.startsWith('blob:') || url?.startsWith('http://') || url?.startsWith('https://')) {
-    return url
-  }
-  if (url) return `${getServerUrl(window.location.origin)}${url}`
-  return directPlay && token ? getDirectFileUrl(token) : ''
-}
-
-// Set up state for a streamable response and wait for the stream to be ready.
-const setupStreamablePlayback = async (playResponse, webResume = null) => {
-  const opening = nativeGeneration
-  videoDuration.value = playResponse.duration || 0
-  playToken.value = playResponse.token || ''
-  sessionId.value = playResponse.session_id || ''
-  directStreamUrl.value =
-    playResponse.stream_info?.source === 'offline_file'
-      ? playResponse.direct_file_url
-      : resolveDirectStreamUrl(
-          playResponse.direct_file_url,
-          playResponse.token,
-          playResponse.direct_play,
-        )
-  transcodeStartPosition.value = playResponse.start_position || 0
-  streamPosition.value = 0
-  streamInfo.value = playResponse.stream_info || null
-  playbackMethod.value =
-    playResponse.playback_method || (playResponse.direct_play ? 'direct_play' : null)
-  markers.value = playResponse.markers || null
-  playbackTargetOptions.value = {
-    ...(playResponse.profile_id ? { profile_id: playResponse.profile_id } : {}),
-    ...(playResponse.device_guid ? { device_guid: playResponse.device_guid } : {}),
-  }
-  currentMediaSourceId.value =
-    playResponse.media_source_id || playResponse.stream_info?.source_file?.file_guid || null
-
-  if (playResponse.stream_info?.source !== 'offline_file') await loadPlaybackPreferences()
-
-  // Persist audio track selected by backend so seeks reuse it
-  if (playResponse.audio_track != null) {
-    currentAudioTrackIndex.value = playResponse.audio_track
-  }
-
-  if (opening !== nativeGeneration) return
-  // Native handover on Android. Placed here, not earlier, because everything above is the
-  // page's own bookkeeping (session, token, markers, preferences) and the progress reporter
-  // depends on it. Nothing below this point runs for the native path: no HLS readiness wait
-  // and no browser sources, because the element they would feed never exists.
-  if (nativeSurfaceRequested.value) {
-    const nativeUrl = directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value)
-    if (nativeUrl && !nativeUrl.startsWith('blob:')) {
-      await startNativeSurfacePlayback(playResponse, nativeUrl)
-      return
-    }
-    // A `blob:` URL is an object URL in *this* JavaScript context (the offline store). The
-    // native decoder cannot open it. That is a limitation to state, not a failure to hide:
-    // the playback stays on the web player and the log says why.
-    logger.info(
-      '[PlayPage] Offline-Objekt-URL kann der native Player nicht öffnen; Wiedergabe im Web-Player.',
-    )
-  }
-
-  const streamReady = directStreamUrl.value
-    ? true
-    : await waitForHlsStreamReady(sessionId.value, playToken.value)
-  if (opening !== nativeGeneration) return
-  if (!streamReady) {
-    if (webResume != null && retryTransport({ code: 2 }, webResume, false)) return
-    status.value = 'error'
-    errorMessage.value = t('playPage.failedToStartPlayback')
-    loading.value = false
-    return
-  }
-
-  if (webResume != null) webSourceVersion.value++
-  videoSources.value = [
-    {
-      src: directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value),
-      type: playbackMimeType(playResponse, contentInfo.value?.files),
-    },
-  ]
-  status.value = 'streamable'
-  loading.value = false
-  lastPosition.value = webResume ?? requestedStartPosition.value
-  startProgressUpdates()
-}
-
-/**
- * Hands a resolved stream to the native decoder (Android).
- *
- * The page has already done what the desktop shell does for itself — asked the play
- * endpoint, applied the profile's device and codec parameters, received a URL. What is left
- * is the handover.
- *
- * There is deliberately no fallback inside: if the decoder refuses the stream, the user gets
- * the reason the plugin produced, not a `<video>` element that would hide it. The one
- * exception is handled by the caller (a `blob:` URL, which native code cannot open).
- */
-/**
- * A managed subtitle as a `data:` URL, for the native player.
- *
- * The player cannot fetch `/media/{guid}/subtitles/{id}/content` itself: that endpoint wants the
- * user token, while the player's data source carries the stream token — one source cannot send
- * two `Authorization` headers. Subtitles are a few kilobytes, so the text is inlined here and the
- * decoder reads it without a second credential path.
- *
- * Only a subtitle the server marks as default is taken; an item with several is a choice the
- * track menu offers once playback runs.
- */
-const fetchNativeSubtitle = async () => {
-  try {
-    const list = await mediaService.getItemSubtitles(uuid.value)
-    const chosen = Array.isArray(list) ? list.find((item) => item?.is_default) || list[0] : null
-    if (!chosen?.id) return null
-
-    const text = await mediaService.getItemSubtitleContent(uuid.value, chosen.id)
-    if (typeof text !== 'string' || !text.trim()) return null
-
-    return {
-      // btoa needs latin-1; encodeURIComponent/unescape round-trips UTF-8 safely.
-      dataUrl: `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`,
-      language: chosen.language || null,
-    }
-  } catch (error) {
-    // A missing subtitle must never stop a film from playing.
-    logger.warn('[PlayPage] Externer Untertitel nicht ladbar:', error)
-    return null
-  }
-}
-
-const startNativeSurfacePlayback = async (playResponse, url) => {
-  await nativePlayer.subscribe()
-  try {
-    const subtitle = url.startsWith('file://') ? null : await fetchNativeSubtitle()
-    const summary = await nativePlayer.open({
-      url,
-      ...(subtitle
-        ? { subtitleDataUrl: subtitle.dataUrl, subtitleLanguage: subtitle.language }
-        : {}),
-      // No mimeType on purpose: the plugin infers it from the URL (`.m3u8` → HLS). Two
-      // guesses about the same fact are two chances to disagree.
-      //
-      // The token has to travel as a header, not only as `?token=` in the URL: the HLS
-      // playlist carries it, but the segment URLs inside the playlist do not. The web player
-      // solves this with the HLS plugin's `xhr.beforeRequest` (see `setupXhrAuth` in
-      // `useStreamSwap`), and a native client has to be told the same thing.
-      headers: playToken.value ? { Authorization: `Bearer ${playToken.value}` } : undefined,
-      startPosition: requestedStartPosition.value,
-      // HLS segment zero already starts at the server's seek position.
-      ...(sessionId.value && !directStreamUrl.value
-        ? { streamOffset: transcodeStartPosition.value, mediaDuration: videoDuration.value }
-        : {}),
-      title: contentTitle.value,
-      startPaused: !!negotiatedOptions?.startPaused,
-      itemGuid: uuid.value,
-      isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
-    })
-    status.value = 'native-streaming'
-    loading.value = false
-    lastPosition.value = 0
-    return summary
-  } catch (error) {
-    // Same rule as the desktop path: no silent fall back to the web player.
-    status.value = 'error'
-    errorMessage.value = String(error?.message || error)
-    loading.value = false
-    return null
-  }
-}
-
-// Map a startPlayback() error into status + errorMessage.
-const handleStartPlaybackError = (err) => {
-  if (err.response?.status === 503) {
-    status.value = 'error'
-    errorMessage.value = t('playPage.capacityReached')
-  } else if (
-    err.response?.data?.detail?.includes('No releases') ||
-    err.response?.data?.detail?.includes('No file')
-  ) {
-    status.value = 'no-release'
-  } else {
-    status.value = 'error'
-    errorMessage.value = err.response?.data?.detail || t('playPage.failedToStartPlayback')
-  }
-  loading.value = false
-}
-
 let playerDisposed = false
 onBeforeUnmount(() => {
   playerDisposed = true
@@ -987,8 +666,8 @@ const { openPartyDialog, presentPlayerDialog, dialogBusy } = usePlayerDialogs({
   localOnly,
 })
 const nativePlayer = useNativePlayback({
-  releaseSession: (id, token) => stopStreaming(id, token, false),
-  onSeek: (seconds, paused) => restartNegotiatedStream(seconds, false, null, paused),
+  releaseSession: releaseStreamSession,
+  onSeek: (seconds, paused) => session.restartStream(seconds, { paused }),
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
     // only called during playback, long after both are set up.
@@ -1016,42 +695,11 @@ const desktopSession = computed(() => (isDesktopApp() ? nativePlayer.summary.val
 watch(desktopSession, (session) => {
   if (session && session.item_guid === uuid.value) markers.value = session.markers ?? null
 })
-async function changeNativeQuality(index) {
-  if (!Number.isInteger(index) || index < 0 || switchingSurface) return
-  const { position, paused } = nativePlayer.state.value
-  const videos = nativeTracks.value?.video
-  if (videos?.length > 1) {
-    if (index > videos.length) return
-    await nativePlayer.setTrackProperty('vid', index === 0 ? 'auto' : videos[index - 1].id)
-    return refreshNativeTracks()
-  }
-  const height = qualityChoices.value[index - 1]?.height
-  if (localOnly() || (index && !height)) return
-  if (nativeSurfaceRequested.value)
-    return restartNegotiatedStream(position, false, { index, paused })
-  const generation = nativeGeneration
-  switchingSurface = true
-  try {
-    await nativePlayer.restartAt(nativePlayer.state.value.position, height || null)
-    if (generation === nativeGeneration) selectQuality(index)
-  } catch (error) {
-    if (generation === nativeGeneration) handleStartPlaybackError(error)
-  } finally {
-    if (generation === nativeGeneration) switchingSurface = false
-  }
-}
-const {
-  qualityChoices,
-  selectedQuality,
-  adaptiveHeight,
-  selectQuality,
-  resetQuality,
-  recoveryHeight,
-  loadServerQualities,
-} = useNativeQuality({
+const quality = useNativeQuality({
   currentItem: uuid,
   canRecover: () => !playingDownload.value && !localOnly() && !partyStore.isInParty,
 })
+const { qualityChoices, selectedQuality, recoveryHeight } = quality
 const cancelAdvance = ref(false)
 // Desktop also prepares the stream itself. Only warm metadata here so
 // Android and web benefit without a second encoder or a new download.
@@ -1082,13 +730,7 @@ function cancelNext() {
   cancelAdvance.value = true
   discardNext()
 }
-const {
-  retry: desktopRetry,
-  recover: recoverDesktop,
-  discard: discardNext,
-  prepare: prepareNext,
-  ready: nextReady,
-} = useDesktopContinuity({
+const continuity = useDesktopContinuity({
   player: nativePlayer,
   guid: uuid,
   markers,
@@ -1101,8 +743,11 @@ const {
     nextPlaybackItemData.value?.guid,
   downloaded: (id) => !!offlineItem(id),
   enabled: () =>
-    isDesktopApp() && status.value === 'native-streaming' && !localOnly() && !switchingSurface,
-  release: (id, token) => stopStreaming(id, token, false),
+    isDesktopApp() &&
+    status.value === 'native-streaming' &&
+    !localOnly() &&
+    !switchingSurface.value,
+  release: releaseStreamSession,
   fail: (message) => {
     errorMessage.value = message || t('playPage.nativePlayback.interrupted')
     loading.value = false
@@ -1110,164 +755,12 @@ const {
     void nativePlayer.stop()
   },
 })
-
-const recovery = usePlaybackRetry(uuid)
-const webSourceVersion = ref(0)
-let negotiatedOptions = null
-let nativeGeneration = 0
-let fallbackTried = false
-let switchingSurface = false
-
-function invalidateSurface() {
-  recovery.cancel()
-  nativeGeneration++
-  downloadKey.value = null
-  bypassDownload = false
-  cancelAdvance.value = false
-  resetQuality()
-  negotiatedOptions = null
-  fallbackTried = switchingSurface = false
-}
+const { retry: desktopRetry, discard: discardNext, prepare: prepareNext } = continuity
 
 function handleBrowserEnd() {
-  if (!recovery.waiting.value && !switchingSurface && !videoJsPlayer.value?.error?.())
+  if (!recovery.waiting.value && !switchingSurface.value && !videoJsPlayer.value?.error?.())
     void onVideoEnded()
 }
-
-function retryTransport(error, seconds, paused) {
-  if (!negotiatedOptions || localOnly() || playingDownload.value || !transportFailure(error))
-    return false
-  return recovery.schedule(() => restartNegotiatedStream(seconds, false, null, paused, true))
-}
-
-async function restartNegotiatedStream(
-  seconds,
-  fallback = false,
-  change = null,
-  paused = false,
-  recovering = false,
-) {
-  if (!negotiatedOptions || switchingSurface) return
-  if (!recovering) recovery.cancel()
-  const generation = nativeGeneration
-  const item = uuid.value
-  const options = { ...negotiatedOptions, start_position: seconds }
-  if (nativeSurfaceRequested.value) options.startPaused = change?.paused ?? paused
-  if (change) {
-    const level = change.automatic
-      ? { height: adaptiveHeight.value }
-      : qualityChoices.value[change.index - 1]
-    if (level) {
-      options.resolution = transcodeResolution(level.height)
-      options.client_max_resolution = level.height === 2160 ? '4k' : level.height + 'p'
-    } else {
-      delete options.resolution
-      delete options.client_max_resolution
-    }
-  }
-  if (fallback) {
-    fallbackTried = true
-    Object.assign(options, {
-      video_codec: 'h264',
-      audio_codec: 'aac',
-      supported_video_codecs: 'h264',
-      supported_audio_codecs: 'aac',
-      supported_containers: 'mp4',
-    })
-  }
-  switchingSurface = true
-  try {
-    requestedStartPosition.value = seconds
-    if (currentMediaSourceId.value) options.media_source_id = currentMediaSourceId.value
-    if (sessionId.value && playToken.value) {
-      await stopStreaming(sessionId.value, playToken.value, false).catch(() => {})
-    }
-    if (generation !== nativeGeneration) return
-    const response = await startUnifiedPlayback(item, options)
-    if (generation !== nativeGeneration) {
-      if (response.session_id) await stopStreaming(response.session_id, response.token, false)
-      return
-    }
-    if (!response.session_id && !response.direct_file_url && !response.direct_play)
-      throw new Error(t('playPage.failedToStartPlayback'))
-    negotiatedOptions = options
-    if (change && !change.automatic) {
-      selectQuality(change.index)
-    }
-    await setupStreamablePlayback(response, nativeSurfaceRequested.value ? null : seconds)
-  } catch (error) {
-    if (generation !== nativeGeneration) return
-    if (recovering && retryTransport(error, seconds, paused)) return
-    if (nativeSurfaceRequested.value) await nativePlayer.stop()
-    handleStartPlaybackError(error)
-  } finally {
-    if (generation === nativeGeneration) switchingSurface = false
-  }
-}
-
-watch(
-  () => nativePlayer.state.value.error,
-  (error) => {
-    if (!error || localOpening || !usingNativePlayer.value) return
-    if (playingDownload.value && !localOnly() && !authStore.serverUnavailable && !bypassDownload) {
-      const id = uuid.value
-      const position = nativePlayer.state.value.position || requestedStartPosition.value
-      bypassDownload = true
-      downloadKey.value = null
-      void nativePlayer.stop().then(() => {
-        if (id !== uuid.value) return
-        isStartingPlayback.value = false
-        void startPlayback(position)
-      })
-      return
-    }
-    if (isDesktopApp()) {
-      if (recoverDesktop()) return
-      errorMessage.value = error
-      loading.value = false
-      status.value = 'error'
-      return
-    }
-    if (localOnly()) nativePlayer.stop()
-    const { errorCode, httpStatus, position } = nativePlayer.state.value
-    // Media3 ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT. Do not retry
-    // authorization, unsupported media or an offline device at a lower quality.
-    if (
-      errorCode === 2002 &&
-      negotiatedOptions &&
-      !switchingSurface &&
-      navigator.onLine !== false &&
-      !httpStatus &&
-      recoveryHeight()
-    ) {
-      return restartNegotiatedStream(position ?? requestedStartPosition.value, false, {
-        automatic: true,
-        paused: nativePlayer.state.value.paused,
-      })
-    }
-    if (
-      !switchingSurface &&
-      retryTransport(
-        { errorCode, httpStatus },
-        position ?? requestedStartPosition.value,
-        nativePlayer.state.value.paused,
-      )
-    )
-      return
-    if (
-      negotiatedOptions &&
-      !switchingSurface &&
-      !fallbackTried &&
-      errorCode >= 4001 &&
-      errorCode <= 4005
-    ) {
-      return restartNegotiatedStream(position || requestedStartPosition.value, true)
-    }
-    errorMessage.value = httpStatus ? t('playPage.sourceHttpError', { code: httpStatus }) : error
-    loading.value = false
-    status.value = 'error'
-  },
-)
 
 function seekNativeMarker(seconds) {
   if (isDesktopApp() && videoDuration.value > 0 && seconds >= videoDuration.value - 25)
@@ -1286,7 +779,7 @@ watch(
     if (
       !usingNativePlayer.value ||
       !state.loaded ||
-      switchingSurface ||
+      switchingSurface.value ||
       state.itemGuid !== uuid.value
     )
       return
@@ -1302,7 +795,7 @@ watch(
       !nativePlayer.state.value.error &&
       !recovery.waiting.value &&
       usingNativePlayer.value &&
-      !switchingSurface &&
+      !switchingSurface.value &&
       nativePlayer.state.value.itemGuid === uuid.value
     ) {
       if (localOnly()) goBack()
@@ -1362,6 +855,15 @@ watch(
   refreshNativeTracks,
 )
 
+async function changeNativeQuality(index) {
+  if (!Number.isInteger(index) || index < 0 || switchingSurface.value) return
+  const videos = nativeTracks.value?.video
+  if (!(videos?.length > 1)) return session.changeStreamQuality(index)
+  if (index > videos.length) return
+  await nativePlayer.setTrackProperty('vid', index === 0 ? 'auto' : videos[index - 1].id)
+  return refreshNativeTracks()
+}
+
 const onNativeTogglePause = async () => {
   await nativePlayer.setPaused(!nativePlayer.state.value.paused)
 }
@@ -1407,210 +909,6 @@ const onSelectSubtitleTrack = async (trackId) => {
   await nativePlayer.selectSubtitleTrack(trackId)
   await refreshNativeTracks()
 }
-
-const startPlayback = async (recoveryPosition = null) => {
-  if (isStartingPlayback.value) return
-  isStartingPlayback.value = true
-  const generation = nativeGeneration
-  const id = uuid.value
-
-  try {
-    // Keep the server's record of this device honest (codecs, containers, max resolution).
-    // Fire-and-forget on purpose: the play request below carries the same codecs as query
-    // parameters, so a slow or failing registration must never delay the film. It runs once
-    // per session and device.
-    registerDeviceCapabilities()
-
-    const options = { ...DEFAULT_TRANSCODE_OPTIONS }
-    if (confirmedQuality.value) options.confirmed_quality = confirmedQuality.value
-    const routeProfileId = stringRouteQuery('profile_id')
-    const routeDeviceGuid = stringRouteQuery('device_guid')
-    const routeMediaSourceId = stringRouteQuery('media_source_id')
-    const routeStartPosition = Number.isFinite(recoveryPosition)
-      ? recoveryPosition
-      : numericRouteQuery('t')
-    const routeAudioTrack = numericRouteQuery('audio_stream_index')
-    const routeSubtitleStreamIndex = numericRouteQuery('subtitle_stream_index')
-
-    if (routeProfileId) {
-      options.profile_id = routeProfileId
-    }
-    if (routeDeviceGuid) {
-      options.device_guid = routeDeviceGuid
-    }
-    if (routeMediaSourceId) {
-      options.media_source_id = routeMediaSourceId
-    }
-    if (routeStartPosition !== null && routeStartPosition >= 0) {
-      options.start_position = routeStartPosition
-    } else if (lastPosition.value > 0) {
-      options.start_position = lastPosition.value
-    }
-    requestedStartPosition.value = Number(options.start_position) || 0
-    await loadSavedTrackPreferences()
-    if (generation !== nativeGeneration || id !== uuid.value) return
-    if (routeAudioTrack !== null && routeAudioTrack >= 0) {
-      options.audio_track = routeAudioTrack
-      currentAudioTrackIndex.value = routeAudioTrack
-    } else if (savedTrackPreferences.value?.selected_audio_track_index != null) {
-      options.audio_track = savedTrackPreferences.value.selected_audio_track_index
-      currentAudioTrackIndex.value = savedTrackPreferences.value.selected_audio_track_index
-    }
-    if (routeSubtitleStreamIndex !== null && routeSubtitleStreamIndex >= 0) {
-      options.subtitle_stream_index = routeSubtitleStreamIndex
-    }
-
-    // Native playback: the video is decoded by a native player, never by a `<video>`
-    // element.
-    //
-    // Two shells reach it in two ways, and the adapter declares which one this is:
-    //  • `negotiation: 'shell'` (desktop) — the shell asks the play endpoint itself, so it
-    //    starts *before* the page does. Calling the play endpoint here as well would open a
-    //    second session for one playback.
-    //  • `negotiation: 'ui'` (Android) — Kotlin has no device identity, no token and no
-    //    server URL, so the page resolves the stream below and hands the URL over.
-    //
-    // It is deliberately *after* the download check below, so an item that is still
-    // downloading keeps showing the download screen and reaches this point again through
-    // the polling callback once it is available.
-    const native = getNativePlayer()
-    const wantsNative = usesNativePlayback({
-      isDesktop: isDesktopApp(),
-      isAndroid: isAndroidApp(),
-      contentType: contentType.value,
-    })
-    nativeSurfaceRequested.value = wantsNative && native?.negotiation === 'ui'
-
-    const offlineResponse =
-      !bypassDownload &&
-      (wantsNative || contentType.value === 'book' || prefersOfflinePlayback()) &&
-      (await tryOfflinePlayback(routeMediaSourceId).catch(() => null))
-    if (id !== uuid.value || generation !== nativeGeneration) return
-    if (showQualityWarning(offlineResponse?.quality_warning)) return
-    if (offlineResponse?.offlineKey) {
-      if (await openDownload(offlineResponse)) return
-      if (id !== uuid.value || localOnly()) return
-      bypassDownload = true
-    } else if (offlineResponse && contentType.value !== 'book') {
-      await setupStreamablePlayback(offlineResponse)
-      return
-    }
-
-    if (wantsNative && native?.negotiation === 'shell') {
-      await startNativePlayback(recoveryPosition, generation)
-      return
-    }
-
-    if (nativeSurfaceRequested.value) {
-      options.direct_file_seek = true
-      void loadServerQualities()
-      fallbackTried = false
-    }
-    negotiatedOptions = options
-    const playResponse = await startUnifiedPlayback(id, options)
-    if (id !== uuid.value || generation !== nativeGeneration) {
-      if (playResponse.session_id)
-        await stopStreaming(playResponse.session_id, playResponse.token, false)
-      return
-    }
-
-    if (playResponse.book_tracks?.length && playResponse.audio_only) {
-      const [{ useAudioPlayerStore }, history] = await Promise.all([
-        import('src/features/music/audioPlayer'),
-        getPositionHistory(id, 'book').catch(() => null),
-      ])
-      if (id !== uuid.value || generation !== nativeGeneration) return
-      const player = useAudioPlayerStore()
-      void player.playBook(id, playResponse, history, routeStartPosition, routeMediaSourceId)
-      goBack()
-      return
-    }
-
-    // Book files: open in BookReader directly
-    if (playResponse.book_only && playResponse.token) {
-      openBookFile(playResponse)
-      return
-    }
-
-    if (
-      playResponse.status === 'ready' ||
-      ['streamable', 'available'].includes(playResponse.availability)
-    ) {
-      await setupStreamablePlayback(playResponse)
-    } else {
-      await handlePlayAction(playResponse)
-    }
-  } catch (err) {
-    if (generation === nativeGeneration) handleStartPlaybackError(err)
-  } finally {
-    if (generation === nativeGeneration) {
-      playbackTimers.clear(playbackGuardTimer)
-      playbackGuardTimer = playbackTimers.schedule(() => {
-        if (generation === nativeGeneration) isStartingPlayback.value = false
-      }, 1000)
-    }
-  }
-}
-
-/**
- * Starts playback through the shell's own player.
- *
- * The shell asks the play endpoint, applies the profile's address pin and starts mpv, so
- * the page does not build a stream URL at all. Progress reporting still goes through
- * `useViewingProgress`, so both paths share one definition of "watched".
- */
-const restartNativePlayback = async () => {
-  // The stored position is ignored on purpose: the user asked to start over, and
-  // passing `0` is how the shell is told so.
-  if (playingDownload.value) return nativePlayer.seek(0)
-  if (nativeSurfaceRequested.value) {
-    if (negotiatedOptions) return restartNegotiatedStream(0)
-    return nativePlayer.seek(0)
-  }
-  await nativePlayer.restartAt(0)
-}
-
-const startNativePlayback = async (recoveryPosition, generation) => {
-  const override = Number.isFinite(recoveryPosition) ? recoveryPosition : numericRouteQuery('t')
-  try {
-    nativePlayer.state.value = { ...nativePlayer.state.value, error: null }
-    void loadServerQualities()
-    void loadPlaybackPreferences()
-    const requestedId = uuid.value
-    await nextReady(requestedId)
-    if (requestedId !== uuid.value || generation !== nativeGeneration) return null
-    const result = await nativePlayer.start(requestedId, override ?? null, {
-      confirmedQuality: confirmedQuality.value,
-      mediaSourceId: stringRouteQuery('media_source_id'),
-    })
-    if (requestedId !== uuid.value || generation !== nativeGeneration) return null
-    if (result?.play_action) {
-      await handlePlayAction(result.play_action)
-      return null
-    }
-    streamInfo.value = result?.stream_info || null
-    playbackMethod.value = result?.playback_method || null
-    status.value = 'native-streaming'
-    loading.value = false
-    lastPosition.value = 0
-    // The same reporter the web path uses; only the position source differs.
-    startProgressUpdates()
-    return result
-  } catch (error) {
-    if (generation !== nativeGeneration) return null
-    // No silent fallback to a `<video>` element: that would hide exactly the failures
-    // that matter (missing mpv, blocked address, refused stream) and would ship a
-    // playback path the plan excludes. The shell's message already says what to do.
-    status.value = 'error'
-    errorMessage.value = String(error?.message || error)
-    loading.value = false
-    return null
-  }
-}
-
-// Expose startPlayback as a store action so download-polling / bootstrap can
-// trigger it without threading a forward-reference closure through composables.
-videoPlayerStore.registerStartPlaybackHandler(startPlayback)
 
 // Poll for download status (handled by useDownloadPolling composable above)
 
@@ -1695,7 +993,8 @@ watch(
   },
 )
 watch(nativePlayer.state, (state, previous) => {
-  if (!usingNativePlayer.value || !state.loaded || switchingSurface || !partyStore.isInParty) return
+  if (!usingNativePlayer.value || !state.loaded || switchingSurface.value || !partyStore.isInParty)
+    return
   if (!partyStore.isHost && !partyStore.activeParty?.allow_control) return
   if (
     state.paused !== previous.paused ||
@@ -1734,14 +1033,51 @@ const {
   stopProgressUpdates,
 } = progress
 
-// After `useViewingProgress`, not before it: this line used to sit above the destructuring,
-// which puts `updateProgress` in its temporal dead zone and throws
-// `ReferenceError: Cannot access 'updateProgress' before initialization` inside `setup`.
-// The page then never mounted — the play button looked like it did nothing, with an empty
-// app log, and the same fault was visible in the web bundle as a minified TDZ error.
-// Nothing else about the order matters: the native player only calls the reporter during
-// playback, long after both exist.
+// The native callback is registered before the shared progress tracker.
 updateProgressRef.current = updateProgress
+
+const session = usePlaybackSession({
+  media: { uuid, route, contentType, contentInfo, contentTitle },
+  state: {
+    ...playbackRefs,
+    loading,
+    streamInfo,
+    playbackMethod,
+    markers,
+    playbackPrefs,
+    videoSources,
+    downloadKey,
+    playingDownload,
+    nativeSurfaceRequested,
+    usingNativePlayer,
+    switchingSurface,
+    videoJsPlayer,
+  },
+  authStore,
+  nativePlayer,
+  quality,
+  continuity,
+  preparation: playbackPreparation,
+  offline,
+  progress,
+  openBookFile,
+  onBack: () => goBack(),
+  onOfflineEpisode: () => {
+    if (!nextEpisodeData.value) void checkEpisodeNavigation()
+  },
+})
+const {
+  startPlayback,
+  restartNativePlayback,
+  releaseStartGuard,
+  loadSavedTrackPreferences,
+  invalidateSurface,
+  webSourceVersion,
+  recovery,
+  retryTransport,
+  isPositionBuffered,
+  swapStreamSource,
+} = session
 
 const remoteGame = ref(null)
 const { checkContent: checkServerContent } = usePlaybackBootstrap({
@@ -1769,25 +1105,6 @@ const { checkContent: checkServerContent } = usePlaybackBootstrap({
 })
 
 // Stream-source swap helpers (Tier-3 seek, audio-track switch, quality switch)
-const { isPositionBuffered, setupXhrAuth, swapStreamSource } = useStreamSwap({
-  videoJsPlayer,
-  playToken,
-  sessionId,
-  uuid,
-  transcodeStartPosition,
-  streamPosition,
-  currentAudioTrackIndex,
-  currentMediaSourceId,
-  playbackTargetOptions,
-  streamInfo,
-  playbackMethod,
-  directStreamUrl,
-  isSeeking,
-  onSwapError: () => {
-    status.value = 'error'
-    errorMessage.value = t('playPage.failedToStartPlayback')
-  },
-})
 
 // Player event handlers (mounted/ready/timeupdate/ended/pause)
 // Direct files have a play token but no HLS session. Keep the preview route
@@ -1810,7 +1127,6 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, trickplayMan
     contentType,
     uuid,
     partySync,
-    setupXhrAuth,
     onPlayerError: (error) => {
       if (isSeeking.value) return
       if (retryTransport(error, transcodeStartPosition.value + streamPosition.value, false)) return
@@ -1965,13 +1281,11 @@ const resetState = () => {
   lastPosition.value = 0
   resetPreparation()
   releaseOfflineSource()
-  savedTrackPreferences.value = null
   videoSources.value = []
   videoJsPlayer.value = null
   playerState.value = null
   videoElement.value = null
   invalidateSurface()
-  isStartingPlayback.value = false // Reset playback guard
   resetEpisodeNavigation()
   resetPlaylistNavigation()
 
@@ -2036,28 +1350,7 @@ async function checkContent() {
     // A cached title can still play when Wi-Fi is up but the server is down.
     if (!authStore.serverUnavailable || status.value !== 'error' || !offlineItem(uuid.value)) return
   }
-  nativeSurfaceRequested.value = isAndroidApp()
-  const item = offlineItem(uuid.value)
-  if (item) {
-    const info = await describeDownload(item)
-    const start = numericRouteQuery('t')
-    const resume =
-      start === null && item.type !== 'book'
-        ? await getPlaybackResume(item.guid, item.type, { localOnly: true })
-        : null
-    if (playerDisposed || uuid.value !== item.guid || offlineItem(item.guid)?.key !== item.key)
-      return
-    contentInfo.value = info
-    requestedStartPosition.value = Math.max(0, start ?? resume?.progress_seconds ?? 0)
-    const response = await tryOfflinePlayback().catch(() => null)
-    if (playerDisposed || uuid.value !== item.guid || offlineItem(item.guid)?.key !== item.key)
-      return
-    if (showQualityWarning(response?.quality_warning)) return
-    if (response && (await openDownload(response))) return
-  }
-  loading.value = false
-  status.value = 'error'
-  errorMessage.value = t('mediaDetail.emptyDownloads')
+  if (!playerDisposed) await session.startOffline()
 }
 
 // Lifecycle
@@ -2079,7 +1372,7 @@ onMounted(() => {
 // === Custom Player Controls Handlers ===
 
 // Stream-source swap helpers (isPositionBuffered, abortPendingHlsRequests,
-// setupXhrAuth, swapStreamSource) come from useStreamSwap composable above.
+// swapStreamSource) come from useStreamSwap composable above.
 
 // Handle seek request from custom controls
 // 3-tier seek strategy:
@@ -2110,16 +1403,12 @@ const {
   isPositionBuffered,
 })
 
-// Expose the 3-tier seek as a store action; remote-control, party sync
-// and skip-markers call videoPlayerStore.seek() instead of a forward-reference
-// closure over handleSeek.
-videoPlayerStore.registerSeekHandler((seconds) =>
-  usingNativePlayer.value ? nativePlayer.seek(seconds) : handleSeek(seconds),
-)
+const unregisterPlayer = videoPlayerStore.registerPlayer({
+  startPlayback,
+  seek: (seconds) => (usingNativePlayer.value ? nativePlayer.seek(seconds) : handleSeek(seconds)),
+})
 
-onUnmounted(() => {
-  playbackTimers.clearAll()
-
+onBeforeUnmount(() => {
   // Stop download polling — the composable's WS subscription would otherwise
   // survive unmount and resume playback against a torn-down page.
   resetPreparation()
@@ -2149,7 +1438,6 @@ onUnmounted(() => {
 
   // Final progress update - check if player and its element still exist
   invalidateSurface()
-  // videoJsPlayer may be disposed before onUnmounted is called
   if (videoJsPlayer.value && videoJsPlayer.value.el_ && duration.value > 0) {
     try {
       updateProgress(
@@ -2167,7 +1455,7 @@ onUnmounted(() => {
     }
   }
 
-  // Clear playback status when leaving the page
+  unregisterPlayer()
   wsStore.clearPlaybackStatus()
 })
 </script>

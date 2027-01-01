@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { computed, ref } from 'vue'
+import { computed, effectScope, ref } from 'vue'
 import { playbackMetadata, usePlaybackBootstrap } from 'src/features/playback/usePlaybackBootstrap'
 import { useMediaCastPlayback } from 'src/features/remote-control/useMediaCastPlayback'
 import { getMediaAvailability } from 'src/features/library/mediaService'
@@ -61,6 +61,36 @@ it('loads resume and track data in parallel and does not wait for favorites', as
   favorite.resolve()
   await playbackMetadata('b')
   expect(getMediaItem.mock.calls[1]).toEqual(['b', options])
+})
+
+it('ignores late cache and server responses after the player has closed', async () => {
+  const pending = Promise.withResolvers()
+  getMediaItem.mockReturnValueOnce(pending.promise)
+  const scope = effectScope()
+  const contentInfo = ref()
+  const startPlayback = vi.fn()
+  const { checkContent } = scope.run(() =>
+    usePlaybackBootstrap({
+      uuid: ref('film'),
+      contentType: ref('movie'),
+      contentInfo,
+      status: ref(),
+      loading: ref(),
+      errorMessage: ref(),
+      loadViewingHistory: vi.fn(),
+      checkEpisodeNavigation: vi.fn(),
+      checkPlaylistNavigation: vi.fn(),
+      loadFavoriteStatus: vi.fn(),
+      startPlayback,
+    }),
+  )
+  const request = checkContent()
+  scope.stop()
+  getMediaItem.mock.lastCall[1].onPreview({ title: 'Cached' })
+  pending.resolve({ title: 'Late' })
+  await request
+  expect(contentInfo.value).toBeUndefined()
+  expect(startPlayback).not.toHaveBeenCalled()
 })
 
 it.each(['episode', 'book'])(

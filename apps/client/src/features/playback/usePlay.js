@@ -6,6 +6,7 @@
  */
 
 import { api } from 'src/shared/api/client'
+import { logger } from 'src/shared/utils/logger'
 import { approvalParams, bindApproval } from './approval'
 import { connectionBudget } from './connectionBudget'
 import { getServerUrl } from 'src/platform/authStorage'
@@ -133,9 +134,9 @@ export async function seekPlayback(mediaId, position, currentSessionId = null, o
   return response.data
 }
 
-export async function getMediaStreams(contentId, sourceId) {
+export async function getMediaStreams(contentId, sourceId, signal) {
   const params = sourceId ? { media_source_id: sourceId } : undefined
-  return (await api.get(`/api/media/${contentId}/streams`, { timeout: 10000, params })).data
+  return (await api.get(`/api/media/${contentId}/streams`, { timeout: 10000, params, signal })).data
 }
 
 /**
@@ -235,6 +236,16 @@ export async function stopStreaming(sessionId, token, deleteLibraryFile = true) 
     _skipAuthRetry: true,
   })
   return response.data
+}
+
+// A superseded or unusable transcode must not mark the media as consumed.
+export async function releaseStreamSession(id, token) {
+  if (!id || !token) return
+  try {
+    await stopStreaming(id, token, false)
+  } catch {
+    logger.debug('Could not release unused streaming session')
+  }
 }
 
 /**
