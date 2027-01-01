@@ -169,8 +169,10 @@ export function useNativePlayback({
     { immediate: true },
   )
   const summary = shallowRef(null)
-  /** Unsubscribe returned by the adapter, or `null` while not subscribed. */
-  let unsubscribe = null
+  let subscription = null
+  let disposed = false
+  let operation = 0
+  const current = (id) => !disposed && id === operation
   let lastReported = 0
 
   /** How far the position must move before another report is worth sending. */
@@ -238,122 +240,143 @@ export function useNativePlayback({
     return player
   }
 
-  /** Subscribes to the shell's player events. */
+  // The bridge installs native listeners asynchronously. Share the pending
+  // installation, and detach callbacks immediately even if cleanup has to wait.
   async function subscribe() {
-    if (unsubscribe) return
+    if (disposed) return
+    if (subscription) {
+      await subscription.ready
+      return
+    }
     const player = getNativePlayer()
     if (!player) return
-    unsubscribe = await player.subscribe(apply)
+    const handle = {}
+    subscription = handle
+    try {
+      handle.ready = player.subscribe((event) => {
+        if (subscription === handle) apply(event)
+      })
+      await handle.ready
+    } catch (error) {
+      if (subscription === handle) subscription = null
+      throw error
+    }
   }
 
   async function unsubscribeEvents() {
-    const off = unsubscribe
-    unsubscribe = null
-    if (!off) return
+    operation++
+    const handle = subscription
+    subscription = null
+    if (!handle) return
     try {
-      await off()
+      const off = await handle.ready
+      await off?.()
     } catch (error) {
       logger.warn('Ereignis konnte nicht abgemeldet werden:', error)
     }
   }
 
-  /**
-   * Starts playback of one library item — the shell-negotiated path (desktop).
-   *
-   * On a shell whose `negotiation` is `'ui'` this throws: the caller has to resolve the
-   * stream first and call `open()`. See `negotiation` in `src/platform/nativePlayer.js`.
-   */
   let qualityHeight = null
   let selection = {}
   let restarting = false
   let stopping = null
-  async function acceptStart(result) {
-    summary.value = result
-    if (typeof result?.fullscreen === 'boolean') fullscreen.value = result.fullscreen
-    if (state.value.error) {
-      const error = new Error(state.value.error)
-      await stop()
-      throw error
+
+  async function release(plan) {
+    if (!releaseSession || !plan?.session_id || !plan.play_token) return
+    try {
+      await releaseSession(plan.session_id, plan.play_token)
+    } catch {
+      logger.warn('Transcoding-Sitzung konnte nicht freigegeben werden')
     }
-    state.value = reducePlayerEvent(state.value, 'player:started', result)
-    return result
+    if (summary.value === plan) summary.value = null
   }
 
-  async function start(
-    itemGuid,
-    startOverride = null,
-    { height = null, offlineKey, localOnly = false, mediaSourceId, confirmedQuality } = {},
-  ) {
-    // A previous episode may still occupy the last server transcode slot.
-    if (stopping) await stopping
-    qualityHeight = height
-    // Keep an explicit edition and its approval during a seek or resolution
-    // change. Each new playback starts with its own selection.
-    selection = {
-      ...(mediaSourceId && { mediaSourceId }),
-      ...(confirmedQuality && { confirmedQuality }),
-    }
-    await subscribe()
-    // A failed negotiation has no mpv time-pos yet. Keep the requested
-    // timestamp through all retries instead of reporting a return to zero.
+  // Stop, navigation and replacement invalidate the same operation. In particular
+  // a late acknowledgement must only release its own session, never stop the new one.
+  async function begin(id, itemGuid, startPosition, request) {
+    if (!current(id)) return
     state.value = {
       ...initialPlayerState(),
       active: true,
       itemGuid,
-      position: startOverride ?? 0,
-      startPosition: startOverride ?? 0,
+      position: startPosition ?? 0,
+      startPosition: startPosition ?? 0,
     }
     summary.value = null
     lastReported = 0
     try {
-      const result = offlineKey
-        ? await requirePlayer().offline(itemGuid, offlineKey, startOverride)
-        : await requirePlayer().start(itemGuid, startOverride, {
-            gameOverlay,
-            qualityHeight: height,
-            localOnly,
-            ...selection,
-          })
+      const result = await request()
+      if (!current(id)) {
+        await release(result)
+        return
+      }
       if (result?.play_action) {
         state.value = { ...state.value, active: false }
         return result
       }
-      return await acceptStart(result)
+      summary.value = result
+      if (typeof result?.fullscreen === 'boolean') fullscreen.value = result.fullscreen
+      if (state.value.error) {
+        const error = new Error(state.value.error)
+        await stopCurrent()
+        throw error
+      }
+      state.value = reducePlayerEvent(state.value, 'player:started', result)
+      return result
     } catch (error) {
-      // The message comes from the shell and already says what to do about it (the
-      // diagnosis is produced where the failure is known).
+      if (!current(id)) return
       state.value = { ...state.value, active: false, error: String(error?.message || error) }
       throw error
     }
   }
 
-  /**
-   * Plays a stream the page resolved itself — the UI-negotiated path (Android).
-   *
-   * `stream` is the plugin's own request shape (`PlaybackRequest.kt`): at minimum `url`
-   * and `mimeType`, optionally `startPosition`, `title`, `artworkUrl`, `itemGuid`,
-   * `subtitles` and `isLive`. Fields are passed through, not renamed, so there is one
-   * description of the contract instead of two.
-   */
+  async function startAt(
+    id,
+    itemGuid,
+    startOverride,
+    { height = null, offlineKey, localOnly = false, mediaSourceId, confirmedQuality },
+  ) {
+    // A previous episode may still occupy the last server transcode slot.
+    if (stopping) await stopping
+    if (!current(id)) return
+    await subscribe()
+    if (!current(id)) return
+    qualityHeight = height
+    selection = {
+      ...(mediaSourceId && { mediaSourceId }),
+      ...(confirmedQuality && { confirmedQuality }),
+    }
+    return begin(id, itemGuid, startOverride, () =>
+      offlineKey
+        ? requirePlayer().offline(itemGuid, offlineKey, startOverride)
+        : requirePlayer().start(itemGuid, startOverride, {
+            gameOverlay,
+            qualityHeight: height,
+            localOnly,
+            ...selection,
+          }),
+    )
+  }
+
+  function start(itemGuid, startOverride = null, options = {}) {
+    return startAt(++operation, itemGuid, startOverride, options)
+  }
+
+  // On Android the UI has already negotiated the stream.
   async function open(stream) {
-    state.value = {
-      ...initialPlayerState(),
-      active: true,
-      itemGuid: stream?.itemGuid ?? null,
-      startPosition: stream?.startPosition ?? 0,
-    }
-    summary.value = null
-    lastReported = 0
-    try {
-      const result = await requirePlayer().open(stream)
-      return await acceptStart(result)
-    } catch (error) {
-      state.value = { ...state.value, active: false, error: String(error?.message || error) }
-      throw error
-    }
+    const id = ++operation
+    if (stopping) await stopping
+    return begin(id, stream?.itemGuid ?? null, stream?.startPosition, () =>
+      requirePlayer().open(stream),
+    )
   }
 
   function stop() {
+    operation++
+    return stopCurrent()
+  }
+
+  function stopCurrent() {
     if (stopping) return stopping
     const plan = summary.value
     stopping = (async () => {
@@ -365,14 +388,7 @@ export function useNativePlayback({
         logger.warn('Wiedergabe konnte nicht beendet werden:', error)
         return null
       } finally {
-        if (releaseSession && plan?.session_id && plan.play_token) {
-          try {
-            await releaseSession(plan.session_id, plan.play_token)
-          } catch {
-            logger.warn('Transcoding-Sitzung konnte nicht freigegeben werden')
-          }
-          if (summary.value === plan) summary.value = null
-        }
+        await release(plan)
       }
     })().finally(() => {
       stopping = null
@@ -393,14 +409,17 @@ export function useNativePlayback({
   }
 
   async function restartAt(target, height = qualityHeight) {
-    if (restarting || !state.value.itemGuid) return
+    if (disposed || restarting || !state.value.itemGuid) return false
+    const id = ++operation
     restarting = true
     const { paused, itemGuid } = state.value
     try {
-      if (releaseSession && summary.value?.session_id) await stop()
+      if (releaseSession && summary.value?.session_id) await stopCurrent()
       // Reconnecting or seeking an existing stream is never an acquisition request.
-      await start(itemGuid, target, { ...selection, height, localOnly: true })
+      const result = await startAt(id, itemGuid, target, { ...selection, height, localOnly: true })
+      if (!current(id) || result?.play_action) return false
       if (paused) await setPaused(true)
+      return current(id)
     } finally {
       restarting = false
     }
@@ -471,7 +490,8 @@ export function useNativePlayback({
   }
 
   onScopeDispose(() => {
-    unsubscribeEvents()
+    disposed = true
+    void unsubscribeEvents()
   })
 
   return {
