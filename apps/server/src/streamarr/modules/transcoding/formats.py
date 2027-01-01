@@ -129,3 +129,38 @@ def capped_resolution(
             else ffmpeg_size(limit)
         )
     return ffmpeg_size(limit) if exceeds_resolution(width, height, limit) else None
+
+
+def video_hdr_info(probe: dict | None) -> tuple[bool, int | None]:
+    """Inspect the primary stream FFmpeg maps, including its Dolby Vision record."""
+    if not probe:
+        return False, None
+    videos = probe.get("video_streams") or [
+        stream
+        for stream in probe.get("streams") or []
+        if isinstance(stream, dict) and stream.get("codec_type") == "video"
+    ]
+    video = videos[0] if videos else probe
+    if not isinstance(video, dict):
+        return False, None
+    profile = None
+    for record in (video, *(video.get("side_data_list") or [])):
+        if not isinstance(record, dict):
+            continue
+        value = str(record.get("dv_profile"))
+        if (
+            value.isascii()
+            and value.isdigit()
+            and len(value) <= 3
+            and int(value) <= 127
+        ):
+            profile = int(value)
+            break
+    # Profile 5 has no HDR10-compatible base layer and may lack all colour
+    # tags. Other profiles can have an SDR-compatible base layer.
+    hdr = profile == 5 or video.get("color_transfer") in ("smpte2084", "arib-std-b67")
+    return hdr, profile
+
+
+def is_hdr_video(probe: dict | None) -> bool:
+    return video_hdr_info(probe)[0]

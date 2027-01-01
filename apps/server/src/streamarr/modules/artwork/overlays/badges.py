@@ -35,7 +35,11 @@ from streamarr.modules.music.services.tracks import AUDIO_EXTENSIONS
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.decision import parse_probe_data
 from streamarr.modules.settings.services.store import SettingsService
-from streamarr.modules.transcoding.formats import nominal_height, resolution_label
+from streamarr.modules.transcoding.formats import (
+    is_hdr_video,
+    nominal_height,
+    resolution_label,
+)
 
 
 def _members(roots, user, permissions):
@@ -183,11 +187,9 @@ async def _local_files(db, members, sources):
 
 
 def _hdr(raw):
-    from streamarr.modules.playback.services.session import _is_hdr_video
-
     probe = parse_probe_data(raw)
     try:
-        return _is_hdr_video(probe) or str((probe or {}).get("hdr_format")).upper() in {
+        return is_hdr_video(probe) or str((probe or {}).get("hdr_format")).upper() in {
             "HDR10",
             "HDR10+",
             "HLG",

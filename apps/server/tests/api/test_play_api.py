@@ -1926,3 +1926,64 @@ async def test_play_and_seek_report_the_dispatched_quality(
             capabilities = info["client_capabilities"]
             assert capabilities["max_resolution"] == params["client_max_resolution"]
             assert capabilities["max_bitrate"] == params.get("client_max_bitrate")
+
+
+@pytest.mark.parametrize(
+    ("profile", "transcoding", "status"),
+    [(5, True, 200), (5, False, 422), (8, True, 200), (None, True, 200)],
+)
+async def test_hevc_support_alone_does_not_make_dolby_vision_profile_5_playable(
+    client, db_session, user_headers, tmp_path, profile, transcoding, status,
+):
+    from streamarr.modules.playback.services import session
+
+    store = SettingsService(db_session)
+    await store.set("transcoding.enabled", transcoding)
+    await store.set("transcoding.max_resolution", "4k")
+    item = await _create_media_item(db_session)
+    path = tmp_path / "wide.mkv"
+    path.write_bytes(b"fixture")
+    probe = {
+        "video_streams": [{
+            "codec_name": "hevc", "width": 3832, "height": 1600,
+            "pix_fmt": "yuv420p10le",
+            "side_data_list": [{"dv_profile": profile}] if profile else [],
+        }],
+        "audio_streams": [{"codec_name": "aac"}],
+    }
+    file = await _create_media_file(
+        db_session, item.guid, width=3832, height=1600, codec="hevc",
+        file_path=str(path), probe_data=json.dumps(probe),
+    )
+    params = {"client_max_resolution": "4k", "media_source_id": str(file.guid)}
+    with (
+        patch.object(session, "start_transcode_container", new_callable=AsyncMock) as launch,
+        patch.object(session.PlaybackSessionService, "_start_playback_background_tasks"),
+        patch.object(session, "resolve_play_action", return_value=PlayAction(
+            status="ready", message="Ready", file=file, file_path=str(path), probe_data=probe,
+        )),
+    ):
+        result = await client.post(f"/api/play/{item.guid}", headers=user_headers, params=params | {
+            "supported_video_codecs": "hevc,h264", "supported_audio_codecs": "aac",
+            "supported_containers": "mkv", "direct_file_seek": True, "start_position": 30,
+        })
+        assert result.status_code == status, result.text
+        if status != 200 or profile != 5:
+            launch.assert_not_awaited()
+            if status == 200:
+                assert result.json()["direct_play"] is True
+            return
+        assert result.json()["playback_method"] == "transcode"
+        assert any("Dolby Vision" in r for r in result.json()["stream_info"]["transcoding_reasons"])
+        launch.assert_awaited_once()
+        launch_args = launch.await_args.kwargs
+        seek = await client.post(f"/api/play/{item.guid}/seek", headers=user_headers, params=params | {
+            "video_codec": "copy", "audio_codec": "copy", "position": 60,
+        })
+        assert seek.status_code == 200, seek.text
+        assert launch.await_count == 2
+        for args in (launch_args, launch.await_args.kwargs):
+            assert args["video_codec"] == "h264"
+            assert args["dolby_vision_profile"] == 5
+            assert args["hdr_source"] is True
+            assert args["resolution"] is None

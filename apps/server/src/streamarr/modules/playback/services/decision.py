@@ -23,6 +23,7 @@ from streamarr.modules.transcoding.formats import (
     ffmpeg_size,
     resolution_name,
     validate_codecs,
+    video_hdr_info,
 )
 from streamarr.modules.transcoding.formats import (
     video_name as _video_name,
@@ -376,7 +377,12 @@ def negotiate_codecs(
         requested_video_codec, requested_resolution,
     )
 
-    if effective_resolution:
+    needs_mapping = source_info.get("requires_dovi_mapping")
+    if needs_mapping and effective_video_codec == "copy":
+        # The Coordinator must decode the base layer and apply the RPU before encoding.
+        supported = _video_codec_names(supported_video_codecs or "")
+        effective_video_codec = "h265" if "h265" in supported and "h264" not in supported else "h264"
+    if effective_resolution or needs_mapping:
         validate_codecs(transcoding_settings or {}, effective_video_codec, None)
 
     logger.info(
@@ -455,6 +461,11 @@ def extract_source_info(probe_data: dict | None, file=None) -> dict:
         if video.get("hdr_format"):
             info["bit_depth"] = 10
 
+    # An HEVC decoder alone displays the IPT-PQ base layer with wrong colours.
+    # No current client advertises end-to-end Dolby Vision profile 5 rendering.
+    if video_hdr_info(probe_data)[1] == 5:
+        info["requires_dovi_mapping"] = True
+
     for dimension in ("width", "height"):
         info[dimension] = video.get(dimension) or info[dimension]
 
@@ -469,6 +480,8 @@ def _video_reasons(source: dict, codec: str | None, resolution: str | None, supp
     if codec in (None, "copy"):
         return []
     reasons = []
+    if source.get("requires_dovi_mapping"):
+        reasons.append("Dolby Vision profile 5 → SDR")
     original = source["video_codec"]
     if original and supported and _video_name(original) not in _video_codec_names(supported):
         reasons.append(f"Client does not support {original}")
@@ -825,6 +838,9 @@ def _direct_play_constraints(context, source_info, media_file, requires_lossy_en
         context.supported_video_codecs,
         context.supported_audio_codecs,
     )
+    if source_info.get("requires_dovi_mapping"):
+        direct_reasons.append("Dolby Vision profile 5 requires tone mapping")
+        direct_stream_reasons.append("Dolby Vision profile 5 requires tone mapping")
     if not codec_compatible:
         direct_reasons.append("client codec support does not match source")
         direct_stream_reasons.append("client codec support does not match source")
@@ -994,7 +1010,8 @@ class PlaybackDecisionService:
         ) = _direct_play_constraints(context, source_info, media_file, audio_quality_result.requires_lossy_encode)
 
         copy_allowed = (
-            codec_compatible and not above_limit and not client_bitrate_exceeded
+            codec_compatible and not source_info.get("requires_dovi_mapping")
+            and not above_limit and not client_bitrate_exceeded
             and not audio_quality_result.requires_lossy_encode
         )
         file_eligible = direct_file_eligible(context, media_file, client_bitrate_exceeded, start_position)
@@ -1058,7 +1075,7 @@ class PlaybackDecisionService:
             and (should_transcode or not can_direct_play)
         )
 
-        can_direct_file_play = not should_transcode and file_eligible
+        can_direct_file_play = not should_transcode and file_eligible and codec_result is not None
 
         if codec_result is not None:
             stream_info = build_stream_info(

@@ -62,6 +62,7 @@ from streamarr.modules.transcoding.formats import (
     capped_resolution,
     output_dimensions,
     validate_codecs,
+    video_hdr_info,
 )
 from streamarr.modules.transcoding.services.transcoding_session import (
     get_transcoding_session_service,
@@ -355,41 +356,6 @@ async def _enforce_playback_rate_limit(current_user, permissions) -> None:
             status_code=429,
             detail="Playback rate limit reached. Please wait.",
         )
-
-
-def _video_hdr_info(probe: dict | None) -> tuple[bool, int | None]:
-    """Inspect the primary stream FFmpeg maps, including its Dolby Vision record."""
-    if not probe:
-        return False, None
-    videos = probe.get("video_streams") or [
-        stream
-        for stream in probe.get("streams") or []
-        if isinstance(stream, dict) and stream.get("codec_type") == "video"
-    ]
-    video = videos[0] if videos else probe
-    if not isinstance(video, dict):
-        return False, None
-    profile = None
-    for record in (video, *(video.get("side_data_list") or [])):
-        if not isinstance(record, dict):
-            continue
-        value = str(record.get("dv_profile"))
-        if (
-            value.isascii()
-            and value.isdigit()
-            and len(value) <= 3
-            and int(value) <= 127
-        ):
-            profile = int(value)
-            break
-    # Profile 5 has no HDR10-compatible base layer and may lack all colour
-    # tags. Other profiles can have an SDR-compatible base layer.
-    hdr = profile == 5 or video.get("color_transfer") in ("smpte2084", "arib-std-b67")
-    return hdr, profile
-
-
-def _is_hdr_video(probe: dict | None) -> bool:
-    return _video_hdr_info(probe)[0]
 
 
 def schedule_video_preparation(
@@ -1115,7 +1081,7 @@ class PlaybackSessionService:
             info = extract_source_info(probe, file)
             source_size = output_dimensions(f"{info['width']}x{info['height']}")
         hdr_source, dolby_vision_profile = (
-            _video_hdr_info(probe) if not audio_only else (False, None)
+            video_hdr_info(probe) if not audio_only else (False, None)
         )
         try:
             await start_transcode_container(
@@ -1259,9 +1225,11 @@ class PlaybackSessionService:
         request: SeekMediaRequest,
         context: PlaybackContext,
     ) -> tuple[SeekMediaRequest, int | None]:
+        source_info = extract_source_info(parse_probe_data(file.probe_data), file)
+        if request.video_codec == "copy" and source_info.get("requires_dovi_mapping"):
+            request = replace(request, video_codec="h264")
         if permissions is None:
             return request, None
-        source_info = extract_source_info(parse_probe_data(file.probe_data), file)
         quality_result = apply_quality_restrictions(
             max_video_quality=permissions.max_video_quality,
             client_max_resolution=context.client_context.client_max_resolution,
