@@ -774,6 +774,10 @@ async def test_denial_requires_admin_and_retries_original_job_once(
     from tests.downloads.test_fast_recovery import timed_out
 
     _service, peer, job, target, link = await timed_out(db_session, monkeypatch)
+    # A resubmitted job can be absent from the first live snapshot and have
+    # no terminal result yet. Model both reads with the downloader's wire types.
+    peer.get_downloads.return_value = []
+    peer.get_job_results.return_value = {}
     monkeypatch.setattr(
         DownloaderService,
         "get_client",
@@ -802,6 +806,7 @@ async def test_denial_requires_admin_and_retries_original_job_once(
         link.link, job_id=str(job.guid), priority=9
     )
     assert not await button()
+    peer.get_job_results.assert_awaited_once_with([str(job.guid)])
     await db_session.refresh(job)
     assert job.status == "queued" and job.error_reason is None
     assert await db_session.scalar(select(func.count()).select_from(Download)) == 1
