@@ -8,7 +8,7 @@ publish = false
 large-udp-buffer = ["dep:socket2"]
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["json"] }
+axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 base64 = "0.22.1"
 ring = "0.17.14"
 tokio = { version = "1.54.2", features = ["sync", "time", "net", "io-util", "macros", "rt"] }

@@ -143,6 +143,7 @@ mod tests {
             ("GET", "/api/health", StatusCode::OK),
             ("GET", "/api/jobs", StatusCode::UNAUTHORIZED),
             ("GET", "/api/status", StatusCode::UNAUTHORIZED),
+            ("GET", "/api/status/jobs", StatusCode::UNAUTHORIZED),
             ("GET", "/api/control", StatusCode::UNAUTHORIZED),
             ("POST", "/api/control/pause", StatusCode::UNAUTHORIZED),
             ("POST", "/api/control/resume", StatusCode::UNAUTHORIZED),

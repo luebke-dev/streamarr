@@ -8,13 +8,14 @@ use crate::{
     vpn::{Resources, Status},
 };
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
+use uuid::Uuid;
 
 #[derive(Default, Debug, Serialize, PartialEq, Eq)]
 struct Counts {
@@ -89,6 +90,7 @@ impl DownloadControl {
 
 pub(crate) fn routes<R: Resources>(service: Arc<Downloader<R>>) -> Router {
     let router = Router::new()
+        .route("/api/status/jobs", get(job_results))
         .route("/api/control", get(current))
         .route("/api/control/pause", post(|State(ctl)| change(ctl, true)))
         .route("/api/control/resume", post(|State(ctl)| change(ctl, false)))
@@ -118,6 +120,44 @@ async fn overview<R: Resources>(
         connections: lease.resources.connections(),
         wireguard: service.network.describe(&lease),
     }))
+}
+
+#[derive(Deserialize)]
+struct Lookup {
+    ids: String,
+}
+
+// Include only final outcomes for the requested IDs. Nothing here changes
+// transfer state or exposes release names, error messages or download URLs.
+async fn job_results(
+    State(control): State<Arc<DownloadControl>>,
+    Query(lookup): Query<Lookup>,
+) -> Result<Json<HashMap<String, String>>, StatusCode> {
+    let ids = lookup.ids.split(',');
+    if ids.clone().take(129).count() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let ids = ids
+        .map(Uuid::parse_str)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    tokio::task::spawn_blocking(move || {
+        let db = database::lock(&control.db)?;
+        let mut query = db.prepare_cached(
+            "SELECT id, CASE WHEN status = 'failed' AND instr(error, 'segment(s) missing') > 0
+                             THEN 'missing_segments' ELSE status END
+             FROM jobs WHERE id IN (SELECT value FROM json_each(?1))
+             AND status IN ('completed','failed','cancelled')",
+        )?;
+        let rows = query.query_map([serde_json::json!(ids).to_string()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<HashMap<String, String>>>()
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map(Json)
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 async fn current(State(control): State<Arc<DownloadControl>>) -> Json<Control> {
@@ -159,7 +199,55 @@ async fn rate(
 mod tests {
     use super::*;
     use std::{path::Path, sync::Mutex};
-    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn job_results_are_bounded_and_only_report_requested_terminal_jobs() {
+        let db = database::open(Path::new(":memory:")).unwrap();
+        db.execute_batch("CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, error TEXT);")
+            .unwrap();
+        let mut ids = Vec::new();
+        for status in [
+            "completed",
+            "failed",
+            "cancelled",
+            "paused",
+            "failed",
+            "completed",
+        ] {
+            let id = Uuid::new_v4().to_string();
+            let error = if ids.len() == 1 {
+                "2 segment(s) missing, private detail"
+            } else {
+                "private detail"
+            };
+            db.execute("INSERT INTO jobs VALUES (?1,?2,?3)", [&id, status, error])
+                .unwrap();
+            ids.push(id);
+        }
+        let control = Arc::new(
+            DownloadControl::open(
+                Arc::new(Mutex::new(db)),
+                crate::control::RatePolicy::Torrent,
+            )
+            .unwrap(),
+        );
+        let read = |ids| job_results(State(control.clone()), Query(Lookup { ids }));
+        let mut requested = ids[..5].to_vec();
+        requested.push(Uuid::new_v4().to_string());
+        let Json(found) = read(requested.join(",")).await.unwrap();
+        assert_eq!(found.len(), 4);
+        assert_eq!(found[&ids[0]], "completed");
+        assert_eq!(found[&ids[1]], "missing_segments");
+        assert_eq!(found[&ids[2]], "cancelled");
+        assert_eq!(found[&ids[4]], "failed");
+        for bad in [
+            "".into(),
+            "wrong".into(),
+            vec![ids[0].clone(); 129].join(","),
+        ] {
+            assert_eq!(read(bad).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        }
+    }
 
     #[test]
     fn history_and_active_counts_respect_global_and_individual_pause() {

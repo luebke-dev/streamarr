@@ -122,6 +122,7 @@ Example fields from a `201 Created` response
 
 - `GET /api/jobs` lists jobs.
 - `GET /api/jobs/{id}` returns the current status.
+- `GET /api/status/jobs?ids=…` returns final transfer outcomes for up to 128 comma-separated job UUIDs. The server signs this request and checks the import separately.
 - `POST /api/jobs/{id}/promote` raises a queued or running job to immediate playback. Add `?priority=prefetch` for the next episode. Promotion never lowers priority or resumes a paused job.
 - `DELETE /api/jobs/{id}` cancels the job.
 
