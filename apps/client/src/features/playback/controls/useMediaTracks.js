@@ -1,6 +1,6 @@
 import { browserQuality } from './browserQuality'
 import { getMediaStreams } from 'src/features/playback/usePlay'
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { api } from 'src/shared/api/client'
 import { logger } from 'src/shared/utils/logger'
@@ -8,31 +8,9 @@ import { useTimeoutRegistry } from 'src/shared/composables/useTimeoutRegistry'
 import { useVideoPlayerStore } from 'src/features/playback/videoPlayer'
 
 const TRACKS_RETRY_DELAY_MS = 2000
-const TRACKS_RETRY_FALLBACK_MS = 1000
 
-/**
- * Loads audio/subtitle/quality tracks from the unified media streams API and
- * exposes the selection logic for the player UI.
- *
- * The composable owns its own state + lifecycle:
- *   - On mount: load tracks immediately for the current contentId, retry once
- *     after TRACKS_RETRY_DELAY_MS if no tracks turn up.
- *   - Watches the supplied `player` getter so we can reload after the player
- *     instance changes. Video.js rendition indices are unrelated to API choices.
- *   - Watches the `contentId` getter so a late-arriving id triggers a load.
- *
- * Audio-track and quality-level selections that need to be handled by the
- * page (retranscode / file switch) are delegated via the callback options
- * instead of emitting events directly so the consumer keeps full control.
- *
- * @param {Object} options
- * @param {() => (number|string|null)} options.getContentId
- * @param {() => (string|null)} options.getContentType
- * @param {() => any} options.getPlayer - Returns the Video.js player instance.
- * @param {() => Object | null} options.getStreamInfo - Confirmed playback output.
- * @param {(streamIndex: number) => void} options.onChangeAudioTrack
- * @param {(level: Object) => void} options.onSelectQuality
- */
+// PlayPage has already loaded the user's track preferences before negotiation.
+// The controls only fetch the streams for the file actually selected.
 export function useMediaTracks({
   getContentId,
   getContentType,
@@ -63,10 +41,8 @@ export function useMediaTracks({
   })
   const remoteSubtitleTracks = new Map()
   const trackTimers = useTimeoutRegistry()
-  let savedTrackPreferences = null
-  let loadedTracksContentId = null
-  let loadedSourceId = null
-  let listenerPlayer = null
+  let captionRequest
+  let pendingSubtitle
 
   const subtitleLabel = (stream, fallback) => {
     const flags = []
@@ -85,6 +61,7 @@ export function useMediaTracks({
   const persistTrackPreferences = async (payload) => {
     const contentId = getContentId()
     if (!contentId) return
+    videoPlayerStore.trackPreferences = { ...videoPlayerStore.trackPreferences, ...payload }
     try {
       await api.put(`/api/media/${contentId}/user-data`, payload)
     } catch (error) {
@@ -92,40 +69,15 @@ export function useMediaTracks({
     }
   }
 
-  const loadSavedTrackPreferences = async (contentId) => {
-    try {
-      const response = await api.get(`/api/media/${contentId}/user-data`)
-      savedTrackPreferences = response.data || {}
-      return savedTrackPreferences
-    } catch (error) {
-      logger.debug('[useMediaTracks] Failed to load track preferences:', error)
-      savedTrackPreferences = {}
-      return savedTrackPreferences
-    }
-  }
-
-  const releaseManagedSubtitleTracks = () => {
+  function resetSubtitles() {
+    captionRequest?.abort()
+    captionRequest = pendingSubtitle = null
     for (const value of remoteSubtitleTracks.values()) {
       if (value.blobUrl) {
         URL.revokeObjectURL(value.blobUrl)
       }
     }
     remoteSubtitleTracks.clear()
-  }
-
-  const resetTrackStateForContent = (contentId) => {
-    if (
-      loadedTracksContentId === contentId &&
-      loadedSourceId === videoPlayerStore.currentMediaSourceId
-    )
-      return
-    loadedSourceId = videoPlayerStore.currentMediaSourceId
-    releaseManagedSubtitleTracks()
-    audioTracks.value = []
-    subtitleTracks.value = []
-    options.value = []
-    currentSubtitle.value = null
-    loadedTracksContentId = contentId
   }
 
   const preferredIndex = (items, preferences, kind) => {
@@ -155,87 +107,59 @@ export function useMediaTracks({
     return null
   }
 
-  const loadTracksFromAPI = async (contentId) => {
-    const sourceId = videoPlayerStore.currentMediaSourceId
-    resetTrackStateForContent(contentId)
-    try {
-      const data = await getMediaStreams(contentId, sourceId)
-      const preferences = await loadSavedTrackPreferences(contentId)
-      if (contentId !== getContentId() || sourceId !== videoPlayerStore.currentMediaSourceId) return
+  function applyTracks(data) {
+    const preferences = videoPlayerStore.trackPreferences
+    audioTracks.value = (data.audio_streams || []).map((stream, index) => ({
+      label: stream.title || stream.language || `Audio ${index + 1}`,
+      language: stream.language,
+      index: stream.index !== undefined ? stream.index : index,
+      streamIndex: stream.stream_index !== undefined ? stream.stream_index : index,
+      channels: stream.channels,
+      codec: stream.codec_name,
+    }))
+    if (videoPlayerStore.currentAudioStreamIndex == null) {
+      const index = preferredIndex(audioTracks.value, preferences, 'audio')
+      const chosen = audioTracks.value[index] ?? audioTracks.value[0]
+      videoPlayerStore.currentAudioStreamIndex = chosen?.streamIndex ?? null
+    }
+    subtitleTracks.value = (data.subtitle_streams || []).map((stream, index) => ({
+      label: subtitleLabel(stream, `Subtitle ${index + 1}`),
+      language: stream.language,
+      id: stream.id,
+      index: stream.index !== undefined ? stream.index : index,
+      streamIndex: stream.stream_index,
+      codec: stream.codec_name,
+      format: stream.format || stream.codec_name,
+      forced: stream.forced,
+      default: stream.default,
+      source: stream.source || 'embedded',
+      url: stream.url,
+      contentUrl: stream.content_url,
+    }))
+    options.value = data.quality_options || []
+    const selected = preferredIndex(subtitleTracks.value, preferences, 'subtitle')
+    const index =
+      selected != null && selected >= 0
+        ? selected
+        : subtitleTracks.value.findIndex((track) => track.default)
+    if (index >= 0) selectSubtitle(index, { persist: false })
+  }
 
-      logger.debug('[useMediaTracks] API response:', data)
-      logger.debug('[useMediaTracks] Quality options from API:', data.quality_options)
-
-      // Map audio streams from API
-      if (data.audio_streams && data.audio_streams.length > 0) {
-        audioTracks.value = data.audio_streams.map((stream, index) => ({
-          label: stream.title || stream.language || `Audio ${index + 1}`,
-          language: stream.language,
-          index: stream.index !== undefined ? stream.index : index,
-          streamIndex: stream.stream_index !== undefined ? stream.stream_index : index,
-          channels: stream.channels,
-          codec: stream.codec_name,
-        }))
-        logger.debug(
-          '[useMediaTracks] Loaded audio tracks from API:',
-          audioTracks.value.length,
-          'tracks',
-        )
-        // Seed the store's audio-track selection from saved preferences only
-        // when the backend has not already chosen one (e.g. via the play
-        // response). currentAudioTrack (the list index) derives from this.
-        if (videoPlayerStore.currentAudioStreamIndex == null) {
-          const savedIndex = preferredIndex(audioTracks.value, preferences, 'audio')
-          const chosen = savedIndex != null && savedIndex >= 0 ? savedIndex : 0
-          videoPlayerStore.currentAudioStreamIndex = audioTracks.value[chosen]?.streamIndex ?? null
-        }
-      } else {
-        logger.warn('[useMediaTracks] No audio streams in API response')
-      }
-
-      // Map subtitle streams from API
-      if (data.subtitle_streams && data.subtitle_streams.length > 0) {
-        subtitleTracks.value = data.subtitle_streams.map((stream, index) => ({
-          label: subtitleLabel(stream, `Subtitle ${index + 1}`),
-          language: stream.language,
-          id: stream.id,
-          index: stream.index !== undefined ? stream.index : index,
-          streamIndex: stream.stream_index,
-          codec: stream.codec_name,
-          format: stream.format || stream.codec_name,
-          forced: stream.forced,
-          default: stream.default,
-          source: stream.source || 'embedded',
-          url: stream.url,
-          contentUrl: stream.content_url,
-        }))
-        logger.debug(
-          '[useMediaTracks] Loaded subtitle tracks from API:',
-          subtitleTracks.value.length,
-          'tracks',
-        )
-        const savedSubtitleIndex = preferredIndex(subtitleTracks.value, preferences, 'subtitle')
-        if (savedSubtitleIndex != null && savedSubtitleIndex >= 0) {
-          selectSubtitle(savedSubtitleIndex, { persist: false })
-        } else {
-          const defaultIndex = subtitleTracks.value.findIndex((subtitle) => subtitle.default)
-          if (defaultIndex >= 0) {
-            selectSubtitle(defaultIndex, { persist: false })
-          }
-        }
-      } else {
-        logger.debug('[useMediaTracks] No subtitle streams in API response')
-      }
-
-      options.value = data.quality_options || []
-    } catch (error) {
-      logger.error('[useMediaTracks] Error loading tracks from API:', error.message)
-      if (error.response) {
-        logger.error(
-          '[useMediaTracks] API error response:',
-          error.response.status,
-          error.response.data,
-        )
+  async function loadTracks(contentId, sourceId, signal) {
+    // Retry an empty response once, after it has arrived. A slow response
+    // must not start more requests while the first one is in flight.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt && !(await trackTimers.delay(TRACKS_RETRY_DELAY_MS))) return
+      if (signal.aborted) return
+      try {
+        const data = await getMediaStreams(contentId, sourceId, signal)
+        if (signal.aborted) return
+        applyTracks(data)
+        if (audioTracks.value.length || subtitleTracks.value.length) return
+      } catch (error) {
+        if (signal.aborted) return
+        logger.debug('Could not load media tracks', error)
+        if ([401, 403].includes(error.response?.status)) return
       }
     }
   }
@@ -244,26 +168,32 @@ export function useMediaTracks({
     const textTracks = player?.textTracks?.()
     if (!textTracks) return
     for (let i = 0; i < textTracks.length; i++) {
-      textTracks[i].mode = 'disabled'
+      const track = textTracks[i]
+      if (track.kind === 'subtitles' || track.kind === 'captions') track.mode = 'disabled'
     }
   }
 
-  const loadManagedSubtitleTrack = async (player, subtitle) => {
+  const loadManagedSubtitleTrack = async (player, subtitle, signal) => {
     const cacheKey = subtitle.id || subtitle.url || subtitle.contentUrl
-    if (remoteSubtitleTracks.has(cacheKey)) {
-      return remoteSubtitleTracks.get(cacheKey).track
-    }
+    const cached = remoteSubtitleTracks.get(cacheKey)
+    if (cached?.track) return cached.track
 
-    let src = subtitle.url
-    let blobUrl = null
-    if (subtitle.contentUrl) {
-      const response = await api.get(subtitle.contentUrl, { responseType: 'text' })
+    let blobUrl = cached?.blobUrl
+    if (!blobUrl && subtitle.contentUrl) {
+      const response = await api.get(subtitle.contentUrl, { responseType: 'text', signal })
+      if (signal.aborted || player !== getPlayer()) return null
       const format = (subtitle.format || subtitle.codec || '').toLowerCase()
       const text = format === 'vtt' || format === 'webvtt' ? response.data : srtToVtt(response.data)
       blobUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }))
-      src = blobUrl
     }
+    const src = blobUrl || subtitle.url
     if (!src) return null
+    // A fast local request may finish before the source is attached. Video.js
+    // drops tracks created before loadstart. Keep the converted file for later.
+    if (player.readyState?.() === 0) {
+      remoteSubtitleTracks.set(cacheKey, { blobUrl })
+      return null
+    }
 
     const remote = player.addRemoteTextTrack(
       {
@@ -280,74 +210,57 @@ export function useMediaTracks({
     return track
   }
 
-  // Select subtitle track
-  const selectSubtitle = (index, { persist = true } = {}) => {
-    const player = getPlayer()
-    if (!player) return
+  function embeddedTrack(player, subtitle) {
+    const tracks = Array.from(player.textTracks() || []).filter(
+      (track) => track.kind === 'subtitles' || track.kind === 'captions',
+    )
+    return (
+      tracks.find((track) => subtitle.label && track.label === subtitle.label) ||
+      tracks.find((track) => subtitle.language && track.language === subtitle.language) ||
+      tracks[subtitle.index]
+    )
+  }
 
-    const applySelection = async () => {
+  async function selectSubtitle(index, { persist = true } = {}) {
+    captionRequest?.abort()
+    pendingSubtitle = null
+    const player = getPlayer()
+    if (!player) {
+      currentSubtitle.value = index
+      return
+    }
+    const subtitle = index == null ? null : subtitleTracks.value[index]
+    const managed =
+      subtitle && (subtitle.source !== 'embedded' || subtitle.contentUrl || subtitle.url)
+    const request = new AbortController()
+    captionRequest = request
+    try {
       disableTextTracks(player)
-      if (index !== null && subtitleTracks.value[index]) {
-        const subtitle = subtitleTracks.value[index]
-        if (subtitle.source !== 'embedded' || subtitle.contentUrl || subtitle.url) {
-          const track = await loadManagedSubtitleTrack(player, subtitle)
-          if (track) {
-            track.mode = 'showing'
-            currentSubtitle.value = index
-            if (persist) {
-              await persistTrackPreferences({
-                selected_subtitle_track_index: null,
-                selected_subtitle_track_id: subtitle.id || null,
-                selected_subtitle_language: subtitle.language || null,
-              })
-            }
-            logger.debug('Managed subtitle track enabled:', subtitle.label)
-          }
+      if (subtitle) {
+        const track = managed
+          ? await loadManagedSubtitleTrack(player, subtitle, request.signal)
+          : embeddedTrack(player, subtitle)
+        if (request.signal.aborted || player !== getPlayer()) return
+        if (!track) {
+          pendingSubtitle = { index, persist }
           return
         }
-
-        const textTracks = player.textTracks()
-        const embeddedTracks = []
-        for (let i = 0; i < (textTracks?.length || 0); i++) {
-          if (textTracks[i].kind === 'subtitles' || textTracks[i].kind === 'captions') {
-            embeddedTracks.push(textTracks[i])
-          }
-        }
-        const embeddedTrack =
-          embeddedTracks.find((track) => subtitle.label && track.label === subtitle.label) ||
-          embeddedTracks.find(
-            (track) => subtitle.language && track.language === subtitle.language,
-          ) ||
-          embeddedTracks[subtitle.index]
-        if (embeddedTrack) {
-          embeddedTrack.mode = 'showing'
-          currentSubtitle.value = index
-          if (persist) {
-            await persistTrackPreferences({
-              selected_subtitle_track_index: subtitle.streamIndex ?? subtitle.index,
-              selected_subtitle_track_id: subtitle.id || null,
-              selected_subtitle_language: subtitle.language || null,
-            })
-          }
-          logger.debug('Subtitle track enabled:', subtitle.label)
-        }
-      } else {
-        currentSubtitle.value = null
-        if (persist) {
-          await persistTrackPreferences({
-            selected_subtitle_track_index: null,
-            selected_subtitle_track_id: null,
-            selected_subtitle_language: null,
-          })
-        }
-        logger.debug('Subtitles disabled')
+        track.mode = 'showing'
       }
-    }
-
-    try {
-      applySelection().catch((e) => logger.error('Error selecting subtitle:', e))
-    } catch (e) {
-      logger.error('Error selecting subtitle:', e)
+      currentSubtitle.value = subtitle ? index : null
+      captionRequest = null
+      if (persist)
+        await persistTrackPreferences({
+          selected_subtitle_track_index: managed
+            ? null
+            : (subtitle?.streamIndex ?? subtitle?.index ?? null),
+          selected_subtitle_track_id: subtitle?.id || null,
+          selected_subtitle_language: subtitle?.language || null,
+        })
+    } catch (error) {
+      if (!request.signal.aborted) logger.error('Error selecting subtitle:', error)
+    } finally {
+      if (captionRequest === request) captionRequest = null
     }
   }
 
@@ -385,99 +298,48 @@ export function useMediaTracks({
     if (level.source === 'transcode' || level.file_guid) onSelectQuality(level)
   }
 
-  const onPlayerSourceChange = () => {
-    if (remoteSubtitleTracks.size === 0) return
-    releaseManagedSubtitleTracks()
-    if (currentSubtitle.value !== null) {
-      selectSubtitle(currentSubtitle.value, { persist: false })
-    }
-  }
-
-  const detachPlayerListeners = () => {
-    if (!listenerPlayer) return
-    try {
-      listenerPlayer.off('loadstart', onPlayerSourceChange)
-    } catch (e) {
-      logger.debug('[useMediaTracks] Could not detach player listeners:', e)
-    }
-    listenerPlayer = null
-  }
-
-  onMounted(() => {
-    const contentId = getContentId()
-    const contentType = getContentType()
-    if (contentId && contentType) {
-      logger.debug('[useMediaTracks] Loading tracks from API for:', contentId, contentType)
-      // Try immediately
-      loadTracksFromAPI(contentId)
-      // Try again after delay if no tracks found
-      trackTimers.schedule(() => {
-        if (audioTracks.value.length === 0 && subtitleTracks.value.length === 0) {
-          logger.debug('[useMediaTracks] No tracks found yet, trying API again...')
-          loadTracksFromAPI(contentId)
-        }
-      }, TRACKS_RETRY_DELAY_MS)
-    } else {
-      logger.warn('[useMediaTracks] No contentId or contentType provided, got:', {
-        contentId,
-        contentType,
-      })
-    }
-  })
-
-  onUnmounted(() => {
-    detachPlayerListeners()
-    releaseManagedSubtitleTracks()
-  })
-
-  // Watch for player changes and reload tracks
   watch(
-    () => getPlayer(),
-    (newPlayer) => {
-      if (!newPlayer) {
-        detachPlayerListeners()
-        return
-      }
-      logger.debug('[useMediaTracks] Player instance changed')
-
-      const contentId = getContentId()
-      const contentType = getContentType()
-      // Reload tracks from API when player changes
-      if (
-        contentId &&
-        contentType &&
-        (audioTracks.value.length === 0 || loadedTracksContentId !== contentId)
-      ) {
-        logger.debug('[useMediaTracks] Player ready, reloading tracks from API')
-        trackTimers.schedule(() => {
-          loadTracksFromAPI(contentId)
-        }, TRACKS_RETRY_FALLBACK_MS)
-      }
-
-      detachPlayerListeners()
-      listenerPlayer = newPlayer
-      newPlayer.on('loadstart', onPlayerSourceChange)
+    [getContentId, () => videoPlayerStore.currentMediaSourceId],
+    ([contentId, sourceId], _, onCleanup) => {
+      if (!contentId || !getContentType()) return
+      audioTracks.value = []
+      subtitleTracks.value = []
+      options.value = []
+      currentSubtitle.value = null
+      const request = new AbortController()
+      onCleanup(() => {
+        request.abort()
+        trackTimers.clearAll()
+        resetSubtitles()
+      })
+      void loadTracks(contentId, sourceId, request.signal)
     },
     { immediate: true },
   )
 
   watch(
-    () => videoPlayerStore.currentMediaSourceId,
-    (sourceId) => {
-      if (sourceId && getContentId() && getContentType()) loadTracksFromAPI(getContentId())
-    },
-  )
-
-  // Watch for contentId changes (when it becomes available)
-  watch(
-    () => getContentId(),
-    (newContentId, oldContentId) => {
-      logger.debug('[useMediaTracks] contentId changed:', { old: oldContentId, new: newContentId })
-
-      if (newContentId && getContentType() && newContentId !== oldContentId) {
-        logger.debug('[useMediaTracks] contentId now available, loading tracks from API')
-        loadTracksFromAPI(newContentId)
+    getPlayer,
+    (player, _, onCleanup) => {
+      if (!player) return
+      const restore = () => {
+        // A quality change drops the attached tracks but keeps the same file.
+        for (const cached of remoteSubtitleTracks.values()) cached.track = null
+        if (!captionRequest && !pendingSubtitle && currentSubtitle.value != null)
+          void selectSubtitle(currentSubtitle.value, { persist: false })
       }
+      const onMetadata = () => {
+        if (pendingSubtitle) void selectSubtitle(pendingSubtitle.index, pendingSubtitle)
+      }
+      restore()
+      player.on('loadstart', restore)
+      player.on('loadedmetadata', onMetadata)
+      onCleanup(() => {
+        resetSubtitles()
+        if (!player.isDisposed?.()) {
+          player.off('loadstart', restore)
+          player.off('loadedmetadata', onMetadata)
+        }
+      })
     },
     { immediate: true },
   )
@@ -489,7 +351,6 @@ export function useMediaTracks({
     currentAudioTrack,
     currentSubtitle,
     currentQuality,
-    loadTracksFromAPI,
     selectAudioTrack,
     selectSubtitle,
     selectQuality,

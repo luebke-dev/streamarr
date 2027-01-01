@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import appConfig from '../../quasar.config.js'
 import index from '../../index.html?raw'
+import tauri from '../../src-tauri/tauri.conf.json'
 import networkSecurity from '../../native/android/shell/network_security_config.xml?raw'
 
 describe('Media origins in packaged players', () => {
@@ -17,6 +18,15 @@ describe('Media origins in packaged players', () => {
         cert.getAttribute('src'),
       ).sort(),
     ).toEqual(['system', 'user'])
+  })
+
+  it('lets Video.js read locally converted captions in the webview and web player', () => {
+    // Managed captions are loaded by XHR from a blob URL after conversion to WebVTT.
+    for (const policy of [tauri.app.security.csp, index]) {
+      const connections = policy.match(/connect-src [^;]+;/)?.[0]
+      expect(connections).toMatch(/ blob:[ ;]/)
+      expect(connections).not.toMatch(/ (?:data:|\*)[ ;]/)
+    }
   })
 
   it.each([
