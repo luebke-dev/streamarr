@@ -90,11 +90,13 @@ class _EpisodeChoice(NamedTuple):
     seconds: int
 
 
-def _history_filter(content_type: str | None):
+def _history_filter(
+    content_type: str | None,
+) -> tuple[MediaType | None, ColumnElement[bool] | None]:
     """Resolve the same aliases and filters for full history and the continue row."""
     kind = (content_type or "").lower().removesuffix("s")
     if kind == "episode":
-        return kind, episode_clause()
+        return MediaType.EPISODES, episode_clause()
     groups = {
         "movie": (MediaType.MOVIES,),
         "game": (MediaType.GAMES,),
@@ -103,9 +105,11 @@ def _history_filter(content_type: str | None):
     }
     if kind == "song":
         kind = "music"
-    if kind not in groups:
+    types = groups.get(kind)
+    if not types:
         return None, None
-    return kind, MediaItem.media_type.in_(groups[kind])
+    # All aliases in a group use the same parent library for availability.
+    return types[0], MediaItem.media_type.in_(types)
 
 
 def _in_progress():
@@ -557,7 +561,7 @@ class ViewingHistoryService:
         if type_filter is not None:
             query = query.where(type_filter)
         candidates = _in_progress()
-        if kind in {None, "episode", "music"}:
+        if kind in {None, MediaType.EPISODES, MediaType.SONGS}:
             # Do not expose a restricted parent through a visible track or episode.
             visible = visible_items(select(MediaItem.guid), user, permissions)
             query = query.where(
@@ -573,7 +577,7 @@ class ViewingHistoryService:
                     ),
                 )
             )
-        if kind in {None, "episode"}:
+        if kind in {None, MediaType.EPISODES}:
             candidates = or_(
                 candidates,
                 and_(
@@ -583,7 +587,7 @@ class ViewingHistoryService:
                 ),
             )
         ranked = visible_items(query.where(candidates), user, permissions).subquery()
-        return (
+        return kind, (
             select(history, ranked.c.context_guid)
             .join(ranked, ranked.c.entry == history.guid)
             .where(ranked.c.priority == 1)
@@ -631,7 +635,7 @@ class ViewingHistoryService:
         catalog_filter: ColumnElement[bool] | None = None,
     ) -> list[ContinueTarget]:
         """Resolve the same next episode or music context for layouts and the live row."""
-        query = self._continue_candidates(user, permissions, content_type)
+        kind, query = self._continue_candidates(user, permissions, content_type)
         selected: list[ContinueTarget] = []
         offset = 0
         batch_size = max(20, limit)
@@ -672,7 +676,10 @@ class ViewingHistoryService:
                 # playable leaves, so sibling files must not qualify this target.
                 if catalog_filter is None:
                     sources = await browse_sources(
-                        self.db, catalog_limit(user, permissions), include_parents=False
+                        self.db,
+                        catalog_limit(user, permissions),
+                        media_type=kind,
+                        include_parents=False,
                     )
                     catalog_filter = await catalog_condition(
                         self.db, user, permissions, sources=sources

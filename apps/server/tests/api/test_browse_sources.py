@@ -994,3 +994,46 @@ async def test_visible_library_cards_use_the_same_language_and_book_format(
         for section in result
     }
     assert item.title == "Original"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "kind", "checks_games"),
+    [
+        ("movies", MediaType.MOVIES, False),
+        ("episode", MediaType.EPISODES, False),
+        ("song", MediaType.SONGS, False),
+        ("music", MediaType.SONGS, False),
+        ("book", MediaType.BOOKS, False),
+        ("books", MediaType.AUDIOBOOK_CHAPTERS, False),
+        ("games", MediaType.GAMES, True),
+        (None, MediaType.GAMES, True),
+    ],
+)
+async def test_continue_checks_only_the_requested_library(
+    db_session, test_superuser, monkeypatch, content_type, kind, checks_games
+):
+    from streamarr.modules.libraries.services import catalog_availability
+    from streamarr.modules.playback.models.viewing_history import ViewingHistory
+    from streamarr.modules.playback.services.viewing_history import (
+        ViewingHistoryService,
+    )
+
+    parent = card("Show", MediaType.SHOWS) if kind == MediaType.EPISODES else None
+    item = card("Resume", kind, local=True, parent=parent, sequence_number=1)
+    db_session.add(item)
+    db_session.add(
+        ViewingHistory(
+            user_guid=test_superuser.guid,
+            media_item_guid=item.guid,
+            progress_seconds=60,
+            progress_percentage=25,
+        )
+    )
+    await db_session.commit()
+    starts = AsyncMock(return_value=(set(), {item.guid}))
+    monkeypatch.setattr(catalog_availability, "catalog_game_starts", starts)
+    targets = await ViewingHistoryService(db_session).continue_targets(
+        test_superuser, None, content_type, available_only=True
+    )
+    assert starts.await_count == int(checks_games)
+    assert [t.guid for t in targets] == ([] if checks_games else [item.guid])
