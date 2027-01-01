@@ -42,7 +42,11 @@ async def test_import_uses_the_completed_jobs_priority(
         "media_item_guid": str(uuid4()),
         "media_type": kind.value,
     }
-    monkeypatch.setattr(service, "_import_from_storage", AsyncMock(return_value=result))
+    monkeypatch.setattr(
+        downloads.DownloadImporter,
+        "import_from_storage",
+        AsyncMock(return_value=result),
+    )
     imported = await service.handle_completed_download(external_id, "/downloads")
     assert imported["success"]
     expected = preload_movie if kind == MediaType.MOVIES else preload_episode
@@ -72,7 +76,11 @@ async def test_no_priority_lookup_for_ineligible_import(monkeypatch, result):
         guid=uuid4(), status=DownloadStatus.COMPLETED, downloader_id=uuid4()
     )
     monkeypatch.setattr(service, "get_by_external_id", AsyncMock(return_value=job))
-    monkeypatch.setattr(service, "_import_from_storage", AsyncMock(return_value=result))
+    monkeypatch.setattr(
+        downloads.DownloadImporter,
+        "import_from_storage",
+        AsyncMock(return_value=result),
+    )
     client = Mock()
     monkeypatch.setattr(service, "get_downloader_client", client)
     imported = await service.handle_completed_download(str(uuid4()), "/downloads")

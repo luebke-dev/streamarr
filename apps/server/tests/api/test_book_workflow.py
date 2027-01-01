@@ -193,7 +193,9 @@ async def test_nested_book_download_to_reader(
     make_edition(tmp_path / "edition")
     monkeypatch.setattr(stream, "_ALLOWED_MEDIA_ROOTS", (tmp_path,))
     service = DownloadService(db_session)
-    monkeypatch.setattr(DownloadService, "MOUNT_RETRY_DELAYS", ())
+    monkeypatch.setattr(
+        "streamarr.modules.downloads.services.import_files.MOUNT_RETRY_DELAYS", ()
+    )
     from streamarr.modules.downloads.models.downloader import Downloader
     from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
     from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink

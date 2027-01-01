@@ -1,7 +1,6 @@
 """Tests for download imports and file validation."""
 
 import uuid
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -88,7 +87,7 @@ class TestHandleCompletedDownload:
              patch.object(svc, "mark_as_failed", new_callable=AsyncMock), \
              patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
              patch.object(svc, "get_media_item_guid_for_download", new_callable=AsyncMock, return_value=uuid.uuid4()), \
-             patch("streamarr.modules.downloads.services.download.Path") as MockPath:
+             patch("streamarr.modules.downloads.services.importer.Path") as MockPath:
             MockPath.return_value.exists.return_value = False
             result = await svc.handle_completed_download("ext-123", "/nonexistent/path")
 
@@ -132,7 +131,7 @@ class TestHandleCompletedDownload:
                 svc, "blacklist_download", new_callable=AsyncMock, return_value=True
             ),
             patch(
-                "streamarr.modules.downloads.services.download.Path",
+                "streamarr.modules.downloads.services.importer.Path",
                 return_value=mock_folder,
             ),
         ):
@@ -178,7 +177,7 @@ class TestHandleCompletedDownload:
             patch.object(db_session, "scalar", return_value=download),
             patch.object(svc, "mark_as_imported", new_callable=AsyncMock),
             patch(
-                "streamarr.modules.downloads.services.download.get_plugin_for_media_type",
+                "streamarr.modules.downloads.services.importer.get_plugin_for_media_type",
                 return_value=mock_plugin,
             ),
         ):
@@ -230,9 +229,9 @@ class TestHandleCompletedDownload:
                 new_callable=AsyncMock,
                 return_value=uuid.uuid4(),
             ),
-            patch.object(svc, "is_valid_media_file", return_value=True),
+            patch("streamarr.modules.downloads.services.import_files.is_valid_media_file", return_value=True),
             patch(
-                "streamarr.modules.downloads.services.download.get_plugin_for_media_type",
+                "streamarr.modules.downloads.services.importer.get_plugin_for_media_type",
                 return_value=mock_plugin,
             ),
         ):
@@ -241,82 +240,3 @@ class TestHandleCompletedDownload:
         assert result["success"] is False
         assert result["blacklisted"] is True
         mock_plugin.handle_completed_download.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
-# is_valid_media_file
-# ---------------------------------------------------------------------------
-
-
-class TestIsValidMediaFile:
-    def test_valid_video_file(self, db_session: AsyncSession, tmp_path: Path):
-        """Valid .mkv file is accepted."""
-        svc = DownloadService(db_session)
-        f = tmp_path / "movie.mkv"
-        f.write_bytes(b"data")
-        assert svc.is_valid_video_file(f) is True
-
-    def test_sample_file_rejected(self, db_session: AsyncSession, tmp_path: Path):
-        """Files with 'sample' in name are rejected."""
-        svc = DownloadService(db_session)
-        f = tmp_path / "sample-movie.mkv"
-        f.write_bytes(b"data")
-        assert svc.is_valid_video_file(f) is False
-
-    def test_wrong_extension_rejected(self, db_session: AsyncSession, tmp_path: Path):
-        """Non-video extensions are rejected."""
-        svc = DownloadService(db_session)
-        f = tmp_path / "readme.txt"
-        f.write_bytes(b"data")
-        assert svc.is_valid_video_file(f) is False
-
-    def test_directory_rejected(self, db_session: AsyncSession, tmp_path: Path):
-        """Directories are rejected."""
-        svc = DownloadService(db_session)
-        d = tmp_path / "subdir"
-        d.mkdir()
-        assert svc.is_valid_video_file(d) is False
-
-    def test_valid_audio_file(self, db_session: AsyncSession, tmp_path: Path):
-        """Valid .mp3 file is accepted."""
-        svc = DownloadService(db_session)
-        f = tmp_path / "track.mp3"
-        f.write_bytes(b"data")
-        assert svc.is_valid_audio_file(f) is True
-
-    def test_is_valid_media_file_music(self, db_session: AsyncSession, tmp_path: Path):
-        """Music type uses audio validation."""
-        svc = DownloadService(db_session)
-        f = tmp_path / "track.flac"
-        f.write_bytes(b"data")
-        with patch("streamarr.modules.downloads.services.download.get_library_type_for_media_item_type", return_value="MUSIC"):
-            assert svc.is_valid_media_file(f, "SONGS") is True
-
-    def test_is_valid_media_file_video(self, db_session: AsyncSession, tmp_path: Path):
-        """Non-music type uses video validation."""
-        svc = DownloadService(db_session)
-        f = tmp_path / "movie.mkv"
-        f.write_bytes(b"data")
-        with patch("streamarr.modules.downloads.services.download.get_library_type_for_media_item_type", return_value="MOVIES"):
-            assert svc.is_valid_media_file(f, "MOVIES") is True
-
-
-@pytest.mark.parametrize("kind", ["MOVIES", "EPISODES"])
-async def test_video_imports_use_scanner_formats_and_reject_samples(kind, tmp_path):
-    from streamarr.modules.libraries.types.video_helpers import VIDEO_EXTENSIONS
-    from streamarr.modules.media.services.media import MediaService
-
-    service = DownloadService(MagicMock())
-    videos = {tmp_path / f"clip{ext.upper()}" for ext in VIDEO_EXTENSIONS}
-    ignored = {tmp_path / "clip.sample.m4v", tmp_path / "notes.txt"}
-    for path in videos | ignored:
-        path.write_bytes(b"fixture")
-        assert service.is_valid_video_file(path) == (path in videos)
-        assert MediaService.is_valid_video_file(path) == (path in videos)
-        assert await service._completed_files(path, kind, []) == (
-            [path] if path in videos else []
-        )
-    assert set(await service._completed_files(tmp_path, kind, [])) == videos
-    assert await service._completed_files(tmp_path, kind, ["clip.WEBM"]) == [
-        tmp_path / "clip.WEBM"
-    ]

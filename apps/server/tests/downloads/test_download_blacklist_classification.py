@@ -6,12 +6,12 @@ recognise it and every grab blacklisted its release — poisoning the whole
 release pool. Two guards now exist:
 
 1. The downloader reports an authoritative ``retriable`` flag (preferred).
-2. ``_is_transient_error`` text matching is the fallback for older payloads.
+2. ``is_transient_error`` text matching is the fallback for older payloads.
 
 These tests lock both so the edge case can't silently regress.
 """
 
-from streamarr.modules.downloads.services.download import _is_transient_error
+from streamarr.modules.downloads.services.download_status import is_transient_error
 
 # The exact downloader messages that WRONGLY blacklisted releases in the
 # incident — every one must be recognised as transient (infra) now.
@@ -37,14 +37,14 @@ RELEASE_MESSAGES = [
 
 def test_infra_errors_are_transient():
     for msg in INFRA_MESSAGES:
-        assert _is_transient_error(msg) is True, f"should be transient: {msg!r}"
+        assert is_transient_error(msg) is True, f"should be transient: {msg!r}"
 
 
 def test_release_errors_are_not_transient():
     for msg in RELEASE_MESSAGES:
-        assert _is_transient_error(msg) is False, f"should blacklist: {msg!r}"
+        assert is_transient_error(msg) is False, f"should blacklist: {msg!r}"
 
 
 def test_none_reason_is_not_transient():
-    assert _is_transient_error(None) is False
-    assert _is_transient_error("") is False
+    assert is_transient_error(None) is False
+    assert is_transient_error("") is False

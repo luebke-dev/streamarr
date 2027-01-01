@@ -15,7 +15,6 @@ if "emails" not in sys.modules:
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -936,70 +935,6 @@ class TestUpdateDownloadsFromClient:
 
         assert stats == 0
         assert download_record.status != "Completed"
-
-
-# ===========================================================================
-# DownloadService -- is_valid_video_file / is_valid_audio_file / is_valid_media_file
-# ===========================================================================
-
-
-class TestDownloadFileValidation:
-    def test_valid_video_file(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "movie.mkv"
-        f.write_bytes(b"data")
-        assert svc.is_valid_video_file(f) is True
-
-    def test_sample_video_rejected(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "sample-movie.mkv"
-        f.write_bytes(b"data")
-        assert svc.is_valid_video_file(f) is False
-
-    def test_invalid_extension_rejected(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "readme.txt"
-        f.write_bytes(b"data")
-        assert svc.is_valid_video_file(f) is False
-
-    def test_nonexistent_file(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "missing.mkv"
-        assert svc.is_valid_video_file(f) is False
-
-    def test_valid_audio_file(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "track.flac"
-        f.write_bytes(b"data")
-        assert svc.is_valid_audio_file(f) is True
-
-    def test_invalid_audio_file(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "notes.txt"
-        f.write_bytes(b"data")
-        assert svc.is_valid_audio_file(f) is False
-
-    def test_is_valid_media_file_music(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "song.mp3"
-        f.write_bytes(b"data")
-
-        with patch(
-            "streamarr.modules.downloads.services.download.get_library_type_for_media_item_type",
-            return_value="MUSIC",
-        ):
-            assert svc.is_valid_media_file(f, "SONGS") is True
-
-    def test_is_valid_media_file_video(self, tmp_path, db_session):
-        svc = _download_service(db_session)
-        f = tmp_path / "episode.mkv"
-        f.write_bytes(b"data")
-
-        with patch(
-            "streamarr.modules.downloads.services.download.get_library_type_for_media_item_type",
-            return_value="SHOWS",
-        ):
-            assert svc.is_valid_media_file(f, "EPISODES") is True
 
 
 # ===========================================================================

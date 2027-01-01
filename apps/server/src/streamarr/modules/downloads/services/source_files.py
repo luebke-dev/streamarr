@@ -152,17 +152,17 @@ async def _verify(db, job, path, metadata):
     return probe
 
 
-async def _reject(service, job):
+async def _reject(importer, job):
     error = "Provider file does not match the selected source or catalog item"
-    await service.mark_as_failed(job, error)
+    await importer.downloads.mark_as_failed(job, error)
     return {"success": False, "error": error, "blacklisted": False}
 
 
-async def _trailer(service, job, path):
-    db = service.db
+async def _trailer(importer, job, path):
+    db = importer.db
     asset = await db.get(TrailerAsset, job.guid)
     if not asset or not asset.slot or job.media_release_link_guid:
-        return await _reject(service, job)
+        return await _reject(importer, job)
     item = await db.get(MediaItem, asset.item_guid)
     metadata = Inspection.model_validate(asset.inspection).metadata
     if (
@@ -172,21 +172,21 @@ async def _trailer(service, job, path):
         or not has_trailer(item, asset.source_id, asset.variant)
         or not await _verify(db, job, path, metadata)
     ):
-        return await _reject(service, job)
+        return await _reject(importer, job)
     asset.imported_at = datetime.now(UTC).replace(tzinfo=None)
-    await service.mark_as_imported(job)
+    await importer.downloads.mark_as_imported(job)
     return {"success": True, "trailer": True, "files_imported": 1}
 
 
-async def _song(service, job, path):
+async def _song(importer, job, path):
     from streamarr.modules.libraries.services.music_import import (
         register_provider_track,
     )
 
-    db = service.db
-    target = await service._import_target(job)
+    db = importer.db
+    target = await importer.import_target(job)
     if isinstance(target, str):
-        return await _reject(service, job)
+        return await _reject(importer, job)
     release, item = target
     selection = youtube_music.recording(release, job.media_release_link)
     album = await db.get(MediaItem, item.parent_guid) if item.parent_guid else None
@@ -199,20 +199,20 @@ async def _song(service, job, path):
         item, artist.title if artist else "", album.title if album else "", selection
     )
     if not credit:
-        return await _reject(service, job)
+        return await _reject(importer, job)
     probe = await _verify(db, job, path, selection.inspection.metadata)
     if not probe:
-        return await _reject(service, job)
+        return await _reject(importer, job)
     result = await register_provider_track(
         db, item, album, path, probe, credit, job, release
     )
     if not result:
-        return await _reject(service, job)
-    return await service._finish_import(job, item, release, result)
+        return await _reject(importer, job)
+    return await importer.finish_import(job, item, release, result)
 
 
-async def import_source(service, job, folder, files):
-    db = service.db
+async def import_source(importer, job, folder, files):
+    db = importer.db
     receipt = job.import_receipt
     if receipt and receipt.get("waiting"):
         return {"success": False, "deferred": True, "blacklisted": False}
@@ -222,7 +222,7 @@ async def import_source(service, job, folder, files):
         or files != receipt.get("files")
         or not exact_manifest(job, folder, files)
     ):
-        return await _reject(service, job)
+        return await _reject(importer, job)
     trailer = job.type == TRAILER
     try:
         path = await asyncio.to_thread(
@@ -235,12 +235,12 @@ async def import_source(service, job, folder, files):
                 or await asyncio.to_thread(expected.is_symlink)
                 or await asyncio.to_thread(expected.exists)
             ):
-                return await _reject(service, job)
+                return await _reject(importer, job)
             return await defer_import(db, job, folder, files)
         return await (
-            _trailer(service, job, path) if trailer else _song(service, job, path)
+            _trailer(importer, job, path) if trailer else _song(importer, job, path)
         )
     except (OSError, InspectionUnavailable):
         return await defer_import(db, job, folder, files)
     except ValueError:
-        return await _reject(service, job)
+        return await _reject(importer, job)

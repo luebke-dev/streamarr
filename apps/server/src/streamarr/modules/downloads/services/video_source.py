@@ -3,7 +3,6 @@
 import asyncio
 import re
 import stat
-from collections.abc import Iterator
 from pathlib import Path
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
@@ -12,22 +11,6 @@ from streamarr.modules.media.models.media import MediaItem, MediaRelease, MediaT
 from streamarr.modules.media.services.media_hierarchy import is_episode_candidate
 
 _OPAQUE = re.compile(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})")
-
-
-def listed_video_paths(folder: Path, names: set[Path]) -> Iterator[Path]:
-    """Visit only the reported files, even for an archive with subdirectories."""
-    if folder.is_symlink():
-        return
-    for name in sorted(names):
-        if name.is_absolute() or ".." in name.parts or "\x00" in str(name):
-            continue
-        path = folder
-        for part in name.parts:
-            path /= part
-            if path.is_symlink():
-                break
-        else:
-            yield path
 
 
 def opaque_video(file: Path) -> bool:

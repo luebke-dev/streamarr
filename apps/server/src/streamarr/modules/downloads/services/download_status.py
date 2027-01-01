@@ -10,6 +10,55 @@ from streamarr.infrastructure.cache.redis_client import get_redis
 logger = logging.getLogger(__name__)
 
 
+# Errors caused by our infrastructure (full disk, dead network, NNTP timeouts,
+# downloader container down, etc.) say nothing about whether the release itself
+# is good. Blacklisting on these cripples future auto-download attempts —
+# the release stays excluded long after the underlying problem is fixed.
+# Match conservatively: substring search on the lowercased reason. Anything
+# matched here marks the *link* attempt as failed but lets the release stay
+# selectable; everything else gets the legacy "release is bad" treatment.
+_TRANSIENT_ERROR_FRAGMENTS: tuple[str, ...] = (
+    "no space left on device",
+    "disk full",
+    "enospc",
+    # Local filesystem / mount failures. A remote-backed download dir (e.g. an
+    # rclone/FUSE mount) surfaces a FULL disk as a generic EIO ("I/O error
+    # (os error 5)") rather than ENOSPC, so ENOSPC alone missed it and every
+    # grab blacklisted its release. These are infra faults, never a bad release.
+    "i/o error",
+    "input/output error",
+    "os error 5",
+    "stale file handle",
+    "transport endpoint is not connected",
+    "no such file or directory",
+    "cannot create dest dir",
+    "cannot create temp dir",
+    "write error",
+    "read-only file system",
+    "os error 28",  # ENOSPC surfaced as a raw errno by some backends
+    "coordinator inspection unavailable",
+    "connection refused",
+    "connection reset",
+    "connection timed out",
+    "network is unreachable",
+    "temporary failure in name resolution",
+    "broken pipe",
+    "read timeout",
+    "operation timed out",
+    "503 service unavailable",
+    "502 bad gateway",
+    "504 gateway timeout",
+)
+
+
+def is_transient_error(reason: str | None) -> bool:
+    """Return True when *reason* indicates an infra problem, not a bad release."""
+    if not reason:
+        return False
+    lowered = reason.lower()
+    return any(fragment in lowered for fragment in _TRANSIENT_ERROR_FRAGMENTS)
+
+
 # Authorization failures require a confirmed recovery. Never retry them on a timer.
 ACCESS_DENIED = ("Indexer HTTP 401", "Indexer HTTP 403")
 

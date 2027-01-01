@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from streamarr.modules.computing.services import runners
-from streamarr.modules.downloads.services.download import _is_transient_error
+from streamarr.modules.downloads.services.download_status import is_transient_error
 from streamarr.modules.libraries.types.music import MusicLibraryPlugin
 from streamarr.modules.media.models.media import (
     MediaFile,
@@ -257,7 +257,7 @@ async def test_defer_when_check_cannot_run(db_session, tmp_path, selected, monke
 
     monkeypatch.setattr(runners, "dispatch", busy)
     result = await import_files(db_session, selected, [tone(tmp_path / "track.flac")])
-    assert not result["success"] and _is_transient_error(result["error"])
+    assert not result["success"] and is_transient_error(result["error"])
     assert await db_session.scalar(select(MediaFile)) is None
 
 
@@ -358,7 +358,11 @@ async def test_changed_file_is_held_without_marking_release_bad(
     monkeypatch.setattr(service, "mark_as_failed", AsyncMock())
     monkeypatch.setattr(service, "blacklist_download", AsyncMock())
     receipt = SimpleNamespace(is_upgrade=False)
-    outcome = await service._finish_import(receipt, selected, None, result)
+    from streamarr.modules.downloads.services.importer import DownloadImporter
+
+    outcome = await DownloadImporter(service).finish_import(
+        receipt, selected, None, result
+    )
     assert not outcome["blacklisted"]
     service.mark_as_failed.assert_awaited_once_with(receipt, outcome["error"])
     service.blacklist_download.assert_not_awaited()

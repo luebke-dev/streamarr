@@ -207,7 +207,7 @@ async def verify_import_recovery(factory):
         await service.db.commit()  # Registration releases the original row lock.
         started.set()
         await asyncio.wait_for(finish.wait(), timeout=20)
-        await service.mark_as_imported(job)
+        await service.downloads.mark_as_imported(job)
         return {"success": True, "files_imported": 1}
 
     async def deliver():
@@ -216,7 +216,9 @@ async def verify_import_recovery(factory):
                 str(active), path, download_guid=str(active)
             )
 
-    with patch.object(DownloadService, "_import_from_storage", place):
+    from streamarr.modules.downloads.services.importer import DownloadImporter
+
+    with patch.object(DownloadImporter, "import_from_storage", place):
         first = asyncio.create_task(deliver())
         try:
             async with asyncio.timeout(12):

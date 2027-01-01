@@ -204,6 +204,6 @@ async def test_user2(db_session: AsyncSession) -> User:
 @pytest.fixture
 def fast_mount_retries(monkeypatch):
     """Exercise mount retries without sleeping for the production cache lifetime."""
-    from streamarr.modules.downloads.services.download import DownloadService
+    from streamarr.modules.downloads.services import import_files
 
-    monkeypatch.setattr(DownloadService, "MOUNT_RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(import_files, "MOUNT_RETRY_DELAYS", (0, 0))

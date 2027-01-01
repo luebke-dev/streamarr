@@ -1,7 +1,6 @@
 """Tests for playback services: computing, play/transcode, codec negotiation, stream selection."""
 
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -460,78 +459,6 @@ class TestNegotiateCodecsExtraCases:
             assert result.audio_codec == "copy", source_codec
             assert result.video_codec == "copy", source_codec
 
-
-# ============================================================================
-# download.py — DownloadService edge cases
-# ============================================================================
-
-
-class TestDownloadServiceHelpers:
-    """Test DownloadService helper methods."""
-
-    def test_is_valid_video_file_sample(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        sample = tmp_path / "Sample.mkv"
-        sample.touch()
-        assert svc.is_valid_video_file(sample) is False
-
-    def test_is_valid_video_file_wrong_ext(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        f = tmp_path / "file.txt"
-        f.touch()
-        assert svc.is_valid_video_file(f) is False
-
-    def test_is_valid_video_file_not_exists(self):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        assert svc.is_valid_video_file(Path("/nonexistent/file.mkv")) is False
-
-    def test_is_valid_video_file_valid(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        f = tmp_path / "movie.mkv"
-        f.touch()
-        assert svc.is_valid_video_file(f) is True
-
-    def test_is_valid_audio_file(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        f = tmp_path / "song.mp3"
-        f.touch()
-        assert svc.is_valid_audio_file(f) is True
-
-    def test_is_valid_audio_file_not_audio(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        f = tmp_path / "file.mkv"
-        f.touch()
-        assert svc.is_valid_audio_file(f) is False
-
-    def test_is_valid_media_file_music(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        f = tmp_path / "song.mp3"
-        f.touch()
-        with patch("streamarr.modules.downloads.services.download.get_library_type_for_media_item_type", return_value="MUSIC"):
-            assert svc.is_valid_media_file(f, "SONGS") is True
-
-    def test_is_valid_media_file_video(self, tmp_path):
-        from streamarr.modules.downloads.services.download import DownloadService
-        db = MagicMock()
-        svc = DownloadService(db)
-        f = tmp_path / "movie.mkv"
-        f.touch()
-        with patch("streamarr.modules.downloads.services.download.get_library_type_for_media_item_type", return_value="MOVIES"):
-            assert svc.is_valid_media_file(f, "MOVIES") is True
 
 # ============================================================================
 # media.py — MediaService extra coverage

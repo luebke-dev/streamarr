@@ -8,9 +8,11 @@ import pytest
 
 from streamarr.modules.downloads.models.downloads import DownloadStatus
 from streamarr.modules.downloads.routes import webhooks
+from streamarr.modules.downloads.services import import_files
 from streamarr.modules.downloads.services.dispatch import reserve_download
 from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.downloads.services.import_delivery import defer_import
+from streamarr.modules.downloads.services.importer import DownloadImporter
 from streamarr.modules.downloads.services.video_source import matches_video
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from tests.downloads.test_release_sources import candidate, duplicates
@@ -132,7 +134,7 @@ async def test_file_identity_survives_only_its_own_receipt(
     transport = "torrent" if case == "other_service" else "usenet"
     assert (await webhooks._queue_import(db, job, transport, payload))["processed"]
     task.kiq.assert_awaited_once()
-    service = DownloadService(db)
+    service = DownloadImporter(DownloadService(db))
     plugin = AsyncMock(return_value={"success": True})
     monkeypatch.setattr(service, "_run_import_plugin", plugin)
     if case == "deferred":
@@ -168,8 +170,7 @@ async def test_file_identity_survives_only_its_own_receipt(
 async def test_named_video_in_an_archive_directory_needs_its_own_receipt(
     kind, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(DownloadService, "MOUNT_RETRY_DELAYS", (0,))
-    service = DownloadService(AsyncMock())
+    monkeypatch.setattr(import_files, "MOUNT_RETRY_DELAYS", (0,))
     folder = tmp_path / "inbox"
     video = folder / "Disc 1" / "Feature.mkv"
     video.parent.mkdir(parents=True)
@@ -180,7 +181,7 @@ async def test_named_video_in_an_archive_directory_needs_its_own_receipt(
     (video.parent / "Link.mkv").symlink_to(other)
     (folder / "Alias").symlink_to(video.parent, target_is_directory=True)
     (folder / "Foreign").symlink_to(tmp_path, target_is_directory=True)
-    assert await service._completed_files(folder, kind, []) == []
+    assert await import_files.completed_files(folder, kind, []) == []
     receipt = [
         "Disc 1/Feature.mkv",
         "Disc 1/Feature.mkv",
@@ -191,5 +192,5 @@ async def test_named_video_in_an_archive_directory_needs_its_own_receipt(
         str(other),
         str(video),
     ]
-    assert await service._completed_files(folder, kind, receipt) == [video]
-    assert await service._completed_files(folder, kind, receipt[2:]) == []
+    assert await import_files.completed_files(folder, kind, receipt) == [video]
+    assert await import_files.completed_files(folder, kind, receipt[2:]) == []

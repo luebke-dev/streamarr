@@ -16,6 +16,7 @@ from streamarr.infrastructure.messaging import redis_event
 from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.acquisition.services import upgrade_interfaces
+from streamarr.modules.libraries.services.video_titles import content_mismatch
 from streamarr.modules.libraries.types.base import LibraryBase, extract_naming_metadata
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -179,9 +180,7 @@ def numbered(name, season, episodes, options):
     return []
 
 
-async def episode_plan(
-    db, target, files, service, *, verified_title: str | None = None
-):
+async def episode_plan(db, target, files, *, verified_title: str | None = None):
     """Apply the same episode mapping to named files and a verified single archive."""
     if verified_title and len(files) != 1:
         return {}
@@ -204,9 +203,7 @@ async def episode_plan(
         if not numbers:
             continue
         # Compare titles separately from numbering (scene numbers may be remapped).
-        if parsed.title and service._detect_content_mismatch(
-            show.title, parsed.title, "MOVIES"
-        ):
+        if parsed.title and content_mismatch(show.title, parsed.title, "MOVIES"):
             continue
         for n in numbers:
             if n in index:

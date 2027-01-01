@@ -18,7 +18,6 @@ from streamarr.modules.acquisition.services.quality_profile import (
     default_profile,
 )
 from streamarr.modules.acquisition.services.release_rules import evaluate, ready_at
-from streamarr.modules.downloads.services.download import DownloadService
 from streamarr.modules.libraries.services import video_import as vi
 from streamarr.modules.libraries.services.library_paths import place
 from streamarr.modules.media.models.media import (
@@ -133,9 +132,9 @@ async def test_series(db_session, test_superuser):
         1
     ]
     files = [Path("The.Show.S01E01-E02.mkv"), Path("The.Show.S01E03.mkv")]
-    plan = await vi.episode_plan(db, eps[0], files, DownloadService(db))
+    plan = await vi.episode_plan(db, eps[0], files)
     assert plan == {eps[0]: files[0], eps[1]: files[0], eps[2]: files[1]}
-    assert await vi.episode_plan(db, eps[0], files + files, DownloadService(db)) == {}
+    assert await vi.episode_plan(db, eps[0], files + files) == {}
 
 
 async def test_release_audit(db_session, test_superuser):

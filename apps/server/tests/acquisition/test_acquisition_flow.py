@@ -498,7 +498,8 @@ async def test_request_download_import(
             # A temporary mount outage keeps the original trusted file list.
             with monkeypatch.context() as storage:
                 storage.setattr(
-                    DownloadService, "_wait_for_mount", AsyncMock(return_value=False)
+                    "streamarr.modules.downloads.services.import_files.wait_for_mount",
+                    AsyncMock(return_value=False),
                 )
                 await worker.handle_completed_download(*original)
             assert download.status == DownloadStatus.COMPLETED

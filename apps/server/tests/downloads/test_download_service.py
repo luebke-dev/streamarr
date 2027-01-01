@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.libraries.services.video_titles import (
+    content_mismatch,
+    expected_release_title,
+)
 
 
 @pytest_asyncio.fixture
@@ -113,83 +117,6 @@ class TestMarkAsFailed:
 
         result = await download_service.get_by_external_id(test_download.external_id)
         assert result.status == "Failed"
-
-
-class TestIsValidVideoFile:
-    """Tests for video file validation."""
-
-    def test_valid_mkv(self, download_service: DownloadService, tmp_path):
-        """Test that .mkv files are valid."""
-        file = tmp_path / "movie.mkv"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is True
-
-    def test_valid_mp4(self, download_service: DownloadService, tmp_path):
-        """Test that .mp4 files are valid."""
-        file = tmp_path / "movie.mp4"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is True
-
-    def test_valid_avi(self, download_service: DownloadService, tmp_path):
-        """Test that .avi files are valid."""
-        file = tmp_path / "movie.avi"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is True
-
-    def test_invalid_extension(self, download_service: DownloadService, tmp_path):
-        """Test that non-video extensions are rejected."""
-        file = tmp_path / "readme.txt"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is False
-
-    def test_sample_file_rejected(self, download_service: DownloadService, tmp_path):
-        """Test that sample files are rejected."""
-        file = tmp_path / "sample.mkv"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is False
-
-    def test_sample_in_name_rejected(
-        self, download_service: DownloadService, tmp_path
-    ):
-        """Test that files with 'sample' in the name are rejected."""
-        file = tmp_path / "Movie.Sample.mkv"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is False
-
-    def test_nonexistent_file(self, download_service: DownloadService, tmp_path):
-        """Test that non-existent files are rejected."""
-        file = tmp_path / "nonexistent.mkv"
-        assert download_service.is_valid_video_file(file) is False
-
-    def test_directory_rejected(self, download_service: DownloadService, tmp_path):
-        """Test that directories are rejected."""
-        dir_path = tmp_path / "movie_dir.mkv"
-        dir_path.mkdir()
-        assert download_service.is_valid_video_file(dir_path) is False
-
-    def test_valid_mov(self, download_service: DownloadService, tmp_path):
-        """Test that .mov files are valid."""
-        file = tmp_path / "video.mov"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is True
-
-    def test_valid_mpeg(self, download_service: DownloadService, tmp_path):
-        """Test that .mpeg files are valid."""
-        file = tmp_path / "video.mpeg"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is True
-
-    def test_nfo_file_rejected(self, download_service: DownloadService, tmp_path):
-        """Test that .nfo files are rejected."""
-        file = tmp_path / "movie.nfo"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is False
-
-    def test_srt_file_rejected(self, download_service: DownloadService, tmp_path):
-        """Test that subtitle files are rejected."""
-        file = tmp_path / "movie.srt"
-        file.write_bytes(b"\x00" * 100)
-        assert download_service.is_valid_video_file(file) is False
 
 
 class TestDownloadStatusTransitions:
@@ -530,29 +457,29 @@ class TestExpectedReleaseTitle:
 
     @pytest.mark.asyncio
     async def test_expected_title_uses_show_and_numbers(
-        self, download_service: DownloadService, db_session: AsyncSession
+        self, db_session: AsyncSession
     ):
         episode = await self._show_tree(db_session, "Freiheitstag")
-        assert await download_service._expected_release_title(episode) == "Silo S01E01"
+        assert await expected_release_title(db_session, episode) == "Silo S01E01"
 
     @pytest.mark.asyncio
     async def test_german_episode_title_matches_english_release(
-        self, download_service: DownloadService, db_session: AsyncSession
+        self, db_session: AsyncSession
     ):
         episode = await self._show_tree(db_session, "Freiheitstag")
-        expected = await download_service._expected_release_title(episode)
-        reason = download_service._detect_content_mismatch(
+        expected = await expected_release_title(db_session, episode)
+        reason = content_mismatch(
             expected, "Silo.S01E01.German.AC3.DL.1080p.Web.x265-FuN.mkv", "SHOWS",
         )
         assert reason is None
 
     @pytest.mark.asyncio
     async def test_a_different_show_is_still_rejected(
-        self, download_service: DownloadService, db_session: AsyncSession
+        self, db_session: AsyncSession
     ):
         episode = await self._show_tree(db_session, "Freiheitstag")
-        expected = await download_service._expected_release_title(episode)
-        reason = download_service._detect_content_mismatch(
+        expected = await expected_release_title(db_session, episode)
+        reason = content_mismatch(
             expected, "Daredevil.Born.Again.S01E01.1080p.mkv", "SHOWS",
         )
         assert reason is not None
