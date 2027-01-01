@@ -1,15 +1,14 @@
-import { computed, ref, shallowRef } from 'vue'
-import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { usePagedRows } from 'src/shared/composables/usePagedRows'
 import {
-  getDownloadOverview,
-  listDownloads,
+  getDownloadPage,
   pauseDownloadQueue,
   resumeDownloadQueue,
   setDownloadPaused,
   retrySubmission,
   deleteDownload,
 } from './acquisitionAdminService'
-import { downloadRows, queueChanged } from './downloadRows'
+import { downloadRows } from './downloadRows'
 
 function controlError(key, response) {
   if (key === 'delete') return 'adminDownloads.deleteError'
@@ -20,49 +19,98 @@ function controlError(key, response) {
 
 export function useDownloadQueue() {
   const overview = shallowRef(null)
-  const history = shallowRef([])
-  const loading = ref(true)
-  const stale = ref(false)
+  const updates = shallowRef([])
+  const groups = shallowRef({})
+  const filter = ref('all')
   const error = ref('')
   const busy = ref(null)
-  const rows = computed(() => downloadRows(history.value, overview.value?.jobs ?? []))
-  let revision = 0
   let nextHistoryRead = 0
+  let query = { order_by: 'rank', order_desc: false }
 
-  async function refresh(force = false) {
-    const current = ++revision
-    const snapshot = getDownloadOverview()
-    // Load both in parallel on a full refresh. Between polls, a changed set of
-    // jobs can mean extraction just finished or a new transfer took its place.
-    const entries =
-      force || nextHistoryRead <= Date.now()
-        ? listDownloads()
-        : snapshot.then((next) =>
-            current === revision && queueChanged(overview.value?.jobs, next.jobs ?? [])
-              ? listDownloads()
-              : null,
-          )
-    const [live, list] = await Promise.allSettled([snapshot, entries])
-    if (revision !== current) return
-    overview.value = live.status === 'fulfilled' ? live.value : null
-    if (list.status === 'fulfilled' && list.value) {
-      history.value = list.value
-      nextHistoryRead = Date.now() + 30000
+  async function fetchPage(sort, page, perPage, signal, poll) {
+    const revision = poll && Date.now() < nextHistoryRead && overview.value?.revision
+    const params = { ...sort, page, per_page: perPage, group: filter.value }
+    if (revision) params.known_revision = revision
+    try {
+      const data = await getDownloadPage(params, signal)
+      if (signal.aborted) return null
+      if (page === 1) {
+        overview.value = data.overview
+        updates.value = data.updates ?? []
+        if (data.updates) return null
+        groups.value = data.groups
+        nextHistoryRead = Date.now() + 30000
+      }
+      return data
+    } catch (reason) {
+      if (!signal.aborted) overview.value = null
+      throw reason
     }
-    if (list.status === 'rejected') nextHistoryRead = 0
-    stale.value = !overview.value || list.status === 'rejected'
-    loading.value = false
   }
 
-  usePageRefresh(() => refresh(), 5000, {
-    immediate: true,
-    onShow: () => refresh(true),
+  const {
+    rows: history,
+    loading,
+    error: stale,
+    search: reload,
+    refresh,
+    load,
+    more,
+  } = usePagedRows(fetchPage, {
+    initialSort: 'rank',
+    interval: 5000,
     enabled: () => !busy.value,
   })
+  const rows = computed(() => downloadRows(history.value, updates.value))
+
+  let selecting
+  function cancelSelection() {
+    selecting?.abort()
+    selecting = null
+  }
+  onScopeDispose(cancelSelection)
+
+  function search(next) {
+    cancelSelection()
+    query = next
+    reload(query)
+  }
+
+  function selectGroup(group) {
+    if (filter.value === group) return
+    filter.value = group
+    search(query)
+  }
+
+  // Fetch the remaining failed IDs only on explicit bulk selection. A confirmation
+  // must neither clear a newly failed job nor remove a job resumed in the meantime.
+  async function failedIds(signal) {
+    const ids = new Set()
+    const params = { ...query, group: 'failed', per_page: 100 }
+    for (let page = 1; ; page++) {
+      const { items, total } = await getDownloadPage({ ...params, page }, signal)
+      if (signal?.aborted) return new Set()
+      for (const item of items) ids.add(item.guid)
+      if (!items.length || page * params.per_page >= total) return ids
+    }
+  }
+
+  async function failedSelection() {
+    cancelSelection()
+    const request = new AbortController()
+    selecting = request
+    try {
+      return [...(await failedIds(request.signal))]
+    } catch {
+      if (!request.signal.aborted) error.value = 'adminDownloads.loadError'
+      return []
+    } finally {
+      if (selecting === request) selecting = null
+    }
+  }
 
   async function change(key, run, errorLabel) {
     if (busy.value) return
-    ++revision
     busy.value = key
     error.value = ''
     try {
@@ -70,8 +118,7 @@ export function useDownloadQueue() {
     } catch (e) {
       error.value = errorLabel ?? controlError(key, e.response)
     } finally {
-      nextHistoryRead = 0
-      await refresh(true)
+      await refresh()
       busy.value = null
     }
   }
@@ -95,11 +142,32 @@ export function useDownloadQueue() {
     }
     return change(row.guid, () => setDownloadPaused(row.guid, row.status !== 'paused'))
   }
-  function remove(guids) {
+  function remove(guids, failedOnly) {
     return change('delete', async () => {
-      for (const guid of guids) await deleteDownload(guid)
+      const eligible = failedOnly ? await failedIds() : null
+      for (const guid of guids) {
+        if (!eligible || eligible.has(guid)) await deleteDownload(guid)
+      }
     })
   }
 
-  return { overview, loading, stale, busy, error, rows, toggle, toggleQueue, remove }
+  return {
+    overview,
+    loading,
+    stale,
+    busy,
+    error,
+    rows,
+    groups,
+    filter,
+    selectGroup,
+    search,
+    more,
+    load,
+    toggle,
+    toggleQueue,
+    remove,
+    failedSelection,
+    cancelSelection,
+  }
 }

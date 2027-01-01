@@ -5,6 +5,7 @@ import { createI18n } from 'vue-i18n'
 import de from 'src/i18n/de-DE'
 import UserPage from 'src/features/admin/users/UserPage.vue'
 import UserRecordPanel from 'src/features/admin/users/UserRecordPanel.vue'
+import UserDownloadsSection from 'src/features/admin/users/UserDownloadsSection.vue'
 import UserListsSection from 'src/features/admin/users/UserListsSection.vue'
 
 const get = vi.hoisted(() => vi.fn())
@@ -47,7 +48,8 @@ function load(path, options) {
     case '/api/users/alpha/viewing-history':
     case '/api/devices/user/alpha':
       return result({ items: [], total: 0 })
-    case '/api/downloads':
+    case '/api/downloads/queue':
+      return result({ items: [], total: 0 })
     case '/api/users/alpha/friendships':
       return result([])
     case '/api/lists/users/alpha/lists':
@@ -139,11 +141,61 @@ it('uses totals for visible lists and invites and defers unrelated activity unti
   })
   expect(get).not.toHaveBeenCalledWith('/api/users/alpha/friendships')
   const download = view.find('.record-toggle[aria-label="' + de.adminUserPage.downloads + '"]')
-  expect(get.mock.calls.some(([path]) => path === '/api/downloads')).toBe(false)
+  expect(get.mock.calls.some(([path]) => path.startsWith('/api/downloads'))).toBe(false)
   await download.trigger('click')
   await flushPromises()
-  expect(get).toHaveBeenLastCalledWith('/api/downloads', { params: { user_guid: 'alpha' } })
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/downloads/queue',
+    expect.objectContaining({
+      params: {
+        user_guid: 'alpha',
+        page: 1,
+        per_page: 10,
+        order_by: 'created_at',
+        order_desc: true,
+      },
+    }),
+  )
   expect(view.text()).toContain(de.adminUserPage.noDownloads)
+})
+it('pages and sorts account downloads on the server and applies actual progress', async () => {
+  await show()
+  await tab('activity')
+  const download = view.findComponent(UserDownloadsSection)
+  const accountPage = {
+    total: 40,
+    items: [
+      {
+        guid: 'job',
+        display_title: 'Film',
+        status: 'Queued',
+        progress: 5,
+        live: { status: 'downloading', progress: 85 },
+      },
+    ],
+  }
+  get.mockResolvedValueOnce({ data: accountPage })
+  await download.get('.record-toggle').trigger('click')
+  await flushPromises()
+  const panel = download.getComponent(UserRecordPanel)
+  expect(panel.vm.page.rows[0]).toMatchObject({ status: 'downloading', progress: 85 })
+  get.mockResolvedValueOnce({ data: accountPage })
+  panel.vm.requestPage({
+    pagination: {
+      page: 2,
+      rowsPerPage: 25,
+      rowsNumber: 40,
+      sortBy: 'display_title',
+      descending: false,
+    },
+  })
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/downloads/queue',
+    expect.objectContaining({
+      params: { user_guid: 'alpha', page: 2, per_page: 25, order_by: 'label', order_desc: false },
+    }),
+  )
 })
 it('moves to the requested page, ignores delayed responses and keeps the total', async () => {
   await show()

@@ -3,7 +3,7 @@ import { usePageRefresh } from 'src/shared/composables/usePageRefresh'
 
 // Shared by card lists across the account and administration pages. Reload only the visible page range,
 // cancel obsolete searches and deduplicate rows across page boundaries.
-// fetchPage always resolves to { items, total? }. Endpoints without a count
+// fetchPage resolves to { items, total? } or null on an unchanged poll. Endpoints without a count
 // may omit total, in which case a partial page marks the end.
 export function usePagedRows(
   fetchPage,
@@ -34,7 +34,7 @@ export function usePagedRows(
     void load()
   }
 
-  async function load(append = false) {
+  async function load(append = false, poll = false) {
     if (!visible() || loading.value || (append && !more.value)) return
     const request = new AbortController()
     pending = request
@@ -45,8 +45,10 @@ export function usePagedRows(
     const end = append ? pages + 1 : Math.max(1, pages)
     try {
       for (let page = append ? pages + 1 : 1; page <= end; page++) {
-        const { items, total } = await fetchPage(query, page, pageSize, request.signal)
-        if (request.signal.aborted) return
+        const checkUpdates = poll && !error.value && page === 1
+        const dataPage = await fetchPage(query, page, pageSize, request.signal, checkUpdates)
+        if (!dataPage || request.signal.aborted) return
+        const { items, total } = dataPage
         const hasMore = total == null ? items.length === pageSize : page * pageSize < total
         for (const row of items) data.set(row.guid, row)
         if (hasMore && page < end) continue
@@ -70,8 +72,9 @@ export function usePagedRows(
     stop()
     return load()
   }
-  const { visible } = usePageRefresh(load, interval, {
+  const { visible } = usePageRefresh(() => load(false, true), interval, {
     immediate: true,
+    onShow: () => load(),
     enabled: () => !loading.value && (!enabled || enabled()),
     pause: stop,
   })

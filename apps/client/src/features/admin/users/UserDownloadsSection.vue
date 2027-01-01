@@ -5,6 +5,7 @@
     icon="mdi-download"
     :user-guid="userGuid"
     :read="getUserDownloads"
+    paged
     :columns="columns"
   >
     <template #display_title="props">
@@ -49,15 +50,26 @@
   </UserRecordPanel>
 </template>
 <script setup>
-import UserRecordPanel from './UserRecordPanel.vue'
-import { listDownloads } from 'src/features/admin/acquisition/acquisitionAdminService'
-const getUserDownloads = (guid) => listDownloads({ user_guid: guid })
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getDownloadPage } from 'src/features/admin/acquisition/acquisitionAdminService'
+import { downloadRows } from 'src/features/admin/acquisition/downloadRows'
+import UserRecordPanel from './UserRecordPanel.vue'
 
 defineProps({ userGuid: { type: String, required: true } })
 
 const { t } = useI18n()
+
+async function getUserDownloads(userGuid, page, perPage, { sortBy, descending }) {
+  const { items, total } = await getDownloadPage({
+    user_guid: userGuid,
+    page,
+    per_page: perPage,
+    order_by: sortBy === 'display_title' ? 'label' : sortBy || 'created_at',
+    order_desc: sortBy ? descending : true,
+  })
+  return { items: downloadRows(items, []), total }
+}
 
 const columns = computed(() => [
   {

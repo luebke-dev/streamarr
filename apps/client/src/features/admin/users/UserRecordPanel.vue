@@ -91,7 +91,7 @@ const {
   refresh,
 } = useAsyncResource(async () => {
   const { page: number, rowsPerPage: size } = pagination.value
-  const result = await props.read(props.userGuid, number, size)
+  const result = await props.read(props.userGuid, number, size, pagination.value)
   const rows = props.paged ? result.items : result
   return { number, rows, total: props.paged ? result.total : rows.length }
 })

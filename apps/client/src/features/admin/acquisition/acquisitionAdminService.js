@@ -2,8 +2,8 @@ import { api } from 'src/shared/api/client'
 
 // --- Downloads ---
 
-export async function listDownloads(params = {}) {
-  const response = await api.get('/api/downloads', { params })
+export async function getDownloadPage(params, signal) {
+  const response = await api.get('/api/downloads/queue', { params, signal })
   return response.data
 }
 

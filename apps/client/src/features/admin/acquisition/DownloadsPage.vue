@@ -2,15 +2,15 @@
   <EntryList
     :title="t('adminDownloads.title')"
     :loading="loading"
-    :rows="filtered"
+    :rows="rows"
     :error="stale ? t('adminDownloads.loadError') : ''"
     :empty-label="t(filter === 'all' ? 'adminDownloads.emptyTitle' : 'common.noDownloadsFound')"
     :no-results="t('common.noDownloadsFound')"
-    :page-size="24"
+    remote
+    @query="search"
     :sort-fields="sortFields"
     :sort-label="t('adminDownloads.sort')"
     initial-sort="rank"
-    :always-show-tools="rows.length > 3"
   >
     <template #header>
       <InstallationQueue />
@@ -55,7 +55,7 @@
         t(error)
       }}</q-banner>
       <div
-        v-if="rows.length"
+        v-if="groups.all"
         class="filters"
         role="group"
         :aria-label="t('adminDownloads.filterByStatus')"
@@ -69,24 +69,27 @@
           :color="filter === tab.key ? 'primary' : 'grey-10'"
           :text-color="filter === tab.key ? 'white' : 'grey-4'"
           :aria-pressed="filter === tab.key"
-          @click="filter = tab.key"
+          @click="selectGroup(tab.key)"
         >
           {{ t('adminDownloads.tabs.' + tab.key) }} <span class="count">{{ tab.count }}</span>
         </q-btn>
         <q-btn
-          v-if="filter === 'failed' && filtered.length"
+          v-if="filter === 'failed' && rows.length"
           class="clear-failed"
           flat
           no-caps
           icon="mdi-trash-can-outline"
           :label="t('adminDownloads.clearFailed')"
           :disable="!!busy"
-          @click="confirm(filtered, true)"
+          @click="confirmFailed"
         />
       </div>
     </template>
     <template #default="{ row }">
-      <DownloadEntry :row="row" :busy="busy" @toggle="toggle(row)" @remove="confirm([row])" />
+      <DownloadEntry :row="row" :busy="busy" @toggle="toggle(row)" @remove="confirm(row)" />
+    </template>
+    <template #more>
+      <PageEndTrigger v-if="more && !loading && !stale" @load="load(true)" />
     </template>
     <template #dialogs>
       <ConfirmDeleteDialog
@@ -105,6 +108,7 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import InstallationQueue from 'src/features/admin/installations/InstallationQueue.vue'
+import PageEndTrigger from 'src/shared/components/PageEndTrigger.vue'
 import EntryList from 'src/shared/components/lists/EntryList.vue'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
 import { formatSpeed } from 'src/shared/composables/useMediaFormatters'
@@ -113,8 +117,25 @@ import { downloadGroups } from './downloadRows'
 import { useDownloadQueue } from './useDownloadQueue'
 
 const { t } = useI18n()
-const { overview, loading, stale, busy, error, rows, toggle, toggleQueue, remove } =
-  useDownloadQueue()
+const {
+  overview,
+  loading,
+  stale,
+  busy,
+  error,
+  rows,
+  groups,
+  filter,
+  selectGroup,
+  search,
+  load,
+  more,
+  toggle,
+  toggleQueue,
+  remove,
+  failedSelection,
+  cancelSelection,
+} = useDownloadQueue()
 const paused = computed(() => overview.value?.paused === true)
 const queueLabel = computed(() =>
   t(paused.value ? 'adminDownloads.queue.resumeAll' : 'adminDownloads.queue.pauseAll'),
@@ -132,21 +153,12 @@ const servicesLabel = computed(() => {
 const rateLabel = computed(() => {
   if (paused.value) return t('adminDownloads.queue.paused')
   if (overview.value.speed_bps > 0) return formatSpeed(overview.value.speed_bps)
-  const active = rows.value.filter((row) => row.group === 'active')
-  if (active.length && active.every((row) => row.phase && row.phase !== 'recovering')) {
-    return t('adminDownloads.queue.processing')
-  }
+  if (overview.value.processing_only) return t('adminDownloads.queue.processing')
   return overview.value.counts?.downloading ? '0 B/s' : t('adminDownloads.queue.idle')
 })
 
-const filter = ref('all')
-const tabs = computed(() => {
-  const counts = { all: rows.value.length }
-  for (const { group } of rows.value) counts[group] = (counts[group] || 0) + 1
-  return ['all', ...downloadGroups].map((key) => ({ key, count: counts[key] || 0 }))
-})
-const filtered = computed(() =>
-  filter.value === 'all' ? rows.value : rows.value.filter((entry) => entry.group === filter.value),
+const tabs = computed(() =>
+  ['all', ...downloadGroups].map((key) => ({ key, count: groups.value[key] || 0 })),
 )
 const sortFields = [
   { key: 'rank', label: 'adminDownloads.columns.status' },
@@ -161,17 +173,23 @@ const dialog = ref(false)
 const bulk = ref(false)
 const prompt = ref('')
 let selection = []
-function confirm(items, all = false) {
-  selection = items.map((item) => item.guid)
-  bulk.value = all
-  prompt.value = all ? t('adminDownloads.selected', { count: selection.length }) : items[0].label
+function confirm(row) {
+  cancelSelection()
+  selection = [row.guid]
+  bulk.value = false
+  prompt.value = row.label
+  dialog.value = true
+}
+async function confirmFailed() {
+  const ids = await failedSelection()
+  if (!ids.length || dialog.value || filter.value !== 'failed') return
+  selection = ids
+  bulk.value = true
+  prompt.value = t('adminDownloads.selected', { count: ids.length })
   dialog.value = true
 }
 async function submit() {
-  // A refresh while confirming must never include an additional failure, or
-  // remove a transfer that has since been retried.
-  const failed = new Set(rows.value.filter((row) => row.group === 'failed').map((row) => row.guid))
-  await remove(bulk.value ? selection.filter((id) => failed.has(id)) : selection)
+  await remove(selection, bulk.value)
   dialog.value = false
 }
 </script>
