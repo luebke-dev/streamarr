@@ -44,6 +44,11 @@ def download_phase(status: object | None) -> str | None:
     return normalized
 
 
+# No late live command or poll may reopen these transfers. A completed
+# download is still eligible for import, even though its transfer has ended.
+FINISHED_TRANSFERS = ("completed", "failed", "cancelled", "imported", "seeding")
+
+
 def poll_snapshot(rows: list[dict]) -> dict[str, dict]:
     """Accept only live states. A terminal row suppresses any stale duplicate."""
     items: dict[str, dict] = {}
@@ -57,7 +62,7 @@ def poll_snapshot(rows: list[dict]) -> dict[str, dict]:
         status = download_status_value(item.get("status"))
         if status in ("queued", "downloading", "paused"):
             items[key] = {**item, "status": status.capitalize()}
-        elif status in ("completed", "failed", "cancelled", "imported", "seeding"):
+        elif status in FINISHED_TRANSFERS:
             finished.add(key)
             items.pop(key, None)
     return items

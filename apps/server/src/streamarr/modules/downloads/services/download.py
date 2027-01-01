@@ -7,7 +7,6 @@ to downloader clients, managing download status, and handling completed download
 
 import asyncio
 import logging
-import math
 import re
 import uuid
 from pathlib import Path
@@ -35,15 +34,14 @@ from streamarr.modules.downloads.services.dispatch import (
     lock_submission,
     missing_playback_job,
     pending_submissions,
-    promote_existing,
     reserve_download,
     submission_error,
 )
 from streamarr.modules.downloads.services.download_status import (
     ACCESS_DENIED,
+    FINISHED_TRANSFERS,
     can_retry_submission,
     note_retry,
-    poll_snapshot,
 )
 from streamarr.modules.downloads.services.downloader import (
     DownloaderClient,
@@ -53,6 +51,10 @@ from streamarr.modules.downloads.services.import_delivery import (
     clear_import,
     defer_import,
     import_guard,
+)
+from streamarr.modules.downloads.services.transfer_state import (
+    acknowledge_transfer,
+    sync_live_transfers,
 )
 from streamarr.modules.downloads.services.video_source import (
     archive_matches,
@@ -134,31 +136,6 @@ def _is_transient_error(reason: str | None) -> bool:
         return False
     lowered = reason.lower()
     return any(fragment in lowered for fragment in _TRANSIENT_ERROR_FRAGMENTS)
-
-
-def _poll_number(value, fallback):
-    try:
-        number = float(value)
-    except (ValueError, TypeError, OverflowError):
-        return fallback
-    return number if math.isfinite(number) and number >= 0 else fallback
-
-
-def _apply_poll_item(download: Download, item: dict) -> bool:
-    previous = download.status, download.progress, download.speed_bps
-    status = item["status"]
-    progress = _poll_number(item.get("progress"), download.progress)
-    speed = _poll_number(item.get("speed_bps"), 0)
-    if previous[0] == DownloadStatus.PENDING:
-        # A live snapshot is also an acknowledgement after a lost response.
-        download.error_reason = None
-    download.status = status
-    if progress is not None:
-        download.progress = min(progress, 100.0)
-    download.speed_bps = min(int(speed), 2**63 - 1) if status == DownloadStatus.DOWNLOADING else 0
-    if previous[0] != status:
-        record_download_transition(previous[0], status, "poll")
-    return previous != (download.status, download.progress, download.speed_bps)
 
 
 def _unpacked_paths(folder: Path, kind: str | None, whitelist: set[Path]) -> list[Path]:
@@ -245,7 +222,7 @@ class DownloadService:
         if not download:
             return None
         status = download.status.lower()
-        if status in ("completed", "imported", "failed", "cancelled"):
+        if status in FINISHED_TRANSFERS:
             raise JobFinished(status)
         if not (download.external_id and download.downloader_id):
             raise ValueError("Download has not been submitted")
@@ -262,17 +239,7 @@ class DownloadService:
         finally:
             await client.close()
 
-        # An in-memory transfer can resume immediately. A restored job has
-        # to wait for a slot. Use the downloader's acknowledged state.
-        download.status = {
-            "queued": DownloadStatus.QUEUED,
-            "paused": DownloadStatus.PAUSED,
-            "downloading": DownloadStatus.DOWNLOADING,
-        }[job["status"]]
-        download.speed_bps = 0
-        self.db.add(download)
-        await self.db.commit()
-        return download
+        return await acknowledge_transfer(self.db, download, job["status"])
 
     async def pause(self, download_id: uuid.UUID) -> Download | None:
         return await self._set_paused(download_id, True)
@@ -466,43 +433,7 @@ class DownloadService:
         classification. Skip rows held by a webhook or user action until the
         next poll, and never let a stale snapshot undo a finished transfer.
         """
-        items = poll_snapshot(await client.get_downloads())
-        if not items:
-            return 0
-        result = await self.db.execute(
-            select(Download)
-            .where(
-                Download.downloader_id == downloader.guid,
-                Download.external_id.in_(items),
-                Download.status.not_in(DownloadStatus.ACTIVE_EXCLUSIONS),
-            )
-            .with_for_update(skip_locked=True)
-            .execution_options(populate_existing=True)
-        )
-        updated = 0
-        promotions: list[tuple[str, int]] = []
-        for download in result.scalars().all():
-            job_id = download.external_id
-            if not job_id:
-                continue
-            item = items[job_id]
-            actual = item.get("priority")
-            if isinstance(actual, int) and 1 <= actual <= PLAY_NOW:
-                if actual > download.priority:
-                    # Preserve a boost accepted before the server update.
-                    download.priority = actual
-                elif (
-                    actual < download.priority
-                    and download.priority in (PREFETCH, PLAY_NOW)
-                    and item["status"] != DownloadStatus.PAUSED
-                ):
-                    promotions.append((job_id, download.priority))
-            if _apply_poll_item(download, item):
-                updated += 1
-        await self.db.commit()
-        for job_id, priority in promotions:
-            await promote_existing(client, job_id, priority)
-        return updated
+        return await sync_live_transfers(self.db, downloader, client)
 
     is_valid_video_file = staticmethod(is_import_video)
 

@@ -6,11 +6,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition import tasks
 from streamarr.modules.acquisition.services import policy, search_dispatch
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
-from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH
+from streamarr.modules.downloads.clients.base import PLAY_NOW, PREFETCH, JobFinished
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 from streamarr.modules.downloads.models.downloader import Downloader
@@ -291,3 +292,57 @@ async def test_torrent_pause_failure_keeps_the_transfer_running(
         await service.pause(job.guid)
     await db_session.refresh(job)
     assert (job.status, job.speed_bps) == ("Downloading", 1234)
+
+
+@pytest.mark.parametrize("pause", [True, False])
+@pytest.mark.parametrize("final", ["Completed", "Imported", "Failed", "Cancelled"])
+async def test_late_command_cannot_undo_a_finished_transfer(
+    db_session, test_db_engine, monkeypatch, pause, final
+):
+    job = await saved_job(db_session, status="Downloading" if pause else "Paused")
+    receipt = {"attempt": 1, "files": ["test.mkv"]} if final == "Completed" else None
+
+    async def delayed_ack(job_id):
+        # The webhook commits on another connection before the HTTP reply arrives.
+        async with AsyncSession(test_db_engine) as other:
+            finished = await other.get(Download, job.guid)
+            finished.status = final
+            finished.progress = 100
+            finished.import_receipt = receipt
+            await other.commit()
+        return {"id": job_id, "status": "paused" if pause else "queued"}
+
+    client = AsyncMock()
+    client.pause_download.side_effect = client.resume_job.side_effect = delayed_ack
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    service = DownloadService(db_session)
+    change = service.pause if pause else service.resume
+    with pytest.raises(JobFinished) as exc:
+        await change(job.guid)
+    assert exc.value.status == final.lower()
+    client.close.assert_awaited_once()
+    await db_session.refresh(job)
+    assert (job.status, job.progress, job.import_receipt) == (final, 100, receipt)
+
+
+async def test_pause_reply_is_scoped_to_the_original_external_job(
+    db_session, test_db_engine, monkeypatch
+):
+    job = await saved_job(db_session, status="Downloading")
+    new_id = str(uuid4())
+
+    async def replace(job_id):
+        async with AsyncSession(test_db_engine) as other:
+            replacement = await other.get(Download, job.guid)
+            replacement.external_id = new_id
+            replacement.speed_bps = 123
+            await other.commit()
+        return {"id": job_id, "status": "paused"}
+
+    client = AsyncMock()
+    client.pause_download.side_effect = replace
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    with pytest.raises(ValueError):
+        await DownloadService(db_session).pause(job.guid)
+    await db_session.refresh(job)
+    assert (job.external_id, job.status, job.speed_bps) == (new_id, "Downloading", 123)
