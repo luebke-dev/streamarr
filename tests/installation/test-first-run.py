@@ -10,9 +10,11 @@ from urllib.request import Request, urlopen
 BASE = "http://127.0.0.1:" + str(int(os.getenv("FRONTEND_PORT", "3000")))
 
 
-def request_api(path, payload=None):
+def request_api(path, payload=None, *, token=None):
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     if path == "install/setup" and os.getenv("STREAMARR_TEST_SETUP_KEY"):
         headers["X-Streamarr-Setup-Key"] = os.environ["STREAMARR_TEST_SETUP_KEY"]
     request = Request(BASE + "/api/" + path, data=data, headers=headers)
@@ -28,6 +30,7 @@ def wizard(path, payload=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--check-queue", action="store_true")
     args = parser.parse_args()
     with urlopen(BASE + "/install", timeout=10) as response:
         assert b'q-app' in response.read()
@@ -43,6 +46,16 @@ def main():
         "email": account["email"], "password": account["password"],
     })
     assert login["access_token"]
+    if args.check_queue:
+        page = request_api(
+            "downloads/queue?group=paused&search=Paused%20fixture&per_page=1",
+            token=login["access_token"],
+        )
+        assert page["total"] == 1 and page["groups"]["paused"] == 1
+        job, = page["items"]
+        assert job["title"] == "Paused fixture"
+        assert job["group"] == "paused" and job["progress"] == 35
+        print("Verified the paused job and its progress through the upgraded queue")
     status = wizard("status")
     assert status["installed"] and status["has_users"]
     assert status["site_name"] == account["site_name"]

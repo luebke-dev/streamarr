@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Exercise a real schema transition in a disposable, loopback-only project.
+# Upgrade a released stack and restore its backup in a disposable, loopback-only project.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 candidate=${1:?Pass the candidate image tag}
 [[ $candidate =~ ^[[:alnum:]_][[:alnum:]_.-]{0,127}$ ]] || exit 2
-baseline=${2:-2026.12.0-beta.4}
+baseline=${2:-2026.12.0-rc.2}
+[[ $candidate != "$baseline" ]] || { echo "Candidate and baseline must differ" >&2; exit 2; }
 baseline_runner=lightrays
 # Pin the released Compose file itself so moving paths or rewriting history
 # cannot change which configuration is paired with the baseline images.
@@ -23,6 +24,12 @@ case "$baseline" in
     2026.12.0-beta.4)
         baseline_compose_blob=5ba9028c6633906c28e742929e21f3bb34c69be7
         expected_schema=plays001
+        expected_grants='["activity"]'
+        baseline_runner=coordinator
+        ;;
+    2026.12.0-rc.2)
+        baseline_compose_blob=e779943c61777a95da1858a36822d6ede919216e
+        expected_schema=assistant002
         expected_grants='["activity"]'
         baseline_runner=coordinator
         ;;
@@ -70,6 +77,14 @@ sql() {
 schema() {
     sql <<< 'SELECT version_num FROM alembic_version'
 }
+verify_backend_image() {
+    local image
+    image=$(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q backend)")
+    if [[ $image != */streamarr-backend:"$1" ]]; then
+        echo "Expected backend tag $1, running $image" >&2
+        exit 1
+    fi
+}
 library_state() {
     sql <<'SQL'
 SELECT guid, type, path, enabled FROM libraries ORDER BY guid;
@@ -95,7 +110,7 @@ verify_runner() {
     test "$(sql <<<"SELECT value::jsonb FROM settings WHERE key='$namespace.inactivity_notification'")" = 30
 }
 verify() {
-    python3 "$here/test-first-run.py" --verify
+    python3 "$here/test-first-run.py" --verify "$@"
     test "$(key_hash)" = "$key"
     test "$(library_state)" = "$original"
     if [[ $(schema) != tmdbscope001 ]]; then
@@ -103,6 +118,7 @@ verify() {
     fi
 }
 docker compose up -d --wait --wait-timeout 300
+verify_backend_image "$baseline"
 setup_key=$(docker compose run -T --rm --no-deps backend python -m streamarr.runtime.setup_key)
 [[ "$setup_key" =~ ^[a-zA-Z0-9_-]{32}$ ]]
 STREAMARR_TEST_SETUP_KEY="$setup_key" python3 "$here/test-first-run.py"
@@ -195,8 +211,15 @@ cp "$here/../../deployment/docker/docker-compose.yml" compose.yaml
 printf 'IMAGE_TAG=%s\n' "$candidate" >.env
 docker compose up -d --wait --wait-timeout 300
 after=$(schema)
-test -n "$after" && test "$before" != "$after" || exit 1
-verify
+# Releases can share a schema. Check the actual running image and its migration
+# head, then read the old job through the candidate's authenticated queue API.
+verify_backend_image "$candidate"
+head=$(docker compose exec -T backend /app/.venv/bin/alembic heads)
+if [[ -z $after || "$head" != "$after (head)" ]]; then
+    echo "Expected migration head $head, found schema $after" >&2
+    exit 1
+fi
+verify --check-queue
 verify_runner coordinator
 test "$(sql <<<"$request_sql")" = "$request"
 test "$(sql <<<"$issue_sql")" = "$issue"
@@ -216,6 +239,7 @@ cp "$snapshot/compose.yaml" compose.yaml
 cp "$snapshot/.env" .env
 export DATA_DIR="$root/restored"
 bash streamarr.sh restore "$snapshot"
+verify_backend_image "$baseline"
 test "$(schema)" = "$before"
 verify
 verify_runner "$baseline_runner"
