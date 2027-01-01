@@ -13,7 +13,7 @@ Choose a component below or run the development stack on a dedicated Linux machi
 | `apps/server/` | FastAPI REST API + TaskIQ workers (Python 3.13, SQLModel/SQLAlchemy async, Alembic) |
 | `apps/client/` | Quasar 2 and Vue 3 for web, Tauri 2 desktop and Capacitor 7 mobile clients |
 | `services/coordinator/` | WebRTC game-streaming server (Rust, GStreamer) |
-| `services/downloaders/` | `torrent/` and `usenet/` Rust downloader services |
+| `services/downloaders/` | Rust services in `torrent/`, `usenet/` and `ytdlp/`, with shared code in `common/` |
 | `deployment/` | Docker Compose, Helm chart, installer, backup tooling |
 | `images/` | FFmpeg, proxy configuration, Wine and RetroArch |
 | `tests/` | Browser and deployment tests across applications |
@@ -141,13 +141,17 @@ Run each example from the repository root.
 
 === "Rust services"
 
-    Check both downloader crates with Cargo. For Coordinator, the Compose build supplies GStreamer and its development libraries. Rebuild the image when changing Rust code.
+    Check the shared downloader code and all three services with Cargo. For Coordinator, the Compose build supplies GStreamer and its development libraries. Rebuild the image when changing Rust code.
 
     ```bash
+    cargo check --locked --manifest-path services/downloaders/common/Cargo.toml
     cargo check --locked --manifest-path services/downloaders/torrent/Cargo.toml
     cargo check --locked --manifest-path services/downloaders/usenet/Cargo.toml
+    cargo check --locked --manifest-path services/downloaders/ytdlp/Cargo.toml
     docker compose -f compose.dev.yaml up -d --build coordinator
     ```
+
+    The [admin queue](../administration/downloaders.md#administrator-api) reads one live snapshot per downloader. For jobs missing from that snapshot, the server signs a `GET /api/status/jobs?ids=…` request with up to 128 comma-separated UUIDs. The response maps known terminal jobs to `completed`, `failed`, `missing_segments` or `cancelled`. An absent key leaves the saved status unchanged. A completed transfer still needs a successful import.
 
 === "Docs"
 

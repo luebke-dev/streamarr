@@ -104,8 +104,11 @@ An incomplete direct unpack can be retried after download and repair. If a valid
 | `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Optional fields are `pipeline_requests`, `max_concurrent_jobs` and `direct_unpack`. Supply `password` on first setup and when changing host, port, TLS or username. |
 | `GET /api/downloaders/{downloader_id}/status` | Read queue state, counters, connections or peers, and WireGuard status including the cached public IP. Use the downloader UUID, or `usenet`, `torrent` or `ytdlp` for discovery. The response excludes keys and profile data. |
 | `PUT /api/downloaders/internal/{service}/wireguard` | Supply `enabled` and the profile text in `profile` on first use. Disabling an active VPN requires `confirm_direct: true`. Set `remove: true` as well to forget the saved profile. |
+| `GET /api/downloads/queue` | Read a page of jobs with live status and counts. Use `page` and `per_page` (default 24, maximum 100). Filter by `group`, `search` or `user_guid`. |
 | `POST /api/downloads/control/{downloader_id}/{action}` | Use a registered downloader UUID and either `pause` or `resume`. The server checks storage before resuming. |
 | `POST /api/downloads/{download_id}/retry-submission` | Retry one pending job after restoring indexer access. A 409 means the server could not confirm a new submission. |
+
+For the server queue, keep `overview.revision` from the first page. Pass it as `known_revision` when checking for progress. A response with `updates` replaces live progress only. A response with `items` replaces the page and its counters. Fetch the page without a revision periodically to pick up imports and other changes to the saved history.
 
 Use an authenticated, protected connection. A provider directory error means the API cannot access its configuration mount. In Compose, the API writes to `/run/streamarr-nntp` and the Usenet service reads that directory. Protect the backing directory when taking backups.
 
@@ -151,7 +154,7 @@ For movies and episodes requested with **Play now** and episodes fetched with **
 
 If a Usenet provider temporarily stops responding, the downloader keeps the same jobs and their saved progress. It retries when the provider is available again. Check the provider settings if the queue stays idle.
 
-**Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** refreshes automatically. The cards show active transfers first, ordered by progress. Filter by state or search by title, release, downloader or user. The link under the total rate opens **Downloaders**.
+**Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** refreshes automatically. Active transfers appear first, ordered by progress. Search by title, episode number, release, downloader or user. The search covers the entire history. The numbers on the status filters count all jobs, including those outside the search results. The link under the total rate opens **Downloaders**.
 
 - **Pause all** and **Resume all** affect the configured queue across clients.
 - Use the pause or resume action on a card to control a single transfer. Pausing a torrent frees its download slot. When you resume it, the client checks the pieces already on disk before requesting missing data.

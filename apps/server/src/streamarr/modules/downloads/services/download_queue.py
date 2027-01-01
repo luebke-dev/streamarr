@@ -17,7 +17,11 @@ from streamarr.modules.downloads.services.download_status import (
     can_retry_submission,
     download_phase,
 )
-from streamarr.modules.downloads.services.queue_results import show_queue_results
+from streamarr.modules.downloads.services.queue_results import (
+    CHECKABLE,
+    apply_outcome,
+    show_queue_results,
+)
 from streamarr.modules.media.models.media import (
     MediaItem,
     MediaRelease,
@@ -144,6 +148,13 @@ async def list_downloads(
         query = query.where(Download.user_guid == user_guid)
     if limit is not None:
         query = query.limit(limit)
+    return await read_downloads(db, query)
+
+
+async def read_downloads(
+    db: AsyncSession, query, *, outcomes: dict[UUID, str] | None = None
+) -> list[dict]:
+    """Hydrate only the selected rows. A page already owns its snapshot."""
     query = query.options(
         _title_path(),
         joinedload(Download.started_by).load_only(User.first_name, User.last_name),
@@ -215,12 +226,11 @@ async def list_downloads(
             }
         )
 
-        if (
-            download.downloader
-            and download.external_id
-            and status.lower() in ("queued", "paused", "downloading", "in_progress")
-        ):
-            candidates[download.downloader].append(response[-1])
+        if download.downloader and download.external_id and status.lower() in CHECKABLE:
+            if outcomes is None:
+                candidates[download.downloader].append(response[-1])
+            elif result := outcomes.get(download.guid):
+                apply_outcome(response[-1], result)
 
     await asyncio.gather(
         *(show_queue_results(d, rows) for d, rows in candidates.items())

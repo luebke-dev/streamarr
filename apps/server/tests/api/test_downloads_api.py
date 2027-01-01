@@ -231,6 +231,35 @@ class TestListDownloads:
         assert item["episode_number"] == 1
         assert "S01E01" in item["display_title"]
 
+    async def test_queue_search_finds_the_visible_episode_label(
+        self, client: AsyncClient, db_session, admin_headers, monkeypatch
+    ):
+        from unittest.mock import AsyncMock
+
+        from streamarr.modules.downloads.services.download_control import (
+            DownloadControlService,
+        )
+
+        monkeypatch.setattr(DownloadControlService, "_clients", AsyncMock(return_value=[]))
+        downloader = await _create_downloader(db_session)
+        _, _, _, link = await _create_episode_with_release_link(db_session)
+        episode = await _create_download(
+            db_session,
+            downloader.guid,
+            title="private-id",
+            media_release_link_guid=link.guid,
+        )
+        await _create_download(db_session, downloader.guid, title="C title")
+        for search in ("S01E01", "Breaking Bad - S01E01 - Pilot", ""):
+            response = await client.get(
+                "/api/downloads/queue",
+                headers=admin_headers,
+                params={"search": search, "order_by": "label", "per_page": 1},
+            )
+            assert response.status_code == 200
+            assert response.json()["total"] == (1 if search else 2)
+            assert response.json()["items"][0]["guid"] == str(episode.guid)
+
     async def test_list_downloads_with_started_by_user(
         self, client: AsyncClient, db_session, test_user, admin_headers
     ):

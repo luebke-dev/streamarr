@@ -15,6 +15,9 @@ NORMAL = 5
 PREFETCH = 9
 PLAY_NOW = 10
 
+# Keep a signed GET (including query string) below common proxy URI limits.
+JOB_RESULTS_LIMIT = 128
+
 
 class JobFinished(ValueError):
     """The named job finished before a pause or resume could take effect."""
@@ -185,6 +188,23 @@ class HttpDownloader(ABC):
         if not isinstance(job, dict):
             raise ValueError("Invalid job details")
         return job
+
+    async def get_job_results(self, ids: list[str]) -> dict[str, str]:
+        """Only signed, ID-scoped terminal summaries, never files or release text."""
+        if not 1 <= len(ids) <= JOB_RESULTS_LIMIT:
+            raise ValueError("Invalid job result batch size")
+        requested = {str(UUID(value)) for value in ids}
+        results = await self._request(
+            "GET", "/api/status/jobs", params={"ids": ",".join(sorted(requested))}
+        )
+        if not isinstance(results, dict):
+            raise ValueError("Invalid job results")
+        return {
+            key: value
+            for key, value in results.items()
+            if key in requested
+            and value in ("completed", "failed", "cancelled", "missing_segments")
+        }
 
     async def promote_job(self, job_id: str, *, priority: int = PLAY_NOW) -> bool:
         """Boost the existing transfer without resuming paused jobs."""

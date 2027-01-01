@@ -11,7 +11,10 @@ from streamarr.infrastructure.storage import capacity
 from streamarr.modules.downloads.clients.base import JobFinished
 from streamarr.modules.downloads.services import download_queue
 from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.download_control import DownloadControlService
 from streamarr.modules.downloads.services.download_status import retry_receipts
+from streamarr.modules.downloads.services.downloader import DownloaderService
+from streamarr.modules.downloads.services.queue_page import QueueQuery, queue_page
 
 router = APIRouter()
 
@@ -87,19 +90,43 @@ async def downloads_overview(
     limit: int | None = Query(None, ge=1, le=100),
 ):
     """Live queue state: counts, aggregate rate, per-job progress, pause state."""
-    from streamarr.modules.downloads.services.download_control import (
-        DownloadControlService,
-    )
 
     return await DownloadControlService(db).overview(limit=limit)
+
+
+class QueueEntry(DownloadResponse):
+    group: str
+    live: dict | None
+
+
+class QueueProgress(BaseModel):
+    overview: dict
+    updates: list[dict]
+
+
+class QueuePage(BaseModel):
+    items: list[QueueEntry]
+    total: int
+    groups: dict[str, int]
+    overview: dict
+
+
+@router.get("/queue", response_model=QueuePage | QueueProgress)
+async def download_page(
+    db: DatabaseSession, current_user: CurrentSuperuser, params: QueueQuery = Query()
+):
+    """Use one live snapshot for controls, counters, sorting and paged history."""
+
+    overview = await DownloadControlService(db).overview(resolve_titles=False)
+    page = await queue_page(db, overview, params)
+    if "items" in page:
+        await retry_receipts(page["items"])
+    return page
 
 
 @router.post("/control/pause")
 async def pause_download_queue(db: DatabaseSession, current_user: CurrentSuperuser):
     """Pause every configured downloader queue."""
-    from streamarr.modules.downloads.services.download_control import (
-        DownloadControlService,
-    )
 
     return await DownloadControlService(db).pause_all()
 
@@ -112,9 +139,6 @@ async def _ensure_storage():
 @router.post("/control/resume")
 async def resume_download_queue(db: DatabaseSession, current_user: CurrentSuperuser):
     """Resume every configured downloader queue."""
-    from streamarr.modules.downloads.services.download_control import (
-        DownloadControlService,
-    )
 
     await _ensure_storage()
     return await DownloadControlService(db).resume_all()
@@ -128,10 +152,6 @@ async def control_downloader(
     current_user: CurrentSuperuser,
 ):
     """Change one configured queue without affecting individually paused jobs."""
-    from streamarr.modules.downloads.services.download_control import (
-        DownloadControlService,
-    )
-    from streamarr.modules.downloads.services.downloader import DownloaderService
 
     downloader = await DownloaderService(db).get_model_by_id(downloader_id)
     if downloader is None:

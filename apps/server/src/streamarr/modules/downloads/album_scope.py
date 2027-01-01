@@ -80,18 +80,22 @@ def _links():
     )
 
 
+def album_offer_clause():
+    """A direct album or a verified album pack attached to a song."""
+    return MediaReleaseLink.link_type.in_(_INDEXER_LINKS) & (
+        (MediaItem.media_type == MediaType.ALBUMS)
+        | (
+            (MediaItem.media_type == MediaType.SONGS)
+            & (MediaRelease.release_metadata["match_type"].as_string() == _PACK)
+        )
+    )
+
+
 def _album_offers():
     return (
         _links()
         .join(MediaItem, MediaItem.guid == MediaRelease.media_item_guid)
-        .where(
-            MediaReleaseLink.link_type.in_(_INDEXER_LINKS),
-            (MediaItem.media_type == MediaType.ALBUMS)
-            | (
-                (MediaItem.media_type == MediaType.SONGS)
-                & (MediaRelease.release_metadata["match_type"].as_string() == _PACK)
-            ),
-        )
+        .where(album_offer_clause())
     )
 
 

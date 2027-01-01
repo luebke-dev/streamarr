@@ -1,88 +1,97 @@
-"""Show confirmed transfer outcomes without synthesizing completion webhooks."""
+"""Project confirmed transfer outcomes onto admin reads, never infer an import."""
 
 import asyncio
 import logging
 from itertools import batched
 from uuid import UUID
+from weakref import WeakValueDictionary
 
-import httpx
 from cachetools import TTLCache
 
-from streamarr.modules.downloads.clients.base import HttpDownloader, terminal_status
+from streamarr.modules.downloads.clients.base import JOB_RESULTS_LIMIT
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.services.downloader import DownloaderService
 
 logger = logging.getLogger(__name__)
 
-# Bound cold history reads across refreshes. A live job always wins over a
-# cached outcome. A 404 only defers the next check, it never implies success.
-_results: TTLCache[tuple[UUID, str], str | None] = TTLCache(maxsize=4096, ttl=120)
-_MAX_LOOKUPS = 32
+_results: TTLCache[tuple[UUID, str], str | None] = TTLCache(maxsize=16384, ttl=120)
+_checks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
+CHECKABLE = ("queued", "paused", "downloading", "in_progress")
 
 
-async def _lookup(client: HttpDownloader, key: tuple[UUID, str]) -> None:
+def _valid(value: str) -> bool:
     try:
-        job = await client.get_job(key[1])
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            _results[key] = None
-        return
-    except (httpx.HTTPError, TimeoutError, ValueError):
-        return
-    result = terminal_status(job, key[1])
-    if result:
-        # Never pass free-form downloader errors, file names or URLs to the UI.
-        if result == "failed" and "segment(s) missing" in str(job.get("error")):
-            result = "missing_segments"
-        _results[key] = result
+        return isinstance(value, str) and str(UUID(value)) == value
+    except ValueError:
+        return False
 
 
-async def _check(downloader: Downloader, ids: set[str]) -> None:
-    client = DownloaderService.get_client(downloader)
+def _cached_outcomes(
+    guid: UUID, ids: set[str], active: set[str]
+) -> tuple[dict[str, str], list[str]]:
+    # Invalidate inside the lock. A concurrent batch may have just published
+    # results for a job which has since reappeared.
+    for key in ids & active:
+        _results.pop((guid, key), None)
+    confirmed = {}
+    missing = []
+    for key in ids - active:
+        try:
+            result = _results[guid, key]
+        except KeyError:
+            missing.append(key)
+        else:
+            if result:
+                confirmed[key] = result
+    return confirmed, missing
+
+
+async def transfer_outcomes(
+    downloader: Downloader, ids: set[str], active: set[str] | None = None
+) -> dict[str, str]:
+    """Resolve missing jobs in bounded batches per service and share concurrent reads."""
+    ids = {key for key in ids if _valid(key)}
+    if not ids:
+        return {}
+    guid = downloader.guid
+    results: dict[str, str] = {}
+    client = None
     try:
         async with asyncio.timeout(2):
-            for job in await client.get_downloads():
-                job_id = job.get("external_id")
-                if isinstance(job_id, str) and job_id in ids:
-                    ids.remove(job_id)
-                    _results.pop((downloader.guid, job_id), None)
-            missing = [(downloader.guid, job_id) for job_id in ids]
-            uncached = [key for key in missing if key not in _results]
-            for batch in batched(uncached[:_MAX_LOOKUPS], 4, strict=False):
-                await asyncio.gather(*(_lookup(client, key) for key in batch))
+            if active is None:
+                client = DownloaderService.get_client(downloader)
+                active = {job["external_id"] for job in await client.get_downloads()}
+            async with _checks.setdefault(guid, asyncio.Lock()):
+                results, missing = _cached_outcomes(guid, ids, active)
+                for batch in batched(sorted(missing), JOB_RESULTS_LIMIT, strict=False):
+                    client = client or DownloaderService.get_client(downloader)
+                    outcomes = await client.get_job_results(list(batch))
+                    results.update(outcomes)
+                    for key in batch:
+                        _results[guid, key] = outcomes.get(key)
+    except Exception as exc:
+        # Never turn an outage or an absent ID into completion.
+        logger.debug("Queue results unavailable for %s (%s)", guid, type(exc).__name__)
     finally:
-        await client.close()
+        if client is not None:
+            await client.close()
+    return results
+
+
+def apply_outcome(row: dict, result: str) -> None:
+    row.update(
+        status="Failed" if result == "missing_segments" else result.capitalize(),
+        downloader_result=result,
+        status_phase=None,
+        status_detail=None,
+        error_reason=None,
+        speed_bps=0,
+        progress=100 if result == "completed" else None,
+    )
 
 
 async def show_queue_results(downloader: Downloader, rows: list[dict]) -> None:
-    """Project onto admin response dictionaries only. Keep the import path intact."""
-    ids = set()
+    outcomes = await transfer_outcomes(downloader, {row["external_id"] for row in rows})
     for row in rows:
-        try:
-            job_id = row["external_id"]
-            if isinstance(job_id, str) and str(UUID(job_id)) == job_id:
-                ids.add(job_id)
-        except ValueError:
-            continue
-    if not ids:
-        return
-    try:
-        await _check(downloader, ids)
-    except Exception as exc:
-        # Preserve the history even if one of the configured services is offline.
-        logger.debug(
-            "Queue results unavailable for %s (%s)", downloader.guid, type(exc).__name__
-        )
-    for row in rows:
-        job_id = row["external_id"]
-        if job_id not in ids or not (result := _results.get((downloader.guid, job_id))):
-            continue
-        row.update(
-            status="Failed" if result == "missing_segments" else result.capitalize(),
-            downloader_result=result,
-            status_phase=None,
-            status_detail=None,
-            error_reason=None,
-            speed_bps=0,
-            progress=100 if result == "completed" else None,
-        )
+        if result := outcomes.get(row["external_id"]):
+            apply_outcome(row, result)

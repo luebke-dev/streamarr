@@ -173,6 +173,47 @@ async def playback_download_state(download: Download) -> dict[str, Any]:
     }
 
 
+def _live_job(
+    downloader: Downloader, job: dict, paused: bool | None
+) -> dict[str, Any] | None:
+    """Normalize once for both the dashboard and the paged queue."""
+    raw = download_status_value(job.get("status")) or ""
+    status = _QUEUE_ALIASES.get(raw, raw)
+    if status not in _QUEUE_STATUSES:
+        return None
+    paused_by_queue = paused and status == "downloading"
+    if paused_by_queue:
+        status = "paused"
+    try:
+        speed = int(job.get("speed_bps") or 0) if status == "downloading" else 0
+        progress = float(job.get("progress") or 0)
+        downloaded = int(job.get("downloaded_bytes") or 0)
+        total = int(job.get("total_bytes") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    # The SQL snapshot stores these byte counters as signed 64-bit numbers.
+    if not 0 <= progress <= 100 or not all(
+        0 <= n < 2**63 for n in (downloaded, total, speed)
+    ):
+        return None
+    processing = job.get("processing") if status == "downloading" else None
+    if processing and processing["phase"] != "recovering":
+        speed = 0
+    return {
+        "id": str(job.get("external_id") or job.get("id") or job.get("guid") or ""),
+        "name": str(job.get("name") or job.get("title") or ""),
+        "status": status,
+        **({"paused_by_queue": True} if paused_by_queue else {}),
+        "progress": progress,
+        "speed_bps": speed,
+        **({"processing": processing} if processing else {}),
+        "downloaded_bytes": downloaded,
+        "total_bytes": total,
+        "downloader": downloader.label,
+        "downloader_guid": downloader.guid,
+    }
+
+
 class DownloadControlService:
     """Aggregate queue control across every configured downloader."""
 
@@ -238,7 +279,9 @@ class DownloadControlService:
             "error": None if reachable and available else "Queue status unavailable",
         }, jobs if isinstance(jobs, list) else None
 
-    async def overview(self, limit: int | None = None) -> dict[str, Any]:
+    async def overview(
+        self, limit: int | None = None, *, resolve_titles: bool = True
+    ) -> dict[str, Any]:
         """Queue state plus live job figures, ready for the UI."""
         downloaders: list[dict[str, Any]] = []
         active: list[dict[str, Any]] = []
@@ -254,48 +297,9 @@ class DownloadControlService:
                 unavailable.add(downloader.guid)
                 continue
             for job in jobs:
-                state = download_status_value(job.get("status")) or ""
-                status = _QUEUE_ALIASES.get(state, state)
-                if status not in _QUEUE_STATUSES:
-                    continue
-                paused_by_queue = entry["paused"] and status == "downloading"
-                if paused_by_queue:
-                    status = "paused"
-                try:
-                    speed = (
-                        int(job.get("speed_bps") or 0) if status == "downloading" else 0
-                    )
-                    progress = float(job.get("progress") or 0)
-                    downloaded = int(job.get("downloaded_bytes") or 0)
-                    total = int(job.get("total_bytes") or 0)
-                except (ValueError, TypeError, OverflowError):
-                    continue
-                if not 0 <= progress <= 100 or min(downloaded, total, speed) < 0:
-                    continue
-                processing = job.get("processing") if status == "downloading" else None
-                if processing and processing["phase"] != "recovering":
-                    speed = 0
-                speed_total += speed
-                active.append(
-                    {
-                        "id": str(
-                            job.get("external_id")
-                            or job.get("id")
-                            or job.get("guid")
-                            or ""
-                        ),
-                        "name": job.get("name") or job.get("title") or "",
-                        "status": status,
-                        **({"paused_by_queue": True} if paused_by_queue else {}),
-                        "progress": progress,
-                        "speed_bps": speed,
-                        **({"processing": processing} if processing else {}),
-                        "downloaded_bytes": downloaded,
-                        "total_bytes": total,
-                        "downloader": downloader.label,
-                        "downloader_guid": downloader.guid,
-                    }
-                )
+                if item := _live_job(downloader, job, entry["paused"]):
+                    speed_total += item["speed_bps"]
+                    active.append(item)
 
         controllable = [d for d in downloaders if d["paused"] is not None]
         active.sort(
@@ -316,16 +320,17 @@ class DownloadControlService:
         for job in active:
             counts[job["status"]] += 1
         preview = active[:limit]
-        # The dashboard requests the full queue but only displays running jobs.
-        ids = [
-            row["id"]
-            for row in preview
-            if row["id"] and (limit is not None or row["status"] == "downloading")
-        ]
-        titles = await queue_titles(self.db, ids) if ids else {}
-        for row in preview:
-            key = (row["downloader_guid"], row["id"])
-            row["name"] = titles.get(key) or row["name"]
+        if resolve_titles:
+            # The dashboard requests the full queue but only displays running jobs.
+            ids = [
+                row["id"]
+                for row in preview
+                if row["id"] and (limit is not None or row["status"] == "downloading")
+            ]
+            titles = await queue_titles(self.db, ids) if ids else {}
+            for row in preview:
+                key = (row["downloader_guid"], row["id"])
+                row["name"] = titles.get(key) or row["name"]
         return {
             "counts": counts,
             "speed_bps": speed_total,
