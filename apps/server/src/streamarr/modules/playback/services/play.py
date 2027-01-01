@@ -40,7 +40,9 @@ from streamarr.modules.playback.services.decision import (  # noqa: F401  (re-ex
     TranscodingDisallowedError,
     apply_audio_quality_restrictions,
     apply_quality_restrictions,
+    audio_streams,
     build_stream_info,
+    default_audio_index,
     extract_source_info,
     is_direct_playable,
     negotiate_codecs,
@@ -553,14 +555,18 @@ async def prefetch_next_episode(
 # ---------------------------------------------------------------------------
 
 
+def audio_language(stream: dict) -> str:
+    return stream.get("language") or (stream.get("tags") or {}).get("language") or ""
+
+
 def _audio_index(streams, preferences) -> int:
     if not preferences:
         return 0
     for language in preferences:
         for index, stream in enumerate(streams):
-            if _match_language(stream.get("language", ""), language):
+            if _match_language(audio_language(stream), language):
                 return index
-    return next((i for i, stream in enumerate(streams) if stream.get("default")), 0)
+    return default_audio_index(streams)
 
 
 def _subtitle_index(streams, language) -> int | None:
@@ -597,9 +603,7 @@ def select_streams_for_user(
     # FFmpeg's -map uses indices relative to the stream type.
     data = probe_data or {}
     return {
-        "audio_stream": _audio_index(
-            data.get("audio_streams") or [], preferred_audio_languages
-        ),
+        "audio_stream": _audio_index(audio_streams(data), preferred_audio_languages),
         "subtitle_stream": _subtitle_index(
             data.get("subtitle_streams") or [], preferred_subtitle_language
         ),

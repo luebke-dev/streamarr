@@ -70,15 +70,9 @@ pub struct PlaybackPlan {
 }
 
 impl PlaybackPlan {
-    /// The `aid`/`sid` values mpv should be given, as property calls.
-    ///
-    /// Separate from `options` because mpv wants these *after* the file is loaded —
-    /// the track list does not exist before that, which is defect 5 of spike 0.3.
+    /// Subtitle properties that depend on the loaded track list.
     pub fn track_properties(&self) -> Vec<(&'static str, serde_json::Value)> {
         let mut out = Vec::new();
-        if let Some(value) = self.tracks.audio_choice().mpv_value() {
-            out.push(("aid", value));
-        }
         if let Some(value) = self.tracks.subtitle_choice().mpv_value() {
             out.push(("sid", value));
         }
@@ -157,7 +151,12 @@ pub fn plan_playback(
 
     let preferences: &Preferences = &profile.preferences;
     let tracks = TrackPreference {
-        audio_index: None,
+        // mpv uses one-based audio IDs. An HLS rendition already contains only
+        // the chosen track, so the file's index must never be applied to it.
+        audio_index: response
+            .audio_track
+            .filter(|_| response.is_direct_play())
+            .and_then(|index| index.checked_add(1)),
         subtitle_index: None,
         audio_language: preferences.audio_language.clone(),
         subtitle_language: preferences.subtitle_language.clone(),
@@ -169,6 +168,12 @@ pub fn plan_playback(
         hdr,
         ..Default::default()
     };
+    // Select before loadfile so even the first sample is in the requested language.
+    // The embedded engine is reused, including when the next file has one track.
+    options.extra_args.push(match tracks.audio_index {
+        Some(id) => format!("--aid={id}"),
+        None => "--aid=auto".to_string(),
+    });
     if let Some(argument) = hls_auth_argument(response) {
         options.extra_args.push(argument);
     }
@@ -379,12 +384,46 @@ mod tests {
             token: "t0ken".to_string(),
             session_id: Some("sess-1".to_string()),
             media_source_id: None,
+            audio_track: None,
             method,
             direct_stream: direct,
             duration: Some(3600.0),
             width: Some(1920),
             height: Some(1080),
             reasons: Default::default(),
+        }
+    }
+
+    #[test]
+    fn only_direct_play_uses_the_original_audio_index() {
+        for (method, track, expected) in [
+            ("direct_play", Some(0), "--aid=1"),
+            ("direct_play", Some(4), "--aid=5"),
+            ("direct_play", None, "--aid=auto"),
+            ("direct_stream", Some(4), "--aid=auto"),
+            ("transcode", Some(4), "--aid=auto"),
+        ] {
+            let response = PlayResponse::parse(&serde_json::json!({
+                "token": "test", "session_id": "session", "playback_method": method,
+                "audio_track": track,
+            }))
+            .unwrap();
+            let plan = plan_playback(
+                &response,
+                &server(),
+                &profile(),
+                std::path::Path::new("/tmp/p"),
+                0.,
+                None,
+                false,
+                HdrMode::Auto,
+            )
+            .unwrap();
+            assert!(plan.options.to_args().iter().any(|arg| arg == expected));
+            assert!(plan
+                .track_properties()
+                .iter()
+                .all(|(name, _)| *name != "aid"));
         }
     }
 

@@ -334,7 +334,7 @@ export function useNativePlayback({
     id,
     itemGuid,
     startOverride,
-    { height = null, offlineKey, localOnly = false, mediaSourceId, confirmedQuality },
+    { height = null, offlineKey, localOnly = false, mediaSourceId, confirmedQuality, audioTrack },
   ) {
     // A previous episode may still occupy the last server transcode slot.
     if (stopping) await stopping
@@ -345,6 +345,7 @@ export function useNativePlayback({
     selection = {
       ...(mediaSourceId && { mediaSourceId }),
       ...(confirmedQuality && { confirmedQuality }),
+      ...(audioTrack != null && { audioTrack }),
     }
     return begin(id, itemGuid, startOverride, () =>
       offlineKey

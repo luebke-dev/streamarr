@@ -84,6 +84,11 @@ export function usePlaybackOutput({
       await nativePlayer.open({
         url,
         ...subtitle,
+        ...(response.direct_play &&
+          response.audio_track != null && {
+            audioTrack: response.audio_track,
+            audioLanguage: response.audio_language || undefined,
+          }),
         headers: playToken.value ? { Authorization: `Bearer ${playToken.value}` } : undefined,
         startPosition,
         ...(sessionId.value && !directStreamUrl.value

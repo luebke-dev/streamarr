@@ -52,7 +52,8 @@ export async function startPlayback(mediaId, options = {}) {
   // Detect client codec capabilities
   const capabilities = await getCodecCapabilities()
 
-  const params = {}
+  // The Web player cannot reliably switch embedded tracks in a direct MP4.
+  const params = { direct_audio_tracks: options.direct_audio_tracks === true }
 
   for (const key of ['video_codecs', 'audio_codecs', 'containers']) {
     const param = 'supported_' + key

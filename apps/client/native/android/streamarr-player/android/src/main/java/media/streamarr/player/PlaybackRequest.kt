@@ -50,6 +50,9 @@ data class PlaybackRequest(
     val subtitleDataUrl: String? = null,
     /** Subtitle language tag, for the track's label. */
     val subtitleLanguage: String? = null,
+    /** Audio-relative index in a direct file, never an index into a remuxed stream. */
+    val audioTrack: Int? = null,
+    val audioLanguage: String? = null,
     val startPaused: Boolean = false,
     val gameOverlay: Boolean = false,
     val videoVolume: Float = 1f,
@@ -99,6 +102,8 @@ data class PlaybackRequest(
                 subtitleLanguage = source.optString("subtitleLanguage", "").takeIf { it.isNotBlank() },
                 mimeType = mimeType,
                 startPosition = source.optDouble("startPosition", 0.0).coerceAtLeast(0.0),
+                audioTrack = source.optInt("audioTrack", -1).takeIf { it >= 0 },
+                audioLanguage = source.optString("audioLanguage", "").takeIf { it.isNotBlank() },
                 startPaused = source.optBoolean("startPaused", false),
                 gameOverlay = source.optBoolean("gameOverlay", false),
                 videoVolume = source.optDouble("videoVolume", 1.0).coerceIn(0.0, 1.0).toFloat(),

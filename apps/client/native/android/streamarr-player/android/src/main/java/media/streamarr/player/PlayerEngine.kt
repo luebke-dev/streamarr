@@ -55,6 +55,7 @@ class PlayerEngine(
     private var player: ExoPlayer? = null
     private var timeline: Player? = null
     private var trackRevision = 0
+    private var pendingAudioTrack: Int? = null
     private var streamRoute: StreamRoute? = null
 
     fun setStreamRoute(source: String, target: String) {
@@ -167,7 +168,13 @@ class PlayerEngine(
         ).createMediaSource(mediaItem)
         streamOffset = request.streamOffset
         mediaDuration = request.mediaDuration
+        pendingAudioTrack = null
+        created.trackSelectionParameters = created.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setPreferredAudioLanguage(request.audioLanguage)
+            .build()
         created.setMediaSource(source, request.localStartMs)
+        pendingAudioTrack = request.audioTrack
         if (request.gameOverlay) created.volume = request.videoVolume
         created.prepare()
         created.playWhenReady = !request.startPaused
@@ -258,6 +265,7 @@ class PlayerEngine(
             else -> return
         }
 
+        if (trackType == C.TRACK_TYPE_AUDIO) pendingAudioTrack = null
         val builder = current.trackSelectionParameters.buildUpon()
 
         if (trackType == C.TRACK_TYPE_TEXT && trackId == OFF) {
@@ -363,13 +371,35 @@ class PlayerEngine(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                selectInitialAudio(player, tracks)
                 trackRevision++
                 emitState()
             }
         })
     }
 
+    private fun selectInitialAudio(current: ExoPlayer, tracks: Tracks) {
+        var index = pendingAudioTrack ?: return
+        if (current !== player || !tracks.containsType(C.TRACK_TYPE_AUDIO)) return
+        // Count unsupported streams too. Omitting them shifts the file index and
+        // can pick the next language. Media3 falls back to the preferred language.
+        pendingAudioTrack = null
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            if (index < group.length) {
+                if (group.isTrackSupported(index) && !group.isTrackSelected(index)) {
+                    current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+                        .build()
+                }
+                return
+            }
+            index -= group.length
+        }
+    }
+
     private fun releasePlayer(notify: Boolean) {
+        pendingAudioTrack = null
         handler.removeCallbacks(ticker)
         val current = player
         player = null

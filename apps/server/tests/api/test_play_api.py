@@ -1987,3 +1987,61 @@ async def test_hevc_support_alone_does_not_make_dolby_vision_profile_5_playable(
             assert args["dolby_vision_profile"] == 5
             assert args["hdr_source"] is True
             assert args["resolution"] is None
+
+
+@pytest.mark.parametrize(
+    ("track", "can_choose", "expected", "language", "direct"),
+    [
+        (None, True, 4, "de", True),
+        (0, True, 0, "en", True),
+        (5, True, 5, "de", True),
+        (None, False, 4, "de", False),
+        (0, False, 0, "en", True),
+    ],
+)
+async def test_selected_audio_on_direct_files_and_browsers(
+    client, db_session, test_user, user_headers, tmp_path, track, can_choose, expected, language, direct,
+):
+    from streamarr.modules.playback.services import session
+
+    test_user.audio_languages = ["de"]
+    item = await _create_media_item(db_session)
+    path = tmp_path / "multilingual.mp4"
+    path.write_bytes(b"fixture")
+    probe = {
+        "video_streams": [{"codec_name": "h264", "width": 1920, "height": 1080}],
+        "audio_streams": [
+            {"index": i + 2, "codec_name": "aac", "language": tag, "default": i == 0}
+            for i, tag in enumerate(["eng"] * 4 + ["ger", "deu"])
+        ],
+    }
+    file = await _create_media_file(
+        db_session, item.guid, file_path=str(path), file_name=path.name, format="mp4",
+        probe_data=json.dumps(probe),
+    )
+    params = {
+        "supported_video_codecs": "h264", "supported_audio_codecs": "aac",
+        "media_source_id": str(file.guid), "direct_audio_tracks": can_choose,
+    }
+    if track is not None:
+        params["audio_track"] = track
+    with (
+        patch.object(session, "start_transcode_container", new_callable=AsyncMock) as launch,
+        patch.object(session.PlaybackSessionService, "_start_playback_background_tasks"),
+        patch.object(session, "resolve_play_action", return_value=PlayAction(
+            status="ready", message="Ready", file=file, file_path=str(path), probe_data=probe,
+        )),
+    ):
+        result = await client.post(f"/api/play/{item.guid}", headers=user_headers, params=params)
+        assert result.status_code == 200
+        data = result.json()
+        assert data["audio_track"] == expected
+        if direct:
+            launch.assert_not_awaited()
+            assert data["direct_play"] is True
+            assert data["audio_language"] == language
+        else:
+            assert data["playback_method"] == "direct_stream"
+            launch.assert_awaited_once()
+            assert launch.await_args.kwargs["audio_stream_index"] == expected
+            assert launch.await_args.kwargs["video_codec"] == "copy"

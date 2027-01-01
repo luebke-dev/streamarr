@@ -216,6 +216,7 @@ export function usePlaybackSession({
     override,
     current = capture(),
     mediaSourceId = route.query.media_source_id || '',
+    audioTrack,
   ) {
     try {
       nativePlayer.state.value = { ...nativePlayer.state.value, error: null }
@@ -227,6 +228,7 @@ export function usePlaybackSession({
       const result = await nativePlayer.start(id, override ?? null, {
         confirmedQuality: confirmedQuality.value,
         mediaSourceId,
+        ...(audioTrack != null && { audioTrack }),
       })
       if (!current()) return
       if (result?.play_action) return await handlePlayAction(result.play_action)
@@ -308,11 +310,12 @@ export function usePlaybackSession({
         }
       }
       if (wantsNative && native?.negotiation === 'shell') {
-        await startNativePlayback(override, current, mediaSourceId)
+        await startNativePlayback(override, current, mediaSourceId, options.audio_track)
         return
       }
       if (nativeSurfaceRequested.value) {
         options.direct_file_seek = true
+        options.direct_audio_tracks = true
         void quality.loadServerQualities()
         fallbackTried = false
       }

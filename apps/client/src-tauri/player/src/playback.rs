@@ -134,6 +134,8 @@ pub struct PlayResponse {
     pub token: String,
     pub session_id: Option<String>,
     pub media_source_id: Option<String>,
+    /// Zero-based index among the original file's audio streams.
+    pub audio_track: Option<u32>,
     pub method: PlaybackMethod,
     /// The server's own flag, kept alongside the derived method because the two can
     /// disagree on an unknown method and the flag is the more conservative signal.
@@ -182,6 +184,10 @@ impl PlayResponse {
             token,
             session_id: string_or_none(body, "session_id"),
             media_source_id: string_or_none(body, "media_source_id"),
+            audio_track: body
+                .get("audio_track")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|i| u32::try_from(i).ok()),
             method,
             direct_stream: body
                 .get("direct_stream")

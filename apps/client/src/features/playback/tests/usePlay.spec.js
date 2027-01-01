@@ -40,6 +40,12 @@ it('sends only an explicitly accepted source to the play endpoint', async () => 
     })
     await startPlayback('movie')
     expect(post.mock.lastCall[2].params).not.toHaveProperty('confirmed_quality')
+    expect(post.mock.lastCall[2].params.direct_audio_tracks).toBe(false)
+    await startPlayback('movie', { direct_audio_tracks: true, audio_track: 0 })
+    expect(post.mock.lastCall[2].params).toMatchObject({
+      direct_audio_tracks: true,
+      audio_track: 0,
+    })
   } finally {
     post.mockRestore()
   }

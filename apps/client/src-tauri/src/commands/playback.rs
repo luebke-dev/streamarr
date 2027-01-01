@@ -240,6 +240,7 @@ fn append_source_params(
     path: &mut String,
     media_source_id: Option<&str>,
     confirmed_quality: Option<&str>,
+    audio_track: Option<u32>,
 ) -> Result<(), String> {
     for (key, value) in [
         ("media_source_id", media_source_id),
@@ -249,6 +250,9 @@ fn append_source_params(
             let id = uuid::Uuid::parse_str(value).map_err(|_| "Ungültige Quell-ID")?;
             path.push_str(&format!("&{key}={id}"));
         }
+    }
+    if let Some(index) = audio_track {
+        path.push_str(&format!("&audio_track={index}"));
     }
     Ok(())
 }
@@ -287,6 +291,7 @@ pub async fn play_media(
     local_only: Option<bool>,
     media_source_id: Option<String>,
     confirmed_quality: Option<String>,
+    audio_track: Option<u32>,
 ) -> Result<serde_json::Value, String> {
     let preparing = preload.unwrap_or(false);
     let existing_only = local_only.unwrap_or(false);
@@ -368,6 +373,7 @@ pub async fn play_media(
         &mut path,
         media_source_id.as_deref(),
         confirmed_quality.as_deref(),
+        audio_track,
     )?;
     if existing_only {
         path.push_str("&local_only=true");
@@ -407,6 +413,7 @@ pub async fn play_media(
         && quality_height.is_none()
         && media_source_id.is_none()
         && confirmed_quality.is_none()
+        && audio_track.is_none()
         && requested == 0.
     {
         let mut slot = state.playback().prepared.lock().unwrap();
@@ -1773,12 +1780,12 @@ mod tests {
         let file = uuid::Uuid::new_v4().to_string();
         let release = uuid::Uuid::new_v4().to_string();
         let mut path = String::new();
-        append_source_params(&mut path, Some(&file), Some(&release)).unwrap();
+        append_source_params(&mut path, Some(&file), Some(&release), Some(0)).unwrap();
         assert_eq!(
             path,
-            format!("&media_source_id={file}&confirmed_quality={release}")
+            format!("&media_source_id={file}&confirmed_quality={release}&audio_track=0")
         );
-        assert!(append_source_params(&mut path, None, Some("bad&local_only=false")).is_err());
+        assert!(append_source_params(&mut path, None, Some("bad&local_only=false"), None).is_err());
     }
 
     #[test]

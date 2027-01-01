@@ -397,6 +397,26 @@ def negotiate_codecs(
     )
 
 
+def audio_streams(probe: dict | None) -> list[dict]:
+    """Return tracks in audio-relative order, including raw ffprobe responses."""
+    if not probe:
+        return []
+    streams = probe.get("audio_streams")
+    if streams is not None:
+        return streams
+    return [
+        stream for stream in probe.get("streams") or []
+        if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+    ]
+
+
+def default_audio_index(tracks: list[dict]) -> int:
+    return next((
+        i for i, track in enumerate(tracks)
+        if track.get("default") or (track.get("disposition") or {}).get("default")
+    ), 0)
+
+
 def _primary_streams(probe_data: dict) -> tuple[dict, dict]:
     videos = probe_data.get("video_streams")
     audios = probe_data.get("audio_streams")
@@ -461,10 +481,7 @@ def extract_source_info(probe_data: dict | None, file=None) -> dict:
         if video.get("hdr_format"):
             info["bit_depth"] = 10
 
-    # An HEVC decoder alone displays the IPT-PQ base layer with wrong colours.
-    # No current client advertises end-to-end Dolby Vision profile 5 rendering.
-    if video_hdr_info(probe_data)[1] == 5:
-        info["requires_dovi_mapping"] = True
+    info["requires_dovi_mapping"] = video_hdr_info(probe_data)[1] == 5
 
     for dimension in ("width", "height"):
         info[dimension] = video.get(dimension) or info[dimension]
@@ -830,6 +847,27 @@ def direct_file_eligible(context: PlaybackClientContext, media_file: MediaFile, 
     )
 
 
+def _playback_source(
+    media_file: MediaFile,
+    probe: dict | None,
+    audio_index: int | None,
+    direct_audio_tracks: bool,
+) -> tuple[dict | None, dict]:
+    """Plan codecs and direct play against the track the viewer will hear."""
+    if probe is None:
+        probe = parse_probe_data(media_file.probe_data)
+    info = extract_source_info(probe, media_file)
+    tracks = audio_streams(probe)
+    if audio_index is not None and 0 <= audio_index < len(tracks):
+        if codec := tracks[audio_index].get("codec_name"):
+            info["audio_codec"] = codec
+        # A browser might play either the first or the flagged default track.
+        # Both must agree with the selection, otherwise remux just this audio.
+        if not direct_audio_tracks and (audio_index != 0 or default_audio_index(tracks) != 0):
+            info["requires_audio_mapping"] = True
+    return probe, info
+
+
 def _direct_play_constraints(context, source_info, media_file, requires_lossy_encode):
     direct_reasons: list[str] = []
     direct_stream_reasons: list[str] = []
@@ -838,6 +876,8 @@ def _direct_play_constraints(context, source_info, media_file, requires_lossy_en
         context.supported_video_codecs,
         context.supported_audio_codecs,
     )
+    if source_info.get("requires_audio_mapping"):
+        direct_reasons.append("client needs server-side audio selection")
     if source_info.get("requires_dovi_mapping"):
         direct_reasons.append("Dolby Vision profile 5 requires tone mapping")
         direct_stream_reasons.append("Dolby Vision profile 5 requires tone mapping")
@@ -972,9 +1012,13 @@ class PlaybackDecisionService:
         requested_resolution: str | None,
         start_position: float | None = None,
         raise_on_transcoding_disallowed: bool = False,
+        audio_stream_index: int | None = None,
+        direct_audio_tracks: bool = True,
+        probe_data: dict | None = None,
     ) -> PlaybackSourceDecision:
-        probe_data = parse_probe_data(media_file.probe_data)
-        source_info = extract_source_info(probe_data, media_file)
+        probe_data, source_info = _playback_source(
+            media_file, probe_data, audio_stream_index, direct_audio_tracks,
+        )
         audio_only = media_item.media_type == MediaType.SONGS or not source_info.get(
             "video_codec"
         )
@@ -1014,7 +1058,9 @@ class PlaybackDecisionService:
             and not above_limit and not client_bitrate_exceeded
             and not audio_quality_result.requires_lossy_encode
         )
-        file_eligible = direct_file_eligible(context, media_file, client_bitrate_exceeded, start_position)
+        file_eligible = not source_info.get("requires_audio_mapping") and direct_file_eligible(
+            context, media_file, client_bitrate_exceeded, start_position
+        )
         codec_result: CodecNegotiationResult | None
         transcode_reasons: list[str]
         stream_info: dict | None

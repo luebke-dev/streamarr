@@ -16,6 +16,18 @@ import org.junit.Test
  */
 class PlaybackRequestTest {
     @Test
+    fun `direct audio keeps the file index including zero and its language`() {
+        val data = JSObject().put("url", "https://example.test/episode")
+        assertNull(PlaybackRequest.from(data)!!.audioTrack)
+        assertNull(PlaybackRequest.from(data.put("audioTrack", -1))!!.audioTrack)
+        for (index in listOf(0, 4)) {
+            val request = PlaybackRequest.from(data.put("audioTrack", index).put("audioLanguage", "de"))!!
+            assertEquals(index, request.audioTrack)
+            assertEquals("de", request.audioLanguage)
+        }
+    }
+
+    @Test
     fun `PiP volume is bounded and defaults to full volume`() {
         val data = JSObject().put("url", "https://example.test/episode").put("gameOverlay", true)
         assertEquals(1f, PlaybackRequest.from(data)!!.videoVolume, 0f)

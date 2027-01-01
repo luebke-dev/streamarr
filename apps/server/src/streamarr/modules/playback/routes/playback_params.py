@@ -80,6 +80,10 @@ class PlayMediaQuery:
         local_only: bool = Query(
             False, description="Only open an existing file without starting acquisition"
         ),
+        direct_audio_tracks: bool = Query(
+            True,
+            description="Client can select an audio track within the original file",
+        ),
         direct_file_seek: bool = Query(
             False, description="Client can seek locally in direct files"
         ),
@@ -141,6 +145,7 @@ class PlayMediaQuery:
         self.game_platform = game_platform
         self.local_only = local_only
         self.confirmed_quality = confirmed_quality
+        self.direct_audio_tracks = direct_audio_tracks
         self.direct_file_seek = direct_file_seek
         self.start_position = start_position
         self.resolution = resolution
@@ -161,6 +166,7 @@ class PlayMediaQuery:
             "audio_codec": self.audio_codec,
             "video_bitrate": self.video_bitrate,
             "audio_bitrate": self.audio_bitrate,
+            "direct_audio_tracks": self.direct_audio_tracks,
             "direct_file_seek": self.direct_file_seek,
             "game_platform": self.game_platform,
             "local_only": self.local_only,

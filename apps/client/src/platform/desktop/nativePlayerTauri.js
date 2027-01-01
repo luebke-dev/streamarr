@@ -31,7 +31,7 @@ export function createTauriAdapter(runtime = null) {
     async start(
       itemGuid,
       startOverride = null,
-      { gameOverlay, qualityHeight, localOnly, mediaSourceId, confirmedQuality } = {},
+      { gameOverlay, qualityHeight, localOnly, mediaSourceId, confirmedQuality, audioTrack } = {},
     ) {
       return invoke('play_media', {
         itemGuid,
@@ -39,6 +39,7 @@ export function createTauriAdapter(runtime = null) {
         ...(qualityHeight ? { qualityHeight } : {}),
         ...(mediaSourceId ? { mediaSourceId } : {}),
         ...(confirmedQuality ? { confirmedQuality } : {}),
+        ...(audioTrack != null && { audioTrack }),
         ...(gameOverlay ? { gameOverlay: true } : {}),
         ...(localOnly ? { localOnly: true } : {}),
       })

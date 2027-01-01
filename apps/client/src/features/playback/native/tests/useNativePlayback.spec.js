@@ -449,7 +449,7 @@ it('keeps the approved source only for restarts of this playback', async () => {
   try {
     const playback = scope.run(() => useNativePlayback())
     invoke.mockImplementation(async (_, { itemGuid }) => ({ item_guid: itemGuid }))
-    const selection = { mediaSourceId: 'file', confirmedQuality: 'release' }
+    const selection = { mediaSourceId: 'file', confirmedQuality: 'release', audioTrack: 0 }
     await playback.start('episode', 15, selection)
     expect(invoke).toHaveBeenLastCalledWith('play_media', {
       itemGuid: 'episode',

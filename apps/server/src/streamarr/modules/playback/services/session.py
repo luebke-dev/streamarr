@@ -35,7 +35,7 @@ from streamarr.modules.playback.services.decision import (
     PlaybackDecisionError,
     PlaybackDecisionService,
     PlaybackSourceDecision,
-    direct_file_eligible,
+    audio_streams,
     parse_probe_data,
     video_bitrate_for_output,
 )
@@ -43,6 +43,7 @@ from streamarr.modules.playback.services.media_marker import MediaMarkerService
 from streamarr.modules.playback.services.play import (
     apply_audio_quality_restrictions,
     apply_quality_restrictions,
+    audio_language,
     build_stream_info,
     check_transcode_capacity,
     extract_source_info,
@@ -68,6 +69,7 @@ from streamarr.modules.transcoding.services.transcoding_session import (
     get_transcoding_session_service,
 )
 from streamarr.modules.users.models.user import User
+from streamarr.shared.media_languages import language_code
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +105,7 @@ class PlayMediaRequest:
     audio_track: int | None
     requested_subtitle_stream_index: int | None
     direct_file_seek: bool = False
+    direct_audio_tracks: bool = True
     local_only: bool = False
     game_platform: str | None = None
     confirmed_quality: UUID | None = None
@@ -161,8 +164,7 @@ class StreamSessionRequest:
     client_context: PlaybackClientContext
     profile_id: str | None
     device: Device | None
-    audio_track: int | None
-    requested_subtitle_stream_index: int | None
+    selection: StreamSelection
 
 
 async def _acquire_transcode_lock(user_guid: str, media_id: str) -> bool:
@@ -561,8 +563,17 @@ class PlaybackSessionService:
             ),
         )
         context = await self._playback_context(current_user, request)
+        probe = parse_probe_data(file.probe_data)
+        selection = _select_playback_streams(
+            probe_data=probe,
+            current_user=current_user,
+            audio_track=request.audio_track,
+            requested_subtitle_stream_index=request.requested_subtitle_stream_index,
+        )
         decision = self._playback_decision(
             media_item=media_item,
+            probe=probe,
+            selection=selection,
             file=file,
             permissions=permissions,
             request=request,
@@ -572,13 +583,9 @@ class PlaybackSessionService:
         needs_transcode = await self._effective_transcode_requirement(
             media_id=media_id, decision=decision
         )
-        if not needs_transcode and direct_file_eligible(
-            context.client_context,
-            decision.file,
-            decision.client_bitrate_exceeded,
-            None if request.direct_file_seek else request.start_position,
-        ):
+        if not needs_transcode and decision.can_direct_file_play:
             return await self._direct_file_play_response(
+                selection=selection,
                 current_user=current_user,
                 permissions=permissions,
                 media_id=media_id,
@@ -615,8 +622,7 @@ class PlaybackSessionService:
                 client_context=context.client_context,
                 profile_id=context.profile_id,
                 device=context.device,
-                audio_track=request.audio_track,
-                requested_subtitle_stream_index=request.requested_subtitle_stream_index,
+                selection=selection,
             )
         )
 
@@ -820,6 +826,8 @@ class PlaybackSessionService:
         permissions,
         request: PlayMediaRequest,
         context: PlaybackContext,
+        probe: dict | None,
+        selection: StreamSelection,
     ) -> PlaybackSourceDecision:
         try:
             decision = PlaybackDecisionService().decide_source(
@@ -836,6 +844,9 @@ class PlaybackSessionService:
                 if request.direct_file_seek
                 else request.start_position,
                 raise_on_transcoding_disallowed=True,
+                probe_data=probe,
+                audio_stream_index=selection.audio_stream_index,
+                direct_audio_tracks=request.direct_audio_tracks,
             )
         except PlaybackDecisionError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -882,6 +893,7 @@ class PlaybackSessionService:
         decision: PlaybackSourceDecision,
         request: PlayMediaRequest,
         context: PlaybackContext,
+        selection: StreamSelection,
     ) -> dict:
         await _enforce_playback_rate_limit(current_user, permissions)
         play_token = await self._create_direct_play_token(
@@ -889,6 +901,11 @@ class PlaybackSessionService:
             content_type=content_type,
             media_id=media_id,
             file=decision.file,
+        )
+        tracks = audio_streams(decision.probe_data)
+        index = selection.audio_stream_index
+        track = (
+            tracks[index] if index is not None and 0 <= index < len(tracks) else None
         )
         return {
             "status": "ready",
@@ -906,7 +923,8 @@ class PlaybackSessionService:
             "width": decision.file.width or 1920,
             "height": decision.file.height or 1080,
             "audio_only": False,
-            "audio_track": request.audio_track,
+            "audio_track": index if track else request.audio_track,
+            "audio_language": language_code(audio_language(track)) if track else None,
             "subtitle_stream_index": request.requested_subtitle_stream_index,
             "message": "Ready to play directly",
             "stream_info": decision.stream_info,
@@ -957,12 +975,6 @@ class PlaybackSessionService:
         self,
         request: StreamSessionRequest,
     ) -> dict:
-        selection = _select_playback_streams(
-            probe_data=request.decision.probe_data,
-            current_user=request.current_user,
-            audio_track=request.audio_track,
-            requested_subtitle_stream_index=request.requested_subtitle_stream_index,
-        )
         session_id = str(uuid_module.uuid4())
         lock_acquired = await _acquire_transcode_lock(
             str(request.current_user.guid),
@@ -977,7 +989,7 @@ class PlaybackSessionService:
             return await self._locked_stream_session_response(
                 request=request,
                 session_id=session_id,
-                selection=selection,
+                selection=request.selection,
             )
         finally:
             await _release_transcode_lock(
