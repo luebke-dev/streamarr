@@ -91,178 +91,15 @@
         @close="keyboard = false"
       />
       <div v-if="settingsOpen && (toolbarVisible || interrupted)" class="pad-options">
-        <div class="quick-quality">
-          <strong>{{ $t('playPage.gameResolution') }} · {{ stats?.resolution }}</strong>
-          <div class="row">
-            <q-btn
-              v-for="size in resolutions"
-              :key="size"
-              dense
-              flat
-              no-caps
-              :label="size"
-              @click="resizeTo(size)"
-            />
-          </div>
-          <strong v-if="android || (desktop && network)"
-            ><q-icon
-              :name="
-                network === 'ethernet'
-                  ? 'mdi-ethernet'
-                  : network === 'wifi'
-                    ? 'mdi-wifi'
-                    : 'mdi-signal-cellular-3'
-              "
-            />
-            {{ $t('playPage.networkProfile') }} ·
-            {{
-              network === 'cellular'
-                ? $t('playPage.cellular')
-                : network === 'ethernet' || linkInfo.ethernet
-                  ? 'Ethernet'
-                  : 'Wi-Fi'
-            }}
-            <template v-if="network === 'wifi' && linkInfo.frequency">
-              ·
-              {{ linkInfo.frequency >= 5925 ? 6 : linkInfo.frequency >= 4900 ? 5 : 2.4 }}
-              GHz</template
-            ></strong
-          >
-          <label
-            >{{ $t('playPage.fpsCap') }} · {{ stats?.targetFps || effective.fps }} /
-            {{ quality.fps }}
-            <input
-              type="range"
-              min="15"
-              :max="android || desktop ? 120 : Math.max(60, saved.fps)"
-              step="5"
-              v-model.number="quality.fps"
-              @input="queueQuality"
-            />
-            <small v-if="android && quality.fps > sourceFps">{{
-              $t('playPage.nextFps', { fps: sourceFps })
-            }}</small>
-          </label>
-          <label
-            >{{ stats?.target || quality.bitrate }} / {{ quality.bitrate }} Mbit/s
-            <input
-              type="range"
-              min="1"
-              max="150"
-              v-model.number="quality.bitrate"
-              @input="setManualRate"
-            />
-          </label>
-          <div v-if="android || desktop">
-            <strong>{{ $t('playPage.framePacing') }}</strong>
-            <div class="row">
-              <q-btn
-                v-for="mode in pacingModes"
-                :key="mode"
-                dense
-                flat
-                no-caps
-                :aria-pressed="quality.framePacing === mode"
-                :color="quality.framePacing === mode ? 'light-blue-3' : 'white'"
-                :label="$t('playPage.pacingModes.' + mode)"
-                @click="changePacing(mode)"
-              />
-            </div>
-            <div v-if="android" class="text-caption">{{ $t('playPage.pacingHint') }}</div>
-          </div>
-          <q-toggle
-            v-model="warningsEnabled"
-            dense
-            :label="$t('playPage.streamWarnings')"
-            @update:model-value="saveWarnings"
-          />
-          <q-toggle
-            v-if="qualityScope"
-            :model-value="individualQuality"
-            dense
-            :label="$t('playPage.gameQualityOverride')"
-            @update:model-value="changeQualityScope"
-          />
-          <q-toggle
-            v-model="quality.adaptive"
-            dense
-            :label="$t(android ? 'playPage.adaptiveAndroid' : 'playPage.adaptive')"
-            @update:model-value="changeAdaptation"
-          />
-          <q-toggle
-            v-if="desktop || controllerConnected || phoneRumble"
-            v-model="quality.rumble"
-            dense
-            :label="
-              $t(desktop || controllerConnected ? 'settings.padRumble' : 'playPage.phoneRumble')
-            "
-            @update:model-value="tuneQuality"
-          />
-          <label v-if="(desktop || controllerConnected || phoneRumble) && quality.rumble">
-            {{ $t('playPage.rumbleStrength') }} · {{ quality.rumbleStrength }}%
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="5"
-              v-model.number="quality.rumbleStrength"
-              @change="tuneQuality"
-            />
-          </label>
-          <details v-if="android || desktop">
-            <summary>{{ $t('playPage.energySaver') }}</summary>
-            <q-toggle
-              dense
-              v-model="quality.energySaver"
-              :label="$t('playPage.energySaver')"
-              @update:model-value="tuneQuality"
-            />
-            <p class="text-caption">
-              {{ $t(desktop ? 'playPage.desktopEnergyHint' : 'playPage.energyHint') }}
-            </p>
-            <label v-if="quality.energySaver">
-              {{ $t('playPage.playTarget') }} ·
-              {{ quality.playMinutes ? quality.playMinutes + ' min' : $t('playPage.automatic') }}
-              <input
-                type="range"
-                min="0"
-                max="240"
-                step="15"
-                v-model.number="quality.playMinutes"
-                @change="tuneQuality"
-              />
-            </label>
-            <p class="text-caption">
-              {{
-                device.charging
-                  ? $t(desktop ? 'playPage.laptopPower' : 'playPage.phoneCharging')
-                  : device.minutes == null
-                    ? $t('playPage.batteryLearning')
-                    : $t('playPage.batteryTime', { minutes: device.minutes })
-              }}
-              <span v-if="quality.energySaver && quality.playMinutes && device.remaining != null">
-                · {{ $t('playPage.targetLeft', { minutes: device.remaining }) }}
-              </span>
-            </p>
-          </details>
-          <details v-if="touchDevice">
-            <summary>{{ $t('playPage.gameToolbar') }}</summary>
-            <div class="bar-options">
-              <q-toggle
-                v-for="key in gameToolbarKeys(android)"
-                :key="key"
-                dense
-                :model-value="shown(key)"
-                :label="$t('playPage.' + key)"
-                @update:model-value="toggleTool(key)"
-              />
-            </div>
-          </details>
-          <div class="text-caption">
-            {{ $t('playPage.' + health) }} · {{ $t('playPage.packetLoss') }} ·
-            {{ (stats?.loss || 0).toFixed(1) }}%
-          </div>
-        </div>
+        <GameQualitySettings
+          :tuning="tuning"
+          :stats="stats"
+          :health="health"
+          :controller-connected="controllerConnected"
+          :phone-rumble="phoneRumble"
+          @resize="resizeTo"
+          :touch="touch"
+        />
         <TouchControlSettings
           :profile="profile"
           :game-id="gameId"
@@ -271,40 +108,8 @@
           :toolbar-locked="toolbarLocked"
           :show-lens="!desktop && touchDevice"
           @edit="beginEdit"
-        >
-          <details v-if="desktop && embedded">
-            <summary>{{ $t('playPage.gameInputProfile') }}</summary>
-            <div class="column">
-              <q-toggle
-                v-for="name in ['relative', 'swapMouse', 'reverseScroll', 'swapFace']"
-                :key="name"
-                v-model="controls[name]"
-                dense
-                :label="$t('playPage.input' + name)"
-              />
-              <label
-                >{{ $t('settings.mouseSpeed') }} · {{ controls.mouseSpeed }}×
-                <input
-                  type="range"
-                  min="0.1"
-                  max="3"
-                  step="0.1"
-                  v-model.number="controls.mouseSpeed"
-                />
-              </label>
-              <label
-                >{{ $t('playPage.inputDeadzone') }} · {{ Math.round(controls.deadzone * 100) }}%
-                <input
-                  type="range"
-                  min="0"
-                  max="0.45"
-                  step="0.01"
-                  v-model.number="controls.deadzone"
-                />
-              </label>
-            </div>
-          </details>
-        </TouchControlSettings>
+          :desktop-input="desktop && embedded"
+        />
       </div>
       <div
         v-if="editing && !preview"
@@ -337,7 +142,7 @@
         @show-toolbar="!toolbarLocked && (toolbarVisible = true)"
         :frame="positions.pip"
         @frame="updateFrame"
-        @companion="publish"
+        @companion="reportCompanion"
         @game-volume="setGameVolume"
         :opacity="controls.touchOpacity / 100"
         :scale="controls.touchScale / 100"
@@ -596,136 +401,18 @@
               $t(forceSaving ? 'playPage.releaseSaving' : 'playPage.forceSaving')
             }}</q-tooltip>
           </q-btn>
-          <button
-            type="button"
-            class="stream-status"
-            :aria-label="$t('playPage.gameDebug')"
-            :aria-pressed="showDebug"
-            @click="showDebug = !showDebug"
-          >
-            <q-icon
-              v-if="stats?.hot"
-              name="mdi-thermometer-alert"
-              color="orange-4"
-              :aria-label="$t('playPage.tooHot')"
-            />
-            <q-icon
-              v-else-if="!android && !desktop && effective.saving"
-              name="mdi-leaf"
-              color="green-4"
-              :aria-label="$t('playPage.energySaver')"
-            />
-            <q-icon
-              v-if="stats?.cellular"
-              name="mdi-signal-cellular-3"
-              :aria-label="$t('playPage.cellular')"
-            />
-            <q-icon v-if="touchDevice && !shown('fpsPing')" name="mdi-chart-line" size="18px" />
-            <span
-              v-if="
-                (android ||
-                  (desktop &&
-                    (stats.phone != null || (controllerConnected && stats.battery != null)))) &&
-                shown('gameBattery')
-              "
-              class="quality batteries"
-            >
-              <span
-                v-if="android || stats.phone != null"
-                :aria-label="
-                  $t(
-                    desktop
-                      ? stats.charging
-                        ? 'playPage.laptopPower'
-                        : 'playPage.laptopBattery'
-                      : stats?.charging
-                        ? 'playPage.phoneCharging'
-                        : 'playPage.phoneBattery',
-                  )
-                "
-                :class="{ slow: stats?.phone <= 15 }"
-              >
-                <q-icon
-                  :name="
-                    desktop
-                      ? stats.charging
-                        ? 'mdi-power-plug'
-                        : 'mdi-laptop'
-                      : stats?.charging
-                        ? 'mdi-cellphone-charging'
-                        : 'mdi-cellphone'
-                  "
-                  :color="stats?.charging ? 'green-4' : undefined"
-                />
-                {{ stats?.phone == null ? '—' : stats.phone + '%' }}
-              </span>
-              <span
-                v-if="batteryTime"
-                class="battery-time"
-                :aria-label="$t('playPage.batteryTime', { minutes: device.minutes })"
-                >≈ {{ batteryTime }}</span
-              >
-              <span
-                v-if="
-                  controllerConnected && !stats?.needsAccess && (android || stats.battery != null)
-                "
-                :class="{ slow: stats?.battery <= 15 }"
-                :aria-label="$t('playPage.controllerBattery')"
-              >
-                <q-icon :name="controllerIcon" />
-                {{ stats?.battery == null ? '—' : stats.battery + '%' }}
-              </span>
-            </span>
-            <span v-if="shown('gameClock')" class="quality session-clock">
-              <time :aria-label="$t('playPage.localTime')"
-                ><q-icon name="mdi-clock-outline" /> {{ localTime }}</time
-              >
-              <span
-                v-if="sessionTime"
-                class="session-time"
-                role="timer"
-                :aria-label="$t('playPage.sessionTime')"
-              >
-                <q-icon name="mdi-timer-outline" /> {{ sessionTime }}
-              </span>
-            </span>
-            <span v-if="touchDevice && shown('fpsPing')" class="quality">
-              <span class="fps">{{ Math.round(stats?.fps || 0) }} FPS</span>
-              <span
-                :class="{ slow: health === 'qualityPoor', fair: health === 'qualityFair' }"
-                :title="$t('playPage.' + health)"
-              >
-                <q-icon name="mdi-signal" size="15px" /> {{ ping ?? '—' }} ms
-              </span>
-            </span>
-            <span
-              v-if="touchDevice && shown('gameBitrate')"
-              class="quality bitrate"
-              :title="$t('playPage.gameBitrate')"
-            >
-              <q-icon name="mdi-download-network-outline" size="18px" aria-hidden="true" />
-              <strong>{{ interrupted ? '—' : (stats?.mbps ?? '—') }}</strong>
-              <span>Mbit/s</span>
-            </span>
-            <span v-else-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
-              {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ ping ?? '—' }} ms
-            </span>
-            <span
-              v-if="
-                twitchButton?.viewers != null ||
-                (twitchButton?.relay && twitchButton.status === 'live')
-              "
-              class="quality twitch-viewers"
-              :title="twitchButton.viewerLabel"
-              :aria-label="twitchButton.viewerLabel"
-            >
-              <q-icon name="mdi-eye-outline" size="16px" aria-hidden="true" />
-              <strong
-                >{{ twitchButton.viewers ?? '–'
-                }}{{ twitchButton.partial && twitchButton.viewers != null ? '+' : '' }}</strong
-              >
-            </span>
-          </button>
+          <GameStreamStatus
+            v-model:debug="showDebug"
+            :diagnostics="diagnostics"
+            :tuning="tuning"
+            :touch="touch"
+            :broadcast="twitchButton"
+            :controller-connected="controllerConnected"
+            :controller-icon="controllerIcon"
+            :interrupted="interrupted"
+            :session-time="sessionTime"
+            :local-time="localTime"
+          />
           <q-space v-if="!touchDevice" />
           <q-btn
             v-if="android || desktop"
@@ -804,236 +491,24 @@
       />
     </div>
 
-    <div v-if="gameDialog" class="exit-layer" @click.self="dismissDialog">
-      <CouchControllerInvite
-        v-if="gameDialog === 'phone'"
-        :target="{ session_id: sessionId }"
-        :count="localPads"
-        @close="dismissDialog"
-      />
-      <section
-        v-else-if="gameDialog === 'party'"
-        class="exit-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="party-title"
-      >
-        <div class="row no-wrap items-center justify-between">
-          <h2 id="party-title">{{ t('party.gameGroup') }}</h2>
-          <q-btn
-            flat
-            round
-            dense
-            class="cancel-exit"
-            icon="mdi-close"
-            :aria-label="t('common.close')"
-            @click="dismissDialog"
-          />
-        </div>
-        <q-list dark>
-          <PartyDetails
-            in-game
-            :controller="partyController"
-            @left="guest ? detached() : dismissDialog()"
-          />
-        </q-list>
-      </section>
-      <section
-        v-else-if="gameDialog === 'devices'"
-        class="exit-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="devices-title"
-      >
-        <h2 id="devices-title">{{ $t('playPage.gameDevices') }}</h2>
-        <div
-          v-for="client in devices"
-          :key="client.id"
-          class="row items-center q-gutter-sm q-mb-sm"
-        >
-          <q-icon :name="deviceIcons[client.kind]" size="22px" />
-          <span class="col">
-            {{ deviceNames[client.kind] }}
-            <small v-if="client.id === localPlayer.id">({{ $t('playPage.localDevice') }})</small>
-          </span>
-          <q-icon v-if="client.id === deviceState.owner" name="mdi-volume-high" size="20px" />
-          <q-btn
-            v-if="client.id !== localPlayer.id"
-            flat
-            no-caps
-            color="red-3"
-            :disable="deviceBusy || client.disconnect"
-            :label="$t('playPage.gameDisconnect')"
-            @click="deviceCommand('disconnect', client.id)"
-          />
-        </div>
-        <p v-if="deviceError" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
-        <div class="row justify-end q-gutter-sm">
-          <q-btn
-            flat
-            no-caps
-            class="cancel-exit"
-            :label="$t('playPage.cancel')"
-            @click="dismissDialog"
-          />
-          <q-btn
-            v-if="!listening"
-            unelevated
-            no-caps
-            color="primary"
-            :disable="deviceBusy"
-            :label="$t('playPage.listenHere')"
-            @click="deviceCommand('listen')"
-          />
-        </div>
-      </section>
-      <section
-        v-else-if="gameDialog === 'twitch'"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="twitch-title"
-        class="exit-card"
-      >
-        <h2 id="twitch-title">
-          {{ $t(twitchButton?.relay ? 'twitch.relayPrompt' : 'twitch.prompt') }}
-        </h2>
-        <p>{{ $t(twitchButton?.relay ? 'twitch.relayInfo' : 'twitch.publicHint') }}</p>
-        <div class="row justify-end q-gutter-sm">
-          <q-btn
-            flat
-            no-caps
-            class="cancel-exit"
-            :label="$t('twitch.skip')"
-            @click="dismissDialog"
-          />
-          <q-btn
-            unelevated
-            no-caps
-            color="deep-purple-7"
-            icon="mdi-broadcast"
-            class="go-live"
-            :label="$t(twitchButton?.relay ? 'twitch.relayStart' : 'twitch.broadcast')"
-            @click="confirmBroadcast"
-          />
-        </div>
-      </section>
-      <section
-        v-else-if="gameDialog === 'leaveTwitch'"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="leave-title"
-        class="exit-card"
-      >
-        <h2 id="leave-title">
-          {{
-            $t('twitch.leavePrompt').replaceAll(
-              'Twitch',
-              twitchButton?.relay ? 'ContentCreatorr' : 'Twitch',
-            )
-          }}
-        </h2>
-        <p>{{ $t(twitchButton?.relay ? 'twitch.relayLeave' : 'twitch.leaveHint') }}</p>
-        <p v-if="exitFailed" class="text-red-3" role="alert">
-          {{
-            $t('twitch.stopError').replaceAll(
-              'Twitch',
-              twitchButton?.relay ? 'ContentCreatorr' : 'Twitch',
-            )
-          }}
-        </p>
-        <div class="row justify-end q-gutter-sm">
-          <q-btn
-            flat
-            no-caps
-            class="cancel-exit"
-            :label="$t('playPage.cancel')"
-            :disable="!!exiting"
-            @click="dismissDialog"
-          />
-          <q-btn
-            flat
-            no-caps
-            class="stop-twitch"
-            :label="
-              $t('twitch.stopOnly').replaceAll(
-                'Twitch',
-                twitchButton?.relay ? 'ContentCreatorr' : 'Twitch',
-              )
-            "
-            :disable="!!exiting"
-            @click="confirmExit('keep', 'stop')"
-          />
-          <q-btn
-            unelevated
-            no-caps
-            color="deep-purple-7"
-            class="keep-twitch"
-            :label="$t('twitch.keep')"
-            :disable="!!exiting"
-            @click="confirmExit('keep', 'keep')"
-          />
-        </div>
-      </section>
-      <section
-        v-else
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="exit-title"
-        class="exit-card"
-      >
-        <h2 id="exit-title">{{ $t('playPage.exitGame') }}</h2>
-        <p>
-          {{
-            $t(
-              guest
-                ? 'party.leaveGameHint'
-                : interrupted
-                  ? 'playPage.leaveOfflineHint'
-                  : 'playPage.exitGameHint',
-            )
-          }}
-        </p>
-        <p v-if="exitFailed" class="text-red-3" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
-        <div class="row justify-end q-gutter-sm">
-          <q-btn
-            flat
-            no-caps
-            class="cancel-exit"
-            :label="$t('playPage.cancel')"
-            :disable="!!exiting"
-            @click="dismissDialog"
-          />
-          <q-btn
-            flat
-            no-caps
-            v-if="!guest"
-            class="end-game text-red-3"
-            :label="$t('playPage.endGame')"
-            :loading="exiting === 'end'"
-            :disable="!!exiting"
-            @click="confirmExit('end')"
-          />
-          <q-btn
-            unelevated
-            no-caps
-            color="primary"
-            class="keep-game"
-            :label="
-              $t(
-                guest
-                  ? 'party.leaveGame'
-                  : interrupted
-                    ? 'playPage.leaveOffline'
-                    : 'playPage.keepGame',
-              )
-            "
-            :loading="exiting === 'keep'"
-            :disable="!!exiting"
-            @click="confirmExit('keep')"
-          />
-        </div>
-      </section>
-    </div>
+    <GameSessionDialog
+      v-if="gameDialog"
+      :dialog="gameDialog"
+      :session-id="sessionId"
+      :player-id="localPlayer.id"
+      :context="sessionContext"
+      :party-controller="partyController"
+      :local-pads="localPads"
+      :guest="guest"
+      :relay="!!twitchButton?.relay"
+      :interrupted="interrupted"
+      :exiting="exiting"
+      :exit-failed="exitFailed"
+      @close="dismissDialog"
+      @detached="detached"
+      @exit="confirmExit"
+      @broadcast="confirmBroadcast"
+    />
   </div>
 </template>
 
@@ -1058,7 +533,7 @@ import TouchKeyboard from 'src/features/gaming/controllers/TouchKeyboard.vue'
 import TouchTrackpad from 'src/features/gaming/controllers/TouchTrackpad.vue'
 import { useGameLens } from 'src/features/gaming/overlays/useGameLens'
 import TouchControlSettings from 'src/features/gaming/controllers/TouchControlSettings.vue'
-import CouchControllerInvite from 'src/features/gaming/couch-play/CouchControllerInvite.vue'
+import GameSessionDialog from 'src/features/gaming/overlays/GameSessionDialog.vue'
 import TouchLayoutTools from 'src/features/gaming/controllers/TouchLayoutTools.vue'
 import TouchGamepad from 'src/features/gaming/controllers/TouchGamepad.vue'
 import { useWebSocket } from 'src/shared/api/useWebSocket'
@@ -1081,15 +556,14 @@ import { localGameSession } from 'src/features/gaming/sessions/gameSessions'
 import { attachGameSession, renewGameTicket } from 'src/features/gaming/sessions/coordinatorService'
 import { logger } from 'src/shared/utils/logger'
 
-import { gameResolutions as resolutions } from 'src/shared/devices/gameCapabilities'
+import GameStreamStatus from './GameStreamStatus.vue'
+import { useGameTouchTools } from './useGameTouchTools'
+import GameQualitySettings from './GameQualitySettings.vue'
 import {
-  gameToolbarKeys,
-  pacingModes,
   hasTouchGameControls,
   twitchOptions,
   readPreferences,
   gameQualityKey,
-  writePreferences,
 } from 'src/features/gaming/sessions/gamePreferences'
 
 import { useGameQuality } from 'src/features/gaming/streaming/useGameQuality'
@@ -1101,7 +575,6 @@ import {
   useGameControlProfile,
 } from 'src/features/gaming/controllers/useGameLayout'
 import GameVideo from 'src/features/gaming/overlays/GameVideo.vue'
-import PartyDetails from 'src/features/parties/PartyDetails.vue'
 import PartyControllerButton from 'src/features/parties/PartyControllerButton.vue'
 const props = defineProps({
   desktopState: Object,
@@ -1151,7 +624,6 @@ if (desktop)
   )
 const viewport = ref([window.innerWidth, window.innerHeight])
 const windowFocused = ref(document.hasFocus())
-const desktopTouch = ref(navigator.maxTouchPoints > 0)
 function syncWindow(event) {
   windowFocused.value =
     event?.type !== 'blur' && (event?.type === 'focus' || document.hasFocus()) && !document.hidden
@@ -1186,13 +658,16 @@ const qualityScope = gameQualityKey(auth.user?.guid, props.gameId)
 const saved = readPreferences(qualityScope)
 const { byCode: shortcuts, bindings } = resolveShortcuts(saved.shortcuts)
 const controlsKey = bindings.controls.replace(/^(Key|Digit)/, '')
-const warningsEnabled = ref(saved.warnings !== false)
-function saveWarnings(warnings) {
-  writePreferences({ ...readPreferences(), warnings })
-}
+const tuning = useGameQuality({
+  saved,
+  qualityScope,
+  android,
+  desktop,
+  props,
+  player: () => stream,
+})
 const {
   linkInfo,
-  network,
   sourceFps,
   sourceSize,
   quality,
@@ -1201,24 +676,30 @@ const {
   forceSaving,
   toggleSaving,
   effective,
-  changeAdaptation,
-  changePacing,
-  setManualRate,
-  queueQuality,
   syncNetwork,
   trackStreamQuality,
   flushQuality,
-  individualQuality,
-  changeQualityScope,
-} = useGameQuality({ saved, qualityScope, android, desktop, props, player: () => stream })
-const hiddenTools = ref(Array.isArray(saved.hiddenTools) ? saved.hiddenTools : [])
-const shown = (key) => !touchDevice || !hiddenTools.value.includes(key)
-function toggleTool(key) {
-  hiddenTools.value = shown(key)
-    ? [...hiddenTools.value, key]
-    : hiddenTools.value.filter((k) => k !== key)
-  writePreferences({ ...readPreferences(), hiddenTools: hiddenTools.value })
-}
+  warningsEnabled,
+} = tuning
+const touch = useGameTouchTools({
+  touchDevice,
+  embedded,
+  controls,
+  saved,
+  guest,
+  spectating,
+  lensEnabled: () => lensEnabled.value,
+})
+const {
+  desktopTouch,
+  shown,
+  touchMode,
+  chooseMode,
+  lensArmed,
+  keyboard,
+  settingsOpen,
+  touchTools,
+} = touch
 function resizeTo(size) {
   if (guest.value) return
   const [w, h] = size.split('x').map(Number)
@@ -1226,8 +707,6 @@ function resizeTo(size) {
   stream.sendResize(w, h)
 }
 
-const keyboard = ref(false)
-const settingsOpen = ref(false)
 const layout = useGameLayout(controls)
 const { editing, positions, editLayout, finishLayout, intercept, grid, preview, togglePreview } =
   layout
@@ -1255,75 +734,6 @@ function beginEdit() {
   if (gameVideo.value?.visible) gameVideo.value.dismiss()
   editLayout()
 }
-const guestPad = ref(true)
-const touchMode = computed(() =>
-  spectating.value
-    ? 'off'
-    : guest.value
-      ? guestPad.value
-        ? 'pad'
-        : 'off'
-      : controls.value.touchMode,
-)
-function chooseMode(mode) {
-  if (guest.value) {
-    if (mode === 'pad') guestPad.value = !guestPad.value
-    return
-  }
-  if (embedded.value && !desktopTouch.value) {
-    desktopTouch.value = true
-    controls.value.touchMode = mode
-    keyboard.value = false
-    return
-  }
-  controls.value.touchMode = !keyboard.value && controls.value.touchMode === mode ? 'off' : mode
-  keyboard.value = settingsOpen.value = false
-}
-const lensArmed = ref(false)
-const tools = computed(() => [
-  ...(lensEnabled.value
-    ? [
-        {
-          icon: 'mdi-magnify-plus-outline',
-          label: 'touchLens',
-          active: lensArmed.value,
-          run: () => {
-            lensArmed.value = !lensArmed.value
-          },
-        },
-      ]
-    : []),
-  {
-    icon: 'mdi-mouse',
-    label: 'gameTrackpad',
-    active: controls.value.touchMode === 'mouse',
-    run: () => chooseMode('mouse'),
-  },
-  {
-    icon: 'mdi-keyboard',
-    label: 'gameKeyboard',
-    active: keyboard.value,
-    run: () => {
-      settingsOpen.value = false
-      keyboard.value = !keyboard.value
-    },
-  },
-  {
-    icon: 'mdi-tune',
-    label: 'gameOptions',
-    active: settingsOpen.value,
-    run: () => {
-      settingsOpen.value = !settingsOpen.value
-    },
-  },
-])
-const touchTools = computed(() =>
-  spectating.value
-    ? []
-    : guest.value
-      ? tools.value.filter((tool) => !['gameTrackpad', 'gameKeyboard'].includes(tool.label))
-      : tools.value,
-)
 const showDebug = ref(false)
 
 const emit = defineEmits([
@@ -1409,8 +819,6 @@ const localPlayer = {
   id: generateDeviceId(),
   kind: desktop ? 'desktop' : android ? 'android' : 'browser',
 }
-const deviceNames = { desktop: 'Desktop', android: 'Android', browser: 'Browser' }
-const deviceIcons = { desktop: 'mdi-monitor', android: 'mdi-cellphone', browser: 'mdi-web' }
 let requestedGain = 1
 function setGameVolume(gain) {
   requestedGain = gain
@@ -1438,12 +846,13 @@ async function desktopDiagnostic(command) {
     logger.warn('Desktop game diagnostics', error)
   }
 }
-const { stats, ping, health, charts, latencyStages, summary } = useStreamDiagnostics({
+const diagnostics = useStreamDiagnostics({
   stream,
   interrupted,
   desktopState: () => props.desktopState,
   fallbackCodec: saved.codec,
 })
+const { stats, health, charts, latencyStages, summary } = diagnostics
 const controllerIcon = computed(() => {
   const name = controllerName?.value || ''
   if (/xbox|xinput/i.test(name)) return 'mdi-microsoft-xbox'
@@ -1475,18 +884,7 @@ const { warning, gpuPercent } = useGameWarnings({
   desktop,
 })
 let disposed = false
-const {
-  deviceState,
-  devices,
-  listening,
-  deviceBusy,
-  deviceError,
-  deviceCommand,
-  sessionTime,
-  localTime,
-  sessionClock,
-  flushContext,
-} = useGameSessionContext({
+const sessionContext = useGameSessionContext({
   localPlayer,
   stats,
   gameVideo,
@@ -1503,6 +901,17 @@ const {
   },
   onDisconnect: () => confirmExit('keep', 'keep', true),
 })
+const {
+  deviceState,
+  devices,
+  listening,
+  deviceError,
+  sessionTime,
+  localTime,
+  sessionClock,
+  flushContext,
+  reportCompanion,
+} = sessionContext
 let unlisten
 const splitVideo = ref(false)
 let desktopOpacity = 1
@@ -1948,34 +1357,6 @@ function onMatchResolution() {
 </script>
 
 <style lang="scss" scoped>
-.exit-layer {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: #02071199;
-  z-index: 60;
-}
-.exit-card {
-  width: min(480px, 94vw);
-  max-height: 92dvh;
-  overflow: auto;
-  padding: 20px;
-  color: white;
-  background: var(--game-panel, #101a29);
-  border: 1px solid #ffffff26;
-  border-radius: 20px;
-  box-shadow: 0 12px 40px #0006;
-  h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-  p {
-    color: #c8d4e5;
-  }
-}
 .game-stream-wrapper {
   width: 100%;
   height: 100%;
@@ -2105,115 +1486,12 @@ function onMatchResolution() {
   font-weight: 600;
   line-height: 1.3;
 }
-.stream-status {
-  display: flex;
-  align-items: center;
-  flex: none;
-  min-height: 44px;
-  padding: 0 3px;
-  border: 0;
-  border-radius: 12px;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-  &:active,
-  &[aria-pressed='true'] {
-    background: #ffffff20;
-  }
-}
-.quality.session-clock {
-  flex: none;
-  align-items: flex-start;
-  color: white;
-  font-weight: 600;
-  time,
-  .session-time {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .session-time {
-    font-weight: 500;
-    color: #c4d9ef;
-  }
-}
 .tool-divider {
   flex: none;
   width: 1px;
   height: 22px;
   margin-inline: 5px;
   background: #ffffff45;
-}
-.quality {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-  .fps {
-    color: white;
-    font-weight: 600;
-  }
-  align-items: center;
-  gap: 4px;
-  margin-inline: 5px;
-  font-variant-numeric: tabular-nums;
-  color: #8ce5b5;
-  font-size: 12px;
-}
-.quality.bitrate {
-  display: grid;
-  grid-template-columns: auto auto;
-  color: white;
-  strong {
-    font-weight: 600;
-  }
-  .q-icon {
-    grid-row: 1 / 3;
-  }
-}
-.batteries {
-  display: grid;
-  justify-items: start;
-  .battery-time {
-    color: #c4d9ef;
-  }
-  .battery-time:not(:last-child) {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  align-items: flex-start;
-  color: #e4edf9;
-  .q-icon {
-    font-size: 14px;
-  }
-}
-.slow {
-  color: #ffb56a;
-}
-.quality .fair {
-  color: #ffd184;
-}
-.bar-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px 6px;
-  font-size: 13px;
-}
-.quick-quality {
-  details {
-    margin: 8px 0;
-    border-top: 1px solid #ffffff26;
-  }
-  summary {
-    cursor: pointer;
-    padding: 10px 0;
-    font-weight: 600;
-  }
-  margin-bottom: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #fff3;
-  .q-btn {
-    font-size: 11px;
-  }
 }
 .pad-options {
   position: absolute;
@@ -2228,7 +1506,7 @@ function onMatchResolution() {
   width: min(360px, 92vw);
   max-height: 70dvh;
   overflow: auto;
-  input {
+  :deep(.quick-quality input) {
     display: block;
     width: 100%;
     margin: 8px 0;
@@ -2387,9 +1665,6 @@ function onMatchResolution() {
     left: 100%;
     transform: scaleX(-1);
   }
-}
-.stats-text {
-  font-size: 11px;
 }
 .camera-placeholder {
   position: absolute;

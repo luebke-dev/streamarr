@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   getMyDevices: vi.fn(),
   playbackExtras: vi.fn(async () => {}),
   startPlayback: vi.fn(),
-  stopStreaming: vi.fn(async () => {}),
+  releaseStreamSession: vi.fn(async () => {}),
   getPlaylistUrl: () => 'playlist',
   getContinueWatching: vi.fn(),
   getShowResume: vi.fn(),
@@ -204,7 +204,7 @@ it('resumes an episode and releases only the video session on close', async () =
   expect(mocks.saveViewingHistory).toHaveBeenCalledWith(
     expect.objectContaining({ progress_seconds: 105 }),
   )
-  expect(mocks.stopStreaming).toHaveBeenCalledWith('series-session', 'token', false)
+  expect(mocks.releaseStreamSession).toHaveBeenCalledWith('series-session', 'token')
   view.unmount()
   expect(player.stop).toHaveBeenCalledTimes(1)
 })
@@ -275,8 +275,8 @@ it('uses the shell for desktop PiP and routes game-window controls to the same e
   await flushPromises()
   expect(player.start).toHaveBeenCalledWith('first', 91)
   await player.releaseSession('pip-session', 'pip-token')
-  expect(mocks.stopStreaming).toHaveBeenCalledWith('pip-session', 'pip-token', false)
-  mocks.stopStreaming.mockClear()
+  expect(mocks.releaseStreamSession).toHaveBeenCalledWith('pip-session', 'pip-token')
+  mocks.releaseStreamSession.mockClear()
   view.vm.optionsOpen = true
   await flushPromises()
   await view.get('input[aria-label="playPage.pipTransparency"]').setValue('65')
@@ -344,7 +344,7 @@ it('uses the shell for desktop PiP and routes game-window controls to the same e
   await flushPromises()
   expect(view.emitted('split').at(-1)).toEqual([false])
   expect(player.stop).toHaveBeenCalledTimes(2)
-  expect(mocks.stopStreaming).not.toHaveBeenCalled()
+  expect(mocks.releaseStreamSession).not.toHaveBeenCalled()
   expect(mocks.playbackExtras).not.toHaveBeenCalled()
   view.unmount()
 })
@@ -852,5 +852,60 @@ it('resumes interrupted PiP at its last position without advancing the episode',
   } finally {
     view.unmount()
     vi.useRealTimers()
+  }
+})
+
+it('discards a late audio selection error from a previous game companion episode', async () => {
+  player.state.value = { active: true, loaded: true, position: 15, duration: 100 }
+  mocks.startPlayback.mockResolvedValue({ session_id: 'series', token: 'video' })
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  const selected = Promise.withResolvers()
+  player.selectAudioTrack.mockReturnValueOnce(selected.promise)
+  try {
+    await view.vm.restore({ kind: 'episode', guid: 'first', position: 15 })
+    await flushPromises()
+    await view.get('[aria-label="playPage.mediaOptions"]').trigger('click')
+    await flushPromises()
+    await view
+      .findAll('.pip-options button')
+      .find((b) => b.text().includes('Deutsch'))
+      .trigger('click')
+    view.vm.close()
+    await flushPromises()
+    await view.vm.restore({ kind: 'episode', guid: 'second', position: 15 })
+    await flushPromises()
+    await view.get('[aria-label="playPage.mediaOptions"]').trigger('click')
+    await flushPromises()
+    selected.reject(new Error('first episode closed'))
+    await flushPromises()
+    expect(view.vm.snapshot().guid).toBe('second')
+    expect(view.get('.pip-options').text()).not.toContain('playPage.gameVideoError')
+  } finally {
+    view.unmount()
+  }
+})
+
+it('cannot end a new companion stream while an old episode change is pausing', async () => {
+  player.state.value = { active: true, loaded: true, position: 15, duration: 100 }
+  mocks.startPlayback
+    .mockResolvedValueOnce({ session_id: 'before', token: 'first' })
+    .mockResolvedValueOnce({ session_id: 'after', token: 'new' })
+  mocks.releaseStreamSession.mockClear()
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  try {
+    await view.vm.restore({ kind: 'episode', guid: 'first', position: 15 })
+    await flushPromises()
+    const paused = Promise.withResolvers()
+    player.setPaused.mockClear().mockReturnValueOnce(paused.promise)
+    const changing = view.vm.action('next')
+    expect(player.setPaused).toHaveBeenCalledWith(true)
+    view.vm.close()
+    await view.vm.restore({ kind: 'episode', guid: 'other', position: 12 })
+    paused.resolve()
+    await changing
+    expect(mocks.releaseStreamSession).toHaveBeenCalledExactlyOnceWith('before', 'first')
+    expect(view.vm.snapshot().guid).toBe('other')
+  } finally {
+    view.unmount()
   }
 })

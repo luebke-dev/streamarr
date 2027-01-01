@@ -124,9 +124,10 @@ export function useGameSessionContext({
     }
   }
 
-  const pulse = useInterval(() => {
+  function reportCompanion() {
     if (!exiting.value) void send()
-  }, 2500)
+  }
+  const pulse = useInterval(reportCompanion, 2500)
   watch(
     [sessionId, account, active],
     ([id, user, playing], old, cleanup) => {
@@ -159,6 +160,7 @@ export function useGameSessionContext({
     localTime,
     sessionTime,
     sessionClock,
+    reportCompanion,
     flushContext: () => send('leave'),
   }
 }

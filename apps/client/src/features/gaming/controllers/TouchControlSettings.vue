@@ -27,7 +27,23 @@
       </select>
     </label>
   </div>
-  <slot />
+  <details v-if="desktopInput">
+    <summary>{{ $t('playPage.gameInputProfile') }}</summary>
+    <div class="column">
+      <q-toggle
+        v-for="name in ['relative', 'swapMouse', 'reverseScroll', 'swapFace']"
+        :key="name"
+        v-model="controls[name]"
+        dense
+        :label="$t('playPage.input' + name)"
+      />
+      <label
+        >{{ $t('playPage.inputDeadzone') }} · {{ Math.round(controls.deadzone * 100) }}%
+        <input type="range" min="0" max="0.45" step="0.01" v-model.number="controls.deadzone" />
+      </label>
+    </div>
+  </details>
+
   <q-btn
     outline
     no-caps
@@ -104,12 +120,13 @@ const props = defineProps({
   showLens: Boolean,
   temporary: Boolean,
   padOnly: Boolean,
+  desktopInput: Boolean,
 })
 defineEmits(['edit'])
 const { controls, personal, layouts, selectProfile } = props.profile
 const fields = props.padOnly
   ? touchFields
-  : [...touchFields, { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 }]
+  : [...touchFields, { key: 'mouseSpeed', min: 0.1, max: 3, step: 0.1 }]
 </script>
 <style scoped lang="scss">
 label > input[type='range'] {

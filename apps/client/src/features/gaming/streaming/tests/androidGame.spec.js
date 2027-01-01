@@ -15,6 +15,7 @@ import { ref } from 'vue'
 import { localGameSession } from 'src/features/gaming/sessions/gameSessions'
 import GameStreamView from 'src/features/gaming/streaming/GameStreamView.vue'
 
+const publishContext = vi.hoisted(() => vi.fn(async () => 3599))
 const account = vi.hoisted(() => ({ user: null }))
 const leave = vi.hoisted(() => vi.fn())
 const networkInfo = vi.hoisted(() => vi.fn(async () => ({})))
@@ -66,7 +67,7 @@ vi.mock('src/features/gaming/sessions/gameSessions', () => ({
   localGameSession: { value: '' },
   companionForSession: async () => null,
   endOwnGame,
-  publishGameContext: async () => 3599,
+  publishGameContext: publishContext,
 }))
 let onDetached, onPadMenu, connected, live, phase, sampleStats, quality
 vi.mock('src/features/gaming/streaming/useCoordinatorStreaming', () => ({
@@ -372,6 +373,54 @@ it('counts from the server session time even while the toolbar is hidden', async
     view.unmount()
     account.user = null
     vi.useRealTimers()
+  }
+})
+
+it('reports a companion playback change immediately without waiting for the heartbeat', async () => {
+  account.user = { guid: 'player' }
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    publishContext.mockClear()
+    view.getComponent({ name: 'GameVideo' }).vm.$emit('companion')
+    await flushPromises()
+    expect(publishContext).toHaveBeenCalledOnce()
+    expect(publishContext.mock.lastCall[0]).toBe('live')
+  } finally {
+    view.unmount()
+    account.user = null
+  }
+})
+
+it('persists rumble strength and energy settings directly from the streaming toolbar', async () => {
+  const key = 'streamarr.desktop.game.v1'
+  localStorage.setItem(key, JSON.stringify({ rumble: true, energySaver: false }))
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'active' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    connected.value = true
+    await flushPromises()
+    onPadMenu('guide')
+    await flushPromises()
+    await view.get('[aria-label="playPage.gameOptions"]').trigger('click')
+    const options = view.get('.quick-quality')
+    await options.get('input[max="100"]').setValue('65')
+    expect(JSON.parse(localStorage.getItem(key)).rumbleStrength).toBe(65)
+    const toggle = options
+      .findAll('.q-toggle')
+      .find((item) => item.text().includes('playPage.energySaver'))
+    await toggle.trigger('click')
+    expect(JSON.parse(localStorage.getItem(key)).energySaver).toBe(true)
+    await options.get('input[max="240"]').setValue('75')
+    expect(JSON.parse(localStorage.getItem(key)).playMinutes).toBe(75)
+  } finally {
+    view.unmount()
+    localStorage.removeItem(key)
   }
 })
 

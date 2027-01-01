@@ -1,24 +1,21 @@
 import { shallowRef } from 'vue'
 import { useStreamReadiness } from 'src/features/playback/useStreamReadiness'
-import { useStreamSwap } from 'src/features/playback/useStreamSwap'
+import { bindHlsAuth } from 'src/features/playback/hlsAuth'
 
 // Use the same Video.js transport, readiness check and per-player VHS token
 // as PlayPage. The game keeps its own WebRTC element and input handlers.
 export function useBrowserGameVideo(host, { onSeek, onProgress }) {
   const state = shallowRef({})
   const videoJsPlayer = shallowRef(null)
-  const playToken = shallowRef('')
-  const { setupXhrAuth } = useStreamSwap({ videoJsPlayer, playToken })
-  const { waitForHlsStreamReady, clearStreamReadinessTimers } = useStreamReadiness()
+  const { waitForHlsStreamReady, cancelStreamReadiness } = useStreamReadiness()
   let generation = 0
   let offset = 0
   function stop() {
     generation++
-    clearStreamReadinessTimers()
+    cancelStreamReadiness()
     const old = videoJsPlayer.value
     videoJsPlayer.value = null
     old?.dispose()
-    playToken.value = ''
     state.value = {}
   }
   async function open(request) {
@@ -26,7 +23,6 @@ export function useBrowserGameVideo(host, { onSeek, onProgress }) {
     const id = generation
     const { default: videojs } = await import('video.js')
     if (id !== generation) return
-    playToken.value = request.token
     if (request.isTranscode) {
       const ready = await waitForHlsStreamReady(request.sessionId, request.token)
       if (id !== generation) return
@@ -59,7 +55,7 @@ export function useBrowserGameVideo(host, { onSeek, onProgress }) {
         onProgress(position, duration)
       }
     }
-    v.on('xhr-hooks-ready', () => setupXhrAuth('Game'))
+    if (request.isTranscode) bindHlsAuth(v, () => request)
     v.on(['timeupdate', 'pause', 'play', 'durationchange'], () => update())
     v.on('ended', () => update({ ended: true }))
     v.on('error', () => update({ error: true, errorCode: v.error?.()?.code }))
@@ -72,7 +68,6 @@ export function useBrowserGameVideo(host, { onSeek, onProgress }) {
     })
     v.volume(request.videoVolume)
     v.src({ src: request.url, type: request.mimeType })
-    setupXhrAuth('Game')
   }
   function setPaused(paused) {
     const v = videoJsPlayer.value

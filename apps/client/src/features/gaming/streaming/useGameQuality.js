@@ -12,6 +12,10 @@ import {
 } from 'src/features/gaming/sessions/gamePreferences'
 
 export function useGameQuality({ saved, qualityScope, android, desktop, props, player }) {
+  const warningsEnabled = ref(saved.warnings !== false)
+  function saveWarnings(warnings) {
+    writePreferences({ ...readPreferences(), warnings })
+  }
   const individualQuality = ref(Boolean(qualityScope && saved.gameQuality?.[qualityScope]))
   let qualityTimer
   const linkInfo = ref({})
@@ -189,6 +193,13 @@ export function useGameQuality({ saved, qualityScope, android, desktop, props, p
       })
   }
   return {
+    warningsEnabled,
+    saveWarnings,
+    android,
+    desktop,
+    canOverride: Boolean(qualityScope),
+    maxFps: android || desktop ? 120 : Math.max(60, saved.fps),
+    tuneQuality,
     linkInfo,
     network,
     sourceFps,

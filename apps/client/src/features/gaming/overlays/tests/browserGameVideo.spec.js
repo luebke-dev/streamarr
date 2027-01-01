@@ -9,13 +9,13 @@ vi.mock('src/features/playback/usePlay', () => ({}))
 vi.mock('src/features/playback/useStreamReadiness', () => ({
   useStreamReadiness: () => ({
     waitForHlsStreamReady: mocks.ready,
-    clearStreamReadinessTimers: vi.fn(),
+    cancelStreamReadiness: vi.fn(),
   }),
 }))
 
 it('resumes a paused HLS companion at the stream offset and cleans up the media player', async () => {
   const events = {},
-    xhr = {}
+    xhr = { onRequest: vi.fn(), offRequest: vi.fn() }
   const v = {
     on: (names, callback) => {
       for (const k of [names].flat()) events[k] = callback
@@ -64,7 +64,14 @@ it('resumes a paused HLS companion at the stream offset and cleans up the media 
       type: 'application/x-mpegURL',
     })
     expect(mocks.ready).toHaveBeenCalledWith('media', 'test-token')
-    expect(xhr.beforeRequest({}).headers.Authorization).toBe('Bearer test-token')
+    const [authorize] = xhr.onRequest.mock.lastCall
+    expect(authorize({ uri: '/api/stream/media/media_000.ts' }).headers.Authorization).toBe(
+      'Bearer test-token',
+    )
+    expect(authorize({ uri: '/api/stream/other/file.ts' }).headers).toBeUndefined()
+    expect(
+      authorize({ uri: 'https://other.invalid/api/stream/media/test.ts' }).headers,
+    ).toBeUndefined()
     expect(player.state.value).toMatchObject({
       position: 94,
       duration: 130,
