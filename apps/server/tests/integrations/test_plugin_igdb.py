@@ -267,85 +267,54 @@ class TestGameMethods:
         result = await igdb.get_trending_games()
         assert result == []
 
+    @pytest.mark.parametrize(
+        ("method", "args", "where", "order"),
+        [
+            (
+                "get_popular_games",
+                (),
+                "rating_count > 10 & rating > 70",
+                "rating_count desc",
+            ),
+            (
+                "get_upcoming_games",
+                (),
+                "first_release_date > 1800000000",
+                "first_release_date asc",
+            ),
+            (
+                "get_recently_released_games",
+                (),
+                "first_release_date > 1784448000 & first_release_date < 1800000000",
+                "first_release_date desc",
+            ),
+            (
+                "get_games_by_genre",
+                ('Role "A"',),
+                'genres.name = "Role \\"A\\""',
+                "rating desc",
+            ),
+            ("get_games_by_platform", ("PC",), 'platforms.name = "PC"', "rating desc"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("data", "expected"), [([{"id": 1}], [{"id": 1}]), ({}, [])]
+    )
     @pytest.mark.asyncio
-    async def test_get_popular_games(self, igdb, mock_client):
+    async def test_game_lists(
+        self, igdb, mock_client, method, args, where, order, data, expected
+    ):
         igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response([{"id": 1}])
-        result = await igdb.get_popular_games()
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_popular_games_not_list(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response({})
-        result = await igdb.get_popular_games()
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_get_upcoming_games(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response([{"id": 1}])
-        result = await igdb.get_upcoming_games()
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_upcoming_games_not_list(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response({})
-        result = await igdb.get_upcoming_games()
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_get_recently_released_games(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response([{"id": 1}])
-        result = await igdb.get_recently_released_games()
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_recently_released_games_not_list(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response({})
-        result = await igdb.get_recently_released_games()
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_get_games_by_genre(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response([{"id": 1}])
-        result = await igdb.get_games_by_genre("RPG")
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_games_by_genre_not_list(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response({})
-        result = await igdb.get_games_by_genre("RPG")
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_get_games_by_platform(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response([{"id": 1}])
-        result = await igdb.get_games_by_platform("PC")
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_games_by_platform_not_list(self, igdb, mock_client):
-        igdb.access_token = "token"
-        igdb.token_expires_at = time.time() + 3600
-        mock_client.post.return_value = _mock_response({})
-        result = await igdb.get_games_by_platform("PC")
-        assert result == []
+        igdb.token_expires_at = 1800003600
+        mock_client.post.return_value = _mock_response(data)
+        with patch(
+            "streamarr.integrations.igdb.provider.time.time", return_value=1800000000
+        ):
+            assert await getattr(igdb, method)(*args, limit=999) == expected
+        query = mock_client.post.call_args.kwargs["content"]
+        assert f"where {where};" in query
+        assert f"sort {order};" in query
+        assert "limit 500;" in query
 
     @pytest.mark.asyncio
     async def test_get_game_localizations(self, igdb, mock_client):

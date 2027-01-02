@@ -380,89 +380,62 @@ class IGDB(TokenMetadataBase):
         # The games endpoint does not preserve the input ordering.
         return [games[key] for key in ids if key in games][:limit]
 
-    async def get_popular_games(self, limit: int = 20) -> list[dict[str, Any]]:
-        """Get popular games based on rating and rating count"""
-        safe_limit = self._safe_limit(limit)
-        igdb_query = f"""
+    async def _game_list(
+        self, *, where: str, sort: str, limit: int
+    ) -> list[dict[str, Any]]:
+        query = f"""
         fields id, name, slug, summary, first_release_date, rating, rating_count,
                cover.url, cover.image_id, genres.name, platforms.name;
-        where rating_count > 10 & rating > 70;
-        sort rating_count desc;
-        limit {safe_limit};
+        where {where};
+        sort {sort};
+        limit {self._safe_limit(limit)};
         """
-
-        result = await self._request("games", igdb_query)
+        result = await self._request("games", query)
         return result if isinstance(result, list) else []
+
+    async def get_popular_games(self, limit: int = 20) -> list[dict[str, Any]]:
+        return await self._game_list(
+            where="rating_count > 10 & rating > 70",
+            sort="rating_count desc",
+            limit=limit,
+        )
 
     async def get_upcoming_games(self, limit: int = 20) -> list[dict[str, Any]]:
-        """Get upcoming games"""
-        safe_limit = self._safe_limit(limit)
-        current_timestamp = int(time.time())
-        igdb_query = f"""
-        fields id, name, slug, summary, first_release_date, rating, rating_count,
-               cover.url, cover.image_id, genres.name, platforms.name;
-        where first_release_date > {current_timestamp};
-        sort first_release_date asc;
-        limit {safe_limit};
-        """
-
-        result = await self._request("games", igdb_query)
-        return result if isinstance(result, list) else []
+        return await self._game_list(
+            where=f"first_release_date > {int(time.time())}",
+            sort="first_release_date asc",
+            limit=limit,
+        )
 
     async def get_recently_released_games(
         self, limit: int = 20
     ) -> list[dict[str, Any]]:
-        """Get recently released games (last 6 months)"""
-        safe_limit = self._safe_limit(limit)
-        current_timestamp = int(time.time())
-        six_months_ago = current_timestamp - (
-            6 * 30 * 24 * 60 * 60
-        )  # Approximately 6 months
-
-        igdb_query = f"""
-        fields id, name, slug, summary, first_release_date, rating, rating_count,
-               cover.url, cover.image_id, genres.name, platforms.name;
-        where first_release_date > {six_months_ago} & first_release_date < {current_timestamp};
-        sort first_release_date desc;
-        limit {safe_limit};
-        """
-
-        result = await self._request("games", igdb_query)
-        return result if isinstance(result, list) else []
+        """Games released within the last 180 days."""
+        now = int(time.time())
+        start = now - 180 * 24 * 60 * 60
+        return await self._game_list(
+            where=f"first_release_date > {start} & first_release_date < {now}",
+            sort="first_release_date desc",
+            limit=limit,
+        )
 
     async def get_games_by_genre(
         self, genre_name: str, limit: int = 20
     ) -> list[dict[str, Any]]:
-        """Get games by genre"""
-        safe_limit = self._safe_limit(limit)
-        safe_genre = self._escape_str(genre_name)
-        igdb_query = f'''
-        fields id, name, slug, summary, first_release_date, rating, rating_count,
-               cover.url, cover.image_id, genres.name, platforms.name;
-        where genres.name = "{safe_genre}";
-        sort rating desc;
-        limit {safe_limit};
-        '''
-
-        result = await self._request("games", igdb_query)
-        return result if isinstance(result, list) else []
+        return await self._game_list(
+            where=f'genres.name = "{self._escape_str(genre_name)}"',
+            sort="rating desc",
+            limit=limit,
+        )
 
     async def get_games_by_platform(
         self, platform_name: str, limit: int = 20
     ) -> list[dict[str, Any]]:
-        """Get games by platform"""
-        safe_limit = self._safe_limit(limit)
-        safe_platform = self._escape_str(platform_name)
-        igdb_query = f'''
-        fields id, name, slug, summary, first_release_date, rating, rating_count,
-               cover.url, cover.image_id, genres.name, platforms.name;
-        where platforms.name = "{safe_platform}";
-        sort rating desc;
-        limit {safe_limit};
-        '''
-
-        result = await self._request("games", igdb_query)
-        return result if isinstance(result, list) else []
+        return await self._game_list(
+            where=f'platforms.name = "{self._escape_str(platform_name)}"',
+            sort="rating desc",
+            limit=limit,
+        )
 
     async def get_game_localizations(self, game_id: int) -> list[dict[str, Any]]:
         """Get localized names for a game"""
