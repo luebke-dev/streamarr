@@ -154,17 +154,15 @@ class UserWithGroups(BaseSchema):
 
 
 # Permission Check Schema
-class RateWindows(BaseModel):
+class _PermissionFields(BaseModel):
+    """Limits and rights shared by group evaluation and the effective account view."""
+
     # The primary window keeps its familiar fields on the wire. Additional
     # periods are simultaneous constraints, never alternative allowances.
     additional_rate_limits: dict[str, list[tuple[int, int]]] = Field(
         default_factory=dict
     )
 
-
-class UserPermissions(RateWindows):
-    """Computed permissions for a user (merged from all groups)"""
-
     user_id: uuid.UUID
     allowed_libraries: list[str]
     max_concurrent_streams: int
@@ -190,7 +188,6 @@ class UserPermissions(RateWindows):
     mcp_enabled: bool = False
     access_schedules: list[dict] = Field(default_factory=list)
     access_schedule_active: bool
-    group_schedules: list[list[dict]] = Field(default_factory=list, exclude=True)
 
     request_access: bool = False
     request_time: bool = False
@@ -200,54 +197,24 @@ class UserPermissions(RateWindows):
     party_control: bool = True
     right_sources: dict[str, list[str]] = Field(default_factory=dict)
     rule_sources: list[RuleSource] = Field(default_factory=list, exclude=True)
-
-    # Source groups
     group_names: list[str] = Field(default_factory=list)
 
 
-class EffectivePermissions(RateWindows):
-    """Effective permissions for a user after merging Global > Group > User-Override"""
+class UserPermissions(_PermissionFields):
+    """Computed permissions for a user (merged from all groups)"""
 
-    user_id: uuid.UUID
-    allowed_libraries: list[str]
-    max_concurrent_streams: int
-    max_game_streams: int
-    game_launchers_enabled: bool = False
-    offline_download_limit: int | None
-    offline_download_period_minutes: int
-    prefetch_limit: int | None
-    prefetch_period_minutes: int
-    on_demand_fetch_limit: int | None
-    on_demand_fetch_period_minutes: int
-    max_video_quality: str | None
-    max_audio_quality: str | None
-    indexer_api_requests_limit: int | None
-    indexer_api_requests_period_minutes: int
-    indexer_downloads_limit: int | None
-    indexer_downloads_period_minutes: int
-    playback_limit: int | None
-    playback_period_minutes: int
-    max_concurrent_transcodings: int
-    favorites_permanent: bool
-    remote_access_enabled: bool
-    mcp_enabled: bool = False
-    access_schedules: list[dict] = Field(default_factory=list)
-    access_schedule_active: bool
+    group_schedules: list[list[dict]] = Field(default_factory=list, exclude=True)
+
+
+class EffectivePermissions(_PermissionFields):
+    """Effective permissions for a user after merging Global > Group > User-Override"""
 
     parental_max_age: AgeLimit | None = None
     library_time: dict[str, TimeStatus] = Field(default_factory=dict)
     age_sources: list[dict] = Field(default_factory=list)
     library_controls: dict[str, dict] = Field(default_factory=dict)
-    request_access: bool = False
-    request_time: bool = False
-    request_outside_hours: bool = False
-    party_join: bool = True
-    party_create: bool = True
-    party_control: bool = True
-    right_sources: dict[str, list[str]] = Field(default_factory=dict)
     server_limits: list[str] = Field(default_factory=list)
     game_platforms: dict[str, str] | None = None
-    rule_sources: list[RuleSource] = Field(default_factory=list, exclude=True)
     server_age: int | None = Field(default=None, exclude=True)
     server_lists: frozenset[str] = Field(default_factory=frozenset, exclude=True)
     # Catalog decisions are request-scoped. Never disclose blocked title IDs to a player.
@@ -258,7 +225,4 @@ class EffectivePermissions(RateWindows):
     restricted_libraries: frozenset[str] = Field(
         default_factory=frozenset, exclude=True
     )
-
-    # Sources
-    group_names: list[str] = Field(default_factory=list)
     source: str = "global"  # 'global', 'group', 'user_override'
