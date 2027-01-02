@@ -166,8 +166,6 @@ export default {
     cutoff: 'Target quality',
     cutoffHint: 'Upgrades stop once the file reaches the target quality.',
     upgradeAllowed: 'Allow upgrades to better releases',
-    moveUp: 'Move {name} up',
-    moveDown: 'Move {name} down',
     resetDefault: 'Restore defaults',
     clearFavorites: 'Use standard profile',
     resetTitle: 'Reset quality profile?',

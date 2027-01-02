@@ -167,8 +167,6 @@ export default {
     cutoff: 'Zielqualität',
     cutoffHint: 'Upgrades enden, sobald die Zielqualität erreicht ist.',
     upgradeAllowed: 'Bessere Versionen laden',
-    moveUp: '{name} nach oben',
-    moveDown: '{name} nach unten',
     resetDefault: 'Standard wiederherstellen',
     clearFavorites: 'Standardprofil verwenden',
     resetTitle: 'Qualitätsprofil zurücksetzen?',

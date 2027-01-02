@@ -126,6 +126,7 @@
 import { computed, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import { isValidEmail } from 'src/shared/utils/email'
 import ServiceList from 'src/shared/components/lists/EntryList.vue'
 import ServiceCard from 'src/shared/components/lists/EntryCard.vue'
 import ConfirmDeleteDialog from 'src/shared/components/ConfirmDeleteDialog.vue'
@@ -226,7 +227,7 @@ function requestError(error) {
 async function sendRequest() {
   if (busy.value) return
   const address = email.value.trim()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+  if (!isValidEmail(address)) {
     emailError.value = t(address ? 'friends.emailInvalid' : 'friends.emailRequired')
     return
   }

@@ -194,38 +194,14 @@
                         <q-icon name="mdi-web" class="q-mr-xs" />
                         {{ $t('settings.uiLanguage') }}
                       </div>
-                      <q-select
+                      <LanguageSelect
                         v-model="selectedUiLanguage"
                         :options="UI_LANGUAGES"
-                        option-value="value"
-                        option-label="label"
-                        emit-value
-                        map-options
-                        outlined
-                        dense
+                        :aria-label="$t('settings.uiLanguage')"
+                        prepend-icon="mdi-web"
                         :loading="updatingLanguages"
                         @update:model-value="updateLanguageSettings({ ui_language: $event })"
-                      >
-                        <template v-slot:prepend>
-                          <q-icon name="mdi-web" />
-                        </template>
-                        <template v-slot:selected-item="scope">
-                          <div class="row items-center q-gutter-sm">
-                            <span class="text-h6">{{ scope.opt.flag }}</span>
-                            <span>{{ scope.opt.label }}</span>
-                          </div>
-                        </template>
-                        <template v-slot:option="scope">
-                          <q-item v-bind="scope.itemProps">
-                            <q-item-section avatar>
-                              <span class="text-h6">{{ scope.opt.flag }}</span>
-                            </q-item-section>
-                            <q-item-section>
-                              <q-item-label>{{ scope.opt.label }}</q-item-label>
-                            </q-item-section>
-                          </q-item>
-                        </template>
-                      </q-select>
+                      />
                     </div>
 
                     <!-- Audio Languages -->
@@ -234,13 +210,15 @@
                         <q-icon name="mdi-volume-high" class="q-mr-xs" />
                         {{ $t('settings.audioLanguages') }}
                       </div>
-                      <LanguagePrioritySelector
+                      <LanguageSelect
+                        multiple
                         v-model="selectedAudioLanguages"
-                        :options="availableMediaLanguages"
+                        :options="MEDIA_LANGUAGES"
+                        :aria-label="$t('settings.audioLanguages')"
                         :hint="$t('settings.audioLanguagesHint')"
                         :loading="updatingLanguages"
                         prepend-icon="mdi-volume-high"
-                        @change="updateLanguageSettings({ audio_languages: $event })"
+                        @update:model-value="updateLanguageSettings({ audio_languages: $event })"
                       />
                     </div>
 
@@ -250,39 +228,15 @@
                         <q-icon name="mdi-closed-caption" class="q-mr-xs" />
                         {{ $t('settings.subtitleLanguage') }}
                       </div>
-                      <q-select
+                      <LanguageSelect
                         v-model="selectedSubtitleLanguage"
-                        :options="availableSubtitleLanguages"
-                        option-value="value"
-                        option-label="label"
-                        emit-value
-                        map-options
-                        outlined
-                        dense
+                        :options="SUBTITLE_LANGUAGES"
+                        :aria-label="$t('settings.subtitleLanguage')"
+                        prepend-icon="mdi-closed-caption"
                         clearable
                         :loading="updatingLanguages"
                         @update:model-value="updateLanguageSettings({ subtitle_language: $event })"
-                      >
-                        <template v-slot:prepend>
-                          <q-icon name="mdi-closed-caption" />
-                        </template>
-                        <template v-slot:selected-item="scope">
-                          <div class="row items-center q-gutter-sm">
-                            <span class="text-h6">{{ scope.opt.flag }}</span>
-                            <span>{{ scope.opt.label }}</span>
-                          </div>
-                        </template>
-                        <template v-slot:option="scope">
-                          <q-item v-bind="scope.itemProps">
-                            <q-item-section avatar>
-                              <span class="text-h6">{{ scope.opt.flag }}</span>
-                            </q-item-section>
-                            <q-item-section>
-                              <q-item-label>{{ scope.opt.label }}</q-item-label>
-                            </q-item-section>
-                          </q-item>
-                        </template>
-                      </q-select>
+                      />
                       <div class="text-caption text-grey-6 q-mt-xs q-ml-sm">
                         {{ $t('settings.subtitleHint') }}
                       </div>
@@ -388,7 +342,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { settingsDateFormatter } from 'src/shared/composables/useMediaFormatters'
-import { loadLocale, resolveUiLocale } from 'src/i18n'
+import { ensureLocale, resolveUiLocale } from 'src/i18n'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/features/settings/settings'
 import { getCurrentUser, updateUser } from 'src/shared/session/userApi'
@@ -405,7 +359,7 @@ import { accountPermissions } from 'src/shared/session/accountPermissions'
 import { useAsyncResource } from 'src/shared/composables/useAsyncResource'
 import UserAvatar from 'src/shared/components/UserAvatar.vue'
 import SecuritySection from './SecuritySection.vue'
-import LanguagePrioritySelector from 'src/shared/components/LanguagePrioritySelector.vue'
+import LanguageSelect from 'src/shared/components/LanguageSelect.vue'
 import DesktopUpdatesSection from 'src/features/desktop/DesktopUpdatesSection.vue'
 import DevicesSection from 'src/features/account/devices/DevicesSection.vue'
 import { usePageTitle } from 'src/shared/navigation/usePageTitle'
@@ -416,7 +370,8 @@ import HomeSection from 'src/features/account/playback/HomeSection.vue'
 import GamingSection from 'src/features/account/gaming/GamingSection.vue'
 import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 
-const { t, locale, setLocaleMessage, availableLocales } = useI18n({ useScope: 'global' })
+const i18n = useI18n({ useScope: 'global' })
+const { t, locale } = i18n
 const formatDate = settingsDateFormatter({ locale, t })
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
@@ -547,8 +502,6 @@ const readingPhoto = ref(false)
 const selectedUiLanguage = ref(resolveUiLocale(locale.value))
 const selectedAudioLanguages = ref(['en'])
 const selectedSubtitleLanguage = ref(null)
-const availableMediaLanguages = MEDIA_LANGUAGES
-const availableSubtitleLanguages = SUBTITLE_LANGUAGES
 
 // Profile form
 
@@ -581,11 +534,7 @@ async function updateLanguageSettings(changes) {
     await authStore.updateLanguageSettings(changes)
     const target = changes.ui_language
     if (!target || target !== selectedUiLanguage.value) return
-    if (!availableLocales.includes(target)) {
-      const loaded = await loadLocale(target)
-      if (!loaded || target !== selectedUiLanguage.value) return
-      setLocaleMessage(target, loaded)
-    }
+    if (!(await ensureLocale(i18n, target)) || target !== selectedUiLanguage.value) return
     settingsStore.setLanguage(target)
     locale.value = target
   } catch (error) {

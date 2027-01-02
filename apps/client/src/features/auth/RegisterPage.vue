@@ -35,41 +35,10 @@
           </div>
         </div>
       </div>
-      <q-input
-        v-model.trim="form.first_name"
-        autocomplete="given-name"
-        :label="t('registerPage.firstName')"
-        outlined
-        dark
-        lazy-rules
-        hide-bottom-space
-        :rules="[(val) => !!val?.trim() || t('registerPage.firstNameRequired')]"
-      />
-      <q-input
-        v-model.trim="form.last_name"
-        autocomplete="family-name"
-        :label="t('registerPage.lastName')"
-        outlined
-        dark
-        lazy-rules
-        hide-bottom-space
-        :rules="[(val) => !!val?.trim() || t('registerPage.lastNameRequired')]"
-      />
-      <q-input
-        v-model.trim="form.email"
-        type="email"
-        autocomplete="email"
-        autocapitalize="off"
-        spellcheck="false"
-        :label="t('registerPage.email')"
-        outlined
-        dark
-        lazy-rules
-        hide-bottom-space
-        :rules="[
-          (val) => !!val || t('registerPage.emailRequired'),
-          (val) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val) || t('registerPage.emailInvalid'),
-        ]"
+      <AccountIdentityFields
+        v-model:first-name="form.first_name"
+        v-model:last-name="form.last_name"
+        v-model:email="form.email"
       />
       <q-input
         v-model.trim="form.preferred_username"
@@ -92,66 +61,32 @@
         class="languages"
       >
         <div class="auth-form q-pt-sm">
-          <q-select
+          <LanguageSelect
             v-model="form.ui_language"
             :options="UI_LANGUAGES"
             :label="t('registerPage.uiLanguage')"
-            :option-label="languageLabel"
-            outlined
+            :dense="false"
             dark
-            emit-value
-            map-options
           />
-          <q-select
+          <LanguageSelect
             v-model="form.audio_languages"
             :options="MEDIA_LANGUAGES"
             :label="t('registerPage.audioLanguages')"
-            :option-label="languageLabel"
-            outlined
-            dark
-            emit-value
-            map-options
+            :hint="
+              form.audio_languages.length > 1 ? t('registerPage.audioLanguagesHint') : undefined
+            "
             multiple
-            use-chips
+            :dense="false"
+            dark
           />
-          <div v-if="form.audio_languages.length > 1">
-            <p class="text-caption text-grey-5 q-mb-xs">
-              {{ t('registerPage.audioLanguagesHint') }}
-            </p>
-            <div
-              v-for="(lang, index) in form.audio_languages"
-              :key="lang"
-              class="row items-center no-wrap"
-            >
-              <span class="col">{{ index + 1 }}. {{ getMediaLanguageLabel(lang) }}</span>
-              <q-btn
-                v-for="direction in [-1, 1]"
-                :key="direction"
-                flat
-                round
-                type="button"
-                :icon="direction < 0 ? 'mdi-arrow-up' : 'mdi-arrow-down'"
-                :aria-label="
-                  t(direction < 0 ? 'registerPage.moveUp' : 'registerPage.moveDown', {
-                    name: getMediaLanguageLabel(lang),
-                  })
-                "
-                :disable="!form.audio_languages[index + direction]"
-                @click="moveAudioLanguage(index, direction)"
-              />
-            </div>
-          </div>
-          <q-select
+          <LanguageSelect
             v-model="form.subtitle_language"
             :options="SUBTITLE_LANGUAGES"
             :label="t('registerPage.subtitleLanguage')"
-            :option-label="languageLabel"
-            outlined
-            dark
-            emit-value
-            map-options
-            clearable
             :hint="t('registerPage.subtitleHint')"
+            clearable
+            :dense="false"
+            dark
           />
         </div>
       </q-expansion-item>
@@ -173,13 +108,10 @@ import { useQuasar } from 'quasar'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/shared/session/auth'
-import {
-  MEDIA_LANGUAGES,
-  SUBTITLE_LANGUAGES,
-  UI_LANGUAGES,
-  getMediaLanguageLabel,
-} from 'src/shared/utils/mediaLanguages'
+import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 import { registerAccount, resendVerification, validateInvite } from './authService'
+import LanguageSelect from 'src/shared/components/LanguageSelect.vue'
+import AccountIdentityFields from './AccountIdentityFields.vue'
 import AccountPasswordFields from './AccountPasswordFields.vue'
 import AuthFrame from './AuthFrame.vue'
 
@@ -260,16 +192,6 @@ watch(
   },
   { immediate: true },
 )
-
-function languageLabel(language) {
-  return language ? [language.flag, language.label].filter(Boolean).join(' ') : ''
-}
-
-function moveAudioLanguage(index, direction) {
-  const languages = form.audio_languages
-  const to = index + direction
-  if (languages[to]) languages.splice(to, 0, ...languages.splice(index, 1))
-}
 
 async function handleRegister() {
   if (

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import messages, { AVAILABLE_LOCALES, loadLocale, resolveUiLocale } from 'src/i18n'
+import messages, { AVAILABLE_LOCALES, ensureLocale, loadLocale, resolveUiLocale } from 'src/i18n'
 import { UI_LANGUAGES, MEDIA_LANGUAGES, SUBTITLE_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 
 // Only the test bundle loads both languages and their individual feature files.
@@ -26,6 +26,25 @@ it('offers exactly the shipped interface translations, including lazy ones', asy
   for (const languages of [MEDIA_LANGUAGES, SUBTITLE_LANGUAGES]) {
     expect(languages.some(({ value }) => value === 'fr')).toBe(true)
   }
+})
+
+it('registers a language only once without affecting the active messages on failure', async () => {
+  const bundles = new Map(Object.entries(messages))
+  const i18n = {
+    get availableLocales() {
+      return [...bundles.keys()]
+    },
+    setLocaleMessage(locale, data) {
+      expect(bundles.has(locale)).toBe(false)
+      bundles.set(locale, data)
+    },
+  }
+  for (const locale of ['en-US', 'de-DE', 'de-DE']) {
+    expect(await ensureLocale(i18n, locale)).toBe(true)
+  }
+  expect(await ensureLocale(i18n, 'unknown')).toBe(false)
+  expect(bundles.get('de-DE').setupGuide.network).toBeTruthy()
+  expect(bundles.size).toBe(2)
 })
 
 it('uses a supported interface language for regional or unavailable preferences', () => {

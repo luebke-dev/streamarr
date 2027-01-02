@@ -33,3 +33,12 @@ export async function loadLocale(locale) {
   const mod = await loaders[locale]()
   return mod.default
 }
+
+export async function ensureLocale(i18n, target) {
+  if (i18n.availableLocales.includes(target)) return true
+  // The UI can still start with bundled messages if a locale chunk is offline.
+  const messages = await loadLocale(target).catch(() => null)
+  if (!messages) return false
+  i18n.setLocaleMessage(target, messages)
+  return true
+}

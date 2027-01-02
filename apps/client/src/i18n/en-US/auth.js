@@ -128,8 +128,6 @@ export default {
     invitedBy: 'Invitation from {name}',
     systemInvite: 'Invitation from Streamarr',
     expiresAt: 'Valid until {date}',
-    moveUp: 'Move {name} up',
-    moveDown: 'Move {name} down',
     passwordHint: 'At least {count} characters with upper and lower case letters and a number.',
     minimumLength: 'At least {count} characters.',
     passwordComplexity: 'Use upper and lower case letters and a number.',

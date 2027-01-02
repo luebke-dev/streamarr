@@ -1,6 +1,6 @@
 <template>
   <q-page class="auth-frame">
-    <section class="auth-content" aria-labelledby="auth-title">
+    <section class="auth-content form-on-dark" aria-labelledby="auth-title">
       <StreamarrBrand compact class="auth-brand" />
       <header>
         <h1 id="auth-title">{{ title }}</h1>
@@ -128,12 +128,8 @@ defineProps({
     line-height: 1.4;
   }
 
-  .q-field--error .q-field__bottom,
   .auth-error {
-    color: #ff9a9f;
-  }
-
-  .auth-error {
+    color: var(--form-error);
     display: flex;
     gap: 8px;
     align-items: center;

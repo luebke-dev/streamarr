@@ -51,30 +51,22 @@
     </AdminPanel>
     <AdminPanel v-if="!create" icon="mdi-translate" :title="t('editUser.languageSettings')">
       <div class="access-body access-stack" :inert="loading">
-        <q-select
+        <LanguageSelect
           v-model="model.ui_language"
           :options="UI_LANGUAGES"
           :label="t('editUser.uiLanguage')"
-          outlined
-          dense
-          emit-value
-          map-options
         />
-        <LanguagePrioritySelector
+        <LanguageSelect
+          multiple
           v-model="model.audio_languages"
           :options="MEDIA_LANGUAGES"
           :label="t('editUser.audioLanguages')"
           :hint="t('editUser.audioLanguagesHint')"
-          dense
         />
-        <q-select
+        <LanguageSelect
           v-model="model.subtitle_language"
           :options="SUBTITLE_LANGUAGES"
           :label="t('editUser.subtitleLanguage')"
-          outlined
-          dense
-          emit-value
-          map-options
           clearable
           :hint="t('editUser.subtitleHint')"
         />
@@ -98,7 +90,7 @@
 import { useI18n } from 'vue-i18n'
 import AdminPanel from 'src/features/admin/common/AdminPanel.vue'
 import PasswordField from 'src/shared/components/PasswordField.vue'
-import LanguagePrioritySelector from 'src/shared/components/LanguagePrioritySelector.vue'
+import LanguageSelect from 'src/shared/components/LanguageSelect.vue'
 import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 defineProps({ loading: Boolean, create: Boolean })
 defineEmits(['submit', 'cancel'])

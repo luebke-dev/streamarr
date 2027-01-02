@@ -132,8 +132,6 @@ export default {
     invitedBy: 'Einladung von {name}',
     systemInvite: 'Einladung von Streamarr',
     expiresAt: 'Gültig bis {date}',
-    moveUp: '{name} nach oben',
-    moveDown: '{name} nach unten',
     passwordHint: 'Mindestens {count} Zeichen mit Groß- und Kleinbuchstaben und einer Zahl.',
     minimumLength: 'Mindestens {count} Zeichen.',
     passwordComplexity: 'Verwende Groß- und Kleinbuchstaben und eine Zahl.',

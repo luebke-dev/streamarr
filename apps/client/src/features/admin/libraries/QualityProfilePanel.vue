@@ -58,7 +58,7 @@
             round
             :icon="direction < 0 ? 'mdi-chevron-up' : 'mdi-chevron-down'"
             :aria-label="
-              t(direction < 0 ? 'qualityProfile.moveUp' : 'qualityProfile.moveDown', {
+              t(direction < 0 ? 'common.moveUp' : 'common.moveDown', {
                 name: labelFor(item.id),
               })
             "

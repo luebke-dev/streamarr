@@ -1,6 +1,8 @@
 export default {
   // Common
   common: {
+    moveUp: 'Move {name} up',
+    moveDown: 'Move {name} down',
     gameRemaining: '{time} left',
     gameStreamTime: 'Play time this session: {time}',
     parked: 'Parked',

@@ -74,6 +74,18 @@ it.each(['public', 'query', 'path'])(
     )
     await flushPromises()
     if (invited) expect(api.post).toHaveBeenCalledWith('/api/invites/validate', { token: 'demo' })
+    const [ui, audio, subtitles] = page.findAllComponents({ name: 'QSelect' })
+    expect(ui.props('options').map((option) => option.value)).toEqual(['en-US', 'de-DE'])
+    ui.vm.$emit('update:modelValue', 'de-DE')
+    const selection = ['en', 'ja']
+    audio.vm.$emit('update:modelValue', selection)
+    subtitles.vm.$emit('update:modelValue', 'fr')
+    await flushPromises()
+    const up = page.findAll('button[aria-label="common.moveUp"]')
+    expect(up[0].attributes('disabled')).toBeDefined()
+    await up[1].trigger('click')
+    expect(selection).toEqual(['en', 'ja'])
+    expect(audio.props('modelValue')).toEqual(['ja', 'en'])
     expect(
       page
         .findAll('input[autocomplete]')
@@ -94,6 +106,9 @@ it.each(['public', 'query', 'path'])(
     const [path, data] = api.post.mock.calls.at(-1)
     expect(path).toBe(invited ? '/api/auth/register' : '/api/auth/register/open')
     expect(data.email).toBe('user@example.org')
+    expect(data.ui_language).toBe('de-DE')
+    expect(data.audio_languages).toEqual(['ja', 'en'])
+    expect(data.subtitle_language).toBe('fr')
     if (invited) expect(data.invite_token).toBe('demo')
     else expect(data).not.toHaveProperty('invite_token')
     expect(page.find('form').exists()).toBe(false)

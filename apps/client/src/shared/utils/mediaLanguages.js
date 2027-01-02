@@ -26,7 +26,12 @@ export const LIBRARY_LANGUAGES = [...MEDIA_LANGUAGES, { value: 'nl', label: 'Ned
 
 export const SUBTITLE_LANGUAGES = MEDIA_LANGUAGES
 
+export function languageLabel(option) {
+  if (typeof option === 'string') return option
+  return option ? [option.flag, option.label].filter(Boolean).join(' ') : ''
+}
+
 export function getMediaLanguageLabel(code) {
   const lang = MEDIA_LANGUAGES.find((l) => l.value === code)
-  return lang ? `${lang.flag} ${lang.label}` : code
+  return languageLabel(lang ?? code)
 }

@@ -19,6 +19,16 @@ body.account-primary {
   --streamarr-primary-fill: var(--q-primary);
 }
 
+// Field feedback needs a lighter red on dark surfaces. Keep the deeper
+// background color for white text in banners and buttons.
+.form-on-dark {
+  --form-error: #ff9a9f;
+  .q-field--error,
+  .text-negative {
+    --q-negative: var(--form-error);
+  }
+}
+
 // Safe area insets for native apps (status bar, navigation bar)
 body.capacitor,
 body.cordova {
@@ -57,7 +67,13 @@ body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
 // should be.
 body:has(.pip-target:not(.desktop)),
 body.streamarr-native-video:has(.native-playback, .game-stream-wrapper, .native-wall) {
-  &, #q-app, .q-layout, .q-page-container, .play-page, .game-stream-wrapper, .stream-container {
+  &,
+  #q-app,
+  .q-layout,
+  .q-page-container,
+  .play-page,
+  .game-stream-wrapper,
+  .stream-container {
     background: transparent !important;
   }
 }
