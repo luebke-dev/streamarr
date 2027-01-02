@@ -144,30 +144,24 @@ async def list_metadata_providers(
     Returns:
         List of metadata provider plugins with translations and compatibility info
     """
-    from streamarr.modules.metadata.services.metadata import (
-        METADATA_PROVIDERS,
-        MetadataService,
-    )
-
-    metadata_service = MetadataService(db)
+    from streamarr.modules.metadata.services.metadata import MetadataService
 
     metadata_providers = []
-    for domain, info in METADATA_PROVIDERS.items():
+    for info in await MetadataService(db).list_providers():
         supported_types = [t.upper() for t in info["media_types"]]
 
         if library_type and library_type.upper() not in supported_types:
             continue
 
-        configured = await metadata_service.is_configured(domain)
         metadata_providers.append(
             {
-                "domain": domain,
+                "domain": info["domain"],
                 "name": info["name"],
                 "version": "1.0.0",
                 "description": info["description"],
                 "supported_media_types": supported_types,
-                "configured": configured,
-                "enabled": True,
+                "configured": info["configured"],
+                "enabled": info["enabled"],
             }
         )
 

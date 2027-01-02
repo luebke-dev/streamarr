@@ -28,6 +28,7 @@ class ProviderInfo(BaseModel):
     has_config: bool
     config_schema: dict[str, Any]
     configured: bool = False
+    enabled: bool = True
 
 
 class ProviderCapabilities(BaseModel):
@@ -49,15 +50,7 @@ async def list_providers(
     current_user: CurrentSuperuser,
 ):
     """List all metadata providers with their config status."""
-    service = MetadataService(db)
-    providers = service.list_providers()
-
-    result = []
-    for p in providers:
-        configured = await service.is_configured(p["domain"])
-        result.append(ProviderInfo(**p, configured=configured))
-
-    return result
+    return await MetadataService(db).list_providers()
 
 
 @router.get("/providers/{domain}/schema")
@@ -123,7 +116,11 @@ async def update_provider_config(
         )
 
     await service.set_provider_config(domain, body.config)
-    return {"domain": domain, "message": "Configuration saved"}
+    return {
+        "domain": domain,
+        "message": "Configuration saved",
+        "configured": await service.is_configured(domain),
+    }
 
 
 @router.post("/providers/{domain}/validate")

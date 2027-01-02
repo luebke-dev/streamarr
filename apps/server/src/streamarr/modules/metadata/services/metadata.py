@@ -174,6 +174,17 @@ def _get_provider_instance(domain: str, config: dict[str, Any]):
     return cls(**config)
 
 
+def _configured(schema: dict, config: dict) -> bool:
+    """Require every mandatory field, including both parts of paired credentials."""
+    for key, field in schema.items():
+        value = config.get(key)
+        if field.get("required") and (
+            not value or isinstance(value, str) and not value.strip()
+        ):
+            return False
+    return True
+
+
 class MetadataService:
     """Service for managing metadata provider configurations."""
 
@@ -181,21 +192,37 @@ class MetadataService:
         self.db = db
         self.settings = SettingsService(db)
 
-    def list_providers(self) -> list[dict[str, Any]]:
-        """List all available metadata providers."""
+    async def list_providers(self) -> list[dict[str, Any]]:
+        """One settings read for the provider list in setup, libraries and admin."""
+        schemas = {
+            domain: self.get_provider_schema(domain) for domain in METADATA_PROVIDERS
+        }
+        values = await self.settings.get_many(
+            [
+                f"plugin.{domain}.{key}"
+                for domain, schema in schemas.items()
+                for key, field in schema.items()
+                if field.get("required") or key == "disabled"
+            ]
+        )
         result = []
         for domain, info in METADATA_PROVIDERS.items():
-            schema = _get_schema(domain)
-            result.append({
-                "domain": domain,
-                "name": info["name"],
-                "description": info["description"],
-                "icon": info["icon"],
-                "media_types": info["media_types"],
-                "capabilities": info.get("capabilities", {}),
-                "has_config": bool(schema),
-                "config_schema": schema,
-            })
+            schema = schemas[domain]
+            config = {key: values.get(f"plugin.{domain}.{key}") for key in schema}
+            result.append(
+                {
+                    "domain": domain,
+                    "name": info["name"],
+                    "description": info["description"],
+                    "icon": info["icon"],
+                    "media_types": info["media_types"],
+                    "capabilities": info.get("capabilities", {}),
+                    "has_config": bool(schema),
+                    "config_schema": schema,
+                    "configured": _configured(schema, config),
+                    "enabled": not config.get("disabled"),
+                }
+            )
         return result
 
     def get_provider_capabilities(self, domain: str) -> dict[str, Any]:
@@ -249,9 +276,8 @@ class MetadataService:
                 if not spec["capabilities"].get("new_recordings"):
                     continue
                 config = await self.get_provider_config(domain)
-                if config.get("disabled") or any(
-                    field.get("required") and not config.get(key)
-                    for key, field in self.get_provider_schema(domain).items()
+                if config.get("disabled") or not _configured(
+                    self.get_provider_schema(domain), config
                 ):
                     continue
                 provider = _get_provider_instance(domain, await self._resolved_config(domain, config))
@@ -281,12 +307,9 @@ class MetadataService:
 
     async def is_configured(self, domain: str) -> bool:
         """Check if a provider has all required config fields set."""
-        schema = self.get_provider_schema(domain)
-        config = await self.get_provider_config(domain)
-        for key, field in schema.items():
-            if field.get("required") and not config.get(key):
-                return False
-        return True
+        return _configured(
+            self.get_provider_schema(domain), await self.get_provider_config(domain)
+        )
 
     async def set_provider_config(self, domain: str, config: dict[str, Any]) -> None:
         """Save config for a provider to Settings table."""

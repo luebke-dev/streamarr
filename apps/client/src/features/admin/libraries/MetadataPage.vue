@@ -232,7 +232,7 @@ const saveConfig = async (domain) => {
   providerErrors[domain] = null
   providerSuccess[domain] = null
   try {
-    await saveMetadataProviderConfig(domain, providerConfigs[domain])
+    const saved = await saveMetadataProviderConfig(domain, providerConfigs[domain])
     providerSuccess[domain] = t('admin.metadata.saveSuccess')
     // Update configured status
     const provider = providers.value.find((p) => p.domain === domain)
@@ -243,9 +243,7 @@ const saveConfig = async (domain) => {
         for (const [key] of fields) passwordVisible[domain + '.' + key] = false
         await loadProviderConfig(domain)
       }
-      provider.configured = fields.every(
-        ([key, field]) => !field.required || !!providerConfigs[domain]?.[key],
-      )
+      provider.configured = saved.configured
     }
     setTimeout(() => {
       providerSuccess[domain] = null
