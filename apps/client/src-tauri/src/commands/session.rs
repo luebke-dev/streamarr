@@ -95,18 +95,7 @@ pub async fn login(
     let response = client
         .login(&email, &password, &device)
         .await
-        .map_err(|e| {
-            // A login failure that never reached the server is a connection problem, and
-            // the user needs the connection advice rather than "wrong password".
-            let (kind, detail) = e.failure();
-            match kind {
-                crate::api::FailureKind::Http(_) => e.to_string(),
-                _ => match crate::api::diagnose(&state.device_server(), kind, &detail).advice {
-                    Some(advice) => format!("{e} — {advice}"),
-                    None => e.to_string(),
-                },
-            }
-        })?;
+        .map_err(|e| e.connection_message(&state.device_server()))?;
 
     // Stored before anything else: if persisting fails, the caller must know, because
     // a session that only lives in memory disappears on restart and looks like the
@@ -149,11 +138,7 @@ pub async fn logout(state: State<'_, AppState>) -> Result<SessionState, String> 
     // user who presses "sign out" must end up signed out even when the server is
     // unreachable. The token is revoked server-side when it works, cleared locally
     // either way.
-    let access = {
-        let tokens = state.tokens.lock().unwrap();
-        tokens.load().map(|pair| pair.access_token)
-    };
-    if let (Some(token), Ok(client)) = (access, state.api()) {
+    if let (Some(token), Ok(client)) = (state.access_token(), state.api()) {
         if let Err(e) = client.logout(&token).await {
             log::warn!("Abmelden am Server fehlgeschlagen (lokal wird trotzdem abgemeldet): {e}");
         }

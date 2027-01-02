@@ -36,7 +36,7 @@ use streamarr_desktop_player::deeplink::{self, DeepLink, DeepLinkKind};
 use streamarr_desktop_player::session::TokenStore;
 use tauri::{Emitter, Manager, State};
 
-use crate::api::{RawBody, RawRequest};
+use crate::api::RawRequest;
 use crate::AppState;
 
 /// A login awaiting its reply.
@@ -218,41 +218,16 @@ async fn exchange_code(
     let client = state.api().map_err(|e| e.to_string())?;
     let body = serde_json::json!({ "code": code, "state": reply_state }).to_string();
 
-    let response = client
-        .raw_request(&RawRequest {
-            method: "POST".to_string(),
-            // The server's own callback endpoint, read from its sources
-            // (`api/v1/auth.py`): it verifies the state server-side as well.
-            path: "/api/auth/callback".to_string(),
-            base_url: None,
-            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
-            body: Some(body),
-            timeout_ms: Some(30_000),
-        })
+    let parsed = client
+        .raw_request(&RawRequest::post_json(
+            "/api/auth/callback",
+            body,
+            None,
+            30_000,
+        ))
         .await
-        .map_err(|e| {
-            let (kind, detail) = e.failure();
-            match crate::api::diagnose(&state.device_server(), kind, &detail).advice {
-                Some(advice) => format!("{e} — {advice}"),
-                None => e.to_string(),
-            }
-        })?;
-
-    let text = match response.body {
-        RawBody::Text(text) => text,
-        _ => return Err("Der Server hat keine lesbare Antwort geliefert.".to_string()),
-    };
-
-    if response.status != 200 {
-        return Err(format!(
-            "Der Server hat die Anmeldung abgelehnt (HTTP {}): {}",
-            response.status,
-            text.chars().take(300).collect::<String>()
-        ));
-    }
-
-    let parsed: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| format!("Die Antwort des Servers war nicht lesbar: {e}"))?;
+        .map_err(|e| e.connection_message(&state.device_server()))?
+        .command_json("die Anmeldung")?;
 
     // The tokens arrive in the body because the shell sends `X-Client-Platform: native` —
     // a web client would get an httpOnly cookie instead, which a native app cannot use.

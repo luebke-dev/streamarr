@@ -118,6 +118,16 @@ impl AppState {
         Ok(client)
     }
 
+    /// Read the current access token without exposing it to the WebView.
+    pub(crate) fn access_token(&self) -> Option<String> {
+        use streamarr_desktop_player::session::TokenStore;
+        self.tokens
+            .lock()
+            .unwrap()
+            .load()
+            .map(|pair| pair.access_token)
+    }
+
     /// The active profile's server address, or the default when none is set.
     ///
     /// Used for diagnostics, which must work even before a profile exists.

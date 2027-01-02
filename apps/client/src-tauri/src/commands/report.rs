@@ -769,7 +769,6 @@ mod tests {
 
 use tauri::State;
 
-use super::bridge::current_access_token_for_report;
 use crate::AppState;
 
 /// What the UI learns after asking for a report.
@@ -875,29 +874,18 @@ pub async fn report_problem(
     // The access token, as for every other call. `None` is not an error here:
     // the endpoint requires authentication, so an anonymous report comes back
     // 401 and is reported as "not sent" with the server's own explanation.
-    let mut headers = Vec::new();
-    if let Some(token) = current_access_token_for_report(&state)? {
-        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
-    }
-    headers.push(("Content-Type".to_string(), "application/json".to_string()));
-
-    let request = crate::api::RawRequest {
-        method: "POST".to_string(),
-        path: "/api/client-logs".to_string(),
-        // `None` means the active profile's server — and with it the resolve pin.
-        // A report must go to the server the user is actually using, and the pin
-        // is the shell's job for every request, not a special case here.
-        base_url: None,
-        headers,
-        body: Some(body.clone()),
-        timeout_ms: Some(20_000),
-    };
+    let bytes = body.len();
+    let request = crate::api::RawRequest::post_json(
+        "/api/client-logs",
+        body,
+        state.access_token().as_deref(),
+        20_000,
+    );
 
     match client.raw_request(&request).await {
-        Ok(response) if (200..300).contains(&response.status) => Ok(ReportOutcome::Sent {
-            bytes: body.len(),
-            has_logs,
-        }),
+        Ok(response) if (200..300).contains(&response.status) => {
+            Ok(ReportOutcome::Sent { bytes, has_logs })
+        }
         Ok(response) => Ok(ReportOutcome::NotSent {
             // The server's own words, not a paraphrase: it knows why it refused.
             problem: format!(
@@ -907,7 +895,7 @@ pub async fn report_problem(
             // The body is an enum, not a string: a binary response has no text to
             // show, and pretending otherwise would put base64 in a dialog.
             advice: match &response.body {
-                crate::api::RawBody::Text(text) => Some(truncate_for_advice(text)),
+                crate::api::RawBody::Text(text) => Some(crate::api::error_excerpt(text)),
                 _ => None,
             },
             message: report.to_message(),
@@ -985,20 +973,6 @@ fn display_server() -> &'static str {
         "x11"
     } else {
         "headless"
-    }
-}
-
-/// A bounded excerpt of the server's answer, for the advice line.
-///
-/// Bounded because the server's error body can be an HTML page from a proxy,
-/// which is not something to put in a dialog.
-fn truncate_for_advice(body: &str) -> String {
-    let text = body.trim();
-    let cut: String = text.chars().take(300).collect();
-    if text.chars().count() > 300 {
-        format!("{cut}…")
-    } else {
-        cut
     }
 }
 

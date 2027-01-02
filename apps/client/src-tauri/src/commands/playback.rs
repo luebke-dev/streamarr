@@ -401,11 +401,6 @@ pub async fn play_media(
             .decide(stored_position, stored_duration, already_played)
             .position()
     });
-    let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
-    if let Some(token) = stored_token(&state) {
-        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
-    }
-
     let owner = super::offline::identity(&state);
     let server = profile.server.base_url();
     let cached = if !preparing
@@ -433,17 +428,15 @@ pub async fn play_media(
     let body = if let Some(cached) = cached {
         cached
     } else {
+        let token = state.access_token();
         if preparing {
             // Preloading must never trigger acquisition of a missing episode.
             let info = client
-                .raw_request(&RawRequest {
-                    method: "GET".into(),
-                    path: path.replacen("?", "/playback-info?", 1),
-                    base_url: None,
-                    headers: headers.clone(),
-                    body: None,
-                    timeout_ms: Some(2500),
-                })
+                .raw_request(&RawRequest::get(
+                    path.replacen("?", "/playback-info?", 1),
+                    token.as_deref(),
+                    2500,
+                ))
                 .await
                 .ok()
                 .filter(|r| r.status == 200)
@@ -460,38 +453,16 @@ pub async fn play_media(
                 "&start_position={requested:.3}&direct_file_seek=true"
             ));
         }
-        let response = client
-            .raw_request(&RawRequest {
-                method: "POST".to_string(),
+        client
+            .raw_request(&RawRequest::post_json(
                 path,
-                base_url: None,
-                headers,
-                body: Some("{}".to_string()),
-                timeout_ms: Some(30_000),
-            })
+                "{}".into(),
+                token.as_deref(),
+                30_000,
+            ))
             .await
-            .map_err(|e| {
-                let (kind, detail) = e.failure();
-                match crate::api::diagnose(&state.device_server(), kind, &detail).advice {
-                    Some(advice) => format!("{e} — {advice}"),
-                    None => e.to_string(),
-                }
-            })?;
-
-        let text = match response.body {
-            RawBody::Text(text) => text,
-            _ => return Err("Der Server hat keine lesbare Antwort geliefert.".to_string()),
-        };
-        if response.status != 200 {
-            return Err(format!(
-                "Der Server hat die Wiedergabe abgelehnt (HTTP {}): {}",
-                response.status,
-                shorten(&text, 300)
-            ));
-        }
-        let body: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|e| format!("Die Antwort des Servers war nicht lesbar: {e}"))?;
-        body
+            .map_err(|e| e.connection_message(&profile.server))?
+            .command_json("die Wiedergabe")?
     };
     if pending_action(&body) {
         if preparing || existing_only {
@@ -1395,13 +1366,6 @@ fn monitor(
     }
 }
 
-/// The stored access token, if there is one.
-fn stored_token(state: &State<'_, AppState>) -> Option<String> {
-    use streamarr_desktop_player::session::TokenStore;
-    let tokens = state.tokens.lock().unwrap();
-    tokens.load().map(|pair| pair.access_token)
-}
-
 /// Reads the user's stored position for an item.
 ///
 /// A failure returns zeros rather than an error: starting from the beginning is a worse
@@ -1411,16 +1375,11 @@ async fn fetch_user_data(
     state: &State<'_, AppState>,
     item_guid: &str,
 ) -> (f64, Option<f64>, bool) {
-    let request = RawRequest {
-        method: "GET".to_string(),
-        path: format!("/api/media/{item_guid}/user-data"),
-        base_url: None,
-        headers: stored_token(state)
-            .map(|token| vec![("Authorization".to_string(), format!("Bearer {token}"))])
-            .unwrap_or_default(),
-        body: None,
-        timeout_ms: Some(20_000),
-    };
+    let request = RawRequest::get(
+        format!("/api/media/{item_guid}/user-data"),
+        state.access_token().as_deref(),
+        20_000,
+    );
     // The client already carries the session headers; adding the bearer token is what
     // authorises a per-user read.
     let response = match client.raw_request(&request).await {
@@ -1762,15 +1721,6 @@ pub fn property_is_allowed(name: &str) -> bool {
     ALLOWED.contains(&name)
 }
 
-/// Truncates a message for display, on a character boundary.
-fn shorten(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(limit).collect();
-    format!("{cut}…")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1837,20 +1787,6 @@ mod tests {
         assert_eq!(urlencode("truehd"), "truehd");
         assert_eq!(urlencode("aac-lc"), "aac-lc");
         assert_eq!(urlencode("a_b.c~d"), "a_b.c~d");
-    }
-
-    #[test]
-    fn long_messages_are_cut_on_a_character_boundary() {
-        // Multi-byte characters must not be split, or the JSON body would be invalid.
-        let text = "ä".repeat(20);
-        let cut = shorten(&text, 5);
-        assert_eq!(cut.chars().count(), 6, "five characters plus the ellipsis");
-        assert!(cut.ends_with('…'));
-    }
-
-    #[test]
-    fn a_short_message_is_left_alone() {
-        assert_eq!(shorten("kurz", 300), "kurz");
     }
 
     #[test]

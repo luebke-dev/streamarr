@@ -1053,25 +1053,18 @@ async fn start_stream(
         }
     };
 
-    let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
-    if let Some(token) = super::bridge::current_access_token_for_report(state)? {
-        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
-    }
-
     let response = client
-        .raw_request(&crate::api::RawRequest {
-            method: "POST".to_string(),
+        .raw_request(&crate::api::RawRequest::post_json(
             path,
-            base_url: None,
-            headers,
-            body: Some(body),
-            timeout_ms: Some(30_000),
-        })
+            body,
+            state.access_token().as_deref(),
+            30_000,
+        ))
         .await
         .map_err(|err| err.to_string())?;
 
-    let text = match &response.body {
-        crate::api::RawBody::Text(text) => text.clone(),
+    let text = match response.body {
+        crate::api::RawBody::Text(text) => text,
         _ => String::new(),
     };
     if response.status == 202
@@ -1086,7 +1079,7 @@ async fn start_stream(
                 "Der Server hat den Start abgelehnt (HTTP {}).",
                 response.status
             ),
-            advice: Some(text.chars().take(300).collect()),
+            advice: Some(crate::api::error_excerpt(&text)),
             // The *code*, not only the sentence: 409 means "the ROM is being
             // fetched, wait", which is a different screen rather than an error.
             status: Some(response.status),

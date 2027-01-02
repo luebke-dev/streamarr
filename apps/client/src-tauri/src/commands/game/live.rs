@@ -142,23 +142,15 @@ impl ReconnectAccess {
         if state.device_server().base_url() != self.server {
             return Err(false);
         }
-        let token = crate::commands::bridge::current_access_token_for_report(&state)
-            .ok()
-            .flatten()
-            .ok_or(false)?;
+        let token = state.access_token().ok_or(false)?;
         let client = state.api().map_err(|_| true)?;
         let response = client
-            .raw_request(&crate::api::RawRequest {
-                method: "POST".into(),
-                path: path.into(),
-                base_url: None,
-                headers: vec![
-                    ("Content-Type".into(), "application/json".into()),
-                    ("Authorization".into(), format!("Bearer {token}")),
-                ],
-                body: Some(body),
-                timeout_ms: Some(4000),
-            })
+            .raw_request(&crate::api::RawRequest::post_json(
+                path,
+                body,
+                Some(&token),
+                4000,
+            ))
             .await
             .map_err(|_| true)?;
         if response.status != 200 {

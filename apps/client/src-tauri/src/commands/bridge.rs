@@ -120,12 +120,12 @@ pub async fn api_request(
     let mut headers = headers.unwrap_or_default();
 
     if is_refresh_path(&path) {
-        set_refresh_header(&mut headers, current_refresh_token(&state)?);
+        set_refresh_header(&mut headers, current_refresh_token(&state));
     } else if !headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
     {
-        if let Some(token) = current_access_token(&state)? {
+        if let Some(token) = state.access_token() {
             headers.push(("Authorization".to_string(), format!("Bearer {token}")));
         }
     }
@@ -177,18 +177,6 @@ pub async fn api_request(
     }
 }
 
-/// The stored access token, if there is one.
-pub(crate) fn current_access_token_for_report(state: &AppState) -> Result<Option<String>, String> {
-    // Same rule as every other command: the token is read here and never handed
-    // to the page.
-    current_access_token(state)
-}
-
-fn current_access_token(state: &AppState) -> Result<Option<String>, String> {
-    let tokens = state.tokens.lock().unwrap();
-    Ok(tokens.load().map(|pair| pair.access_token))
-}
-
 // The native adapter can supply a refresh token too. A second Authorization
 // field is rejected by nginx before the request reaches the auth service.
 fn set_refresh_header(headers: &mut Vec<(String, String)>, refresh: Option<String>) {
@@ -209,12 +197,12 @@ fn set_refresh_header(headers: &mut Vec<(String, String)>, refresh: Option<Strin
 
 /// The long-lived token, which only the refresh endpoint may be given.
 ///
-/// Kept apart from [`current_access_token`] deliberately: sending the refresh token to
+/// Kept apart from [`AppState::access_token`] deliberately: sending the refresh token to
 /// every endpoint would hand a seven-day credential to requests that need a fifteen-minute
 /// one, which is the same mistake as storing it in the page.
-fn current_refresh_token(state: &AppState) -> Result<Option<String>, String> {
+fn current_refresh_token(state: &AppState) -> Option<String> {
     let tokens = state.tokens.lock().unwrap();
-    Ok(tokens.load().and_then(|pair| pair.refresh_token))
+    tokens.load().and_then(|pair| pair.refresh_token)
 }
 
 /// Whether a path authenticates with the refresh token rather than the access token.

@@ -23,7 +23,7 @@ use serde_json::Value;
 use streamarr_desktop_player::profile::ServerAddress;
 use streamarr_desktop_player::session::{
     classify_login_status, classify_refresh_status, login_body, native_headers, DeviceIdentity,
-    LoginError, LoginResponse, RefreshError, RefreshOutcome, TokenPair,
+    LoginError, LoginResponse, RefreshError, RefreshOutcome, TokenPair, CLIENT_PLATFORM_HEADER,
 };
 
 /// How long to wait for a connection. The server is on a LAN or VPN; a longer wait
@@ -48,6 +48,19 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// Connection advice helps with transport errors. Keep the specific login
+    /// message when the server already responded, e.g. for a rate limit.
+    pub fn connection_message(&self, server: &ServerAddress) -> String {
+        let (kind, detail) = self.failure();
+        if matches!(kind, FailureKind::Http(_)) {
+            return self.to_string();
+        }
+        match diagnose(server, kind, &detail).advice {
+            Some(advice) => format!("{self} — {advice}"),
+            None => self.to_string(),
+        }
+    }
+
     /// The failure kind and detail, for turning into user-facing advice.
     pub fn failure(&self) -> (FailureKind, String) {
         match self {
@@ -382,9 +395,39 @@ impl ApiClient {
     /// Centralised so the platform header cannot be forgotten at a call site —
     /// forgetting it is silent and only shows up as a lost session after a restart.
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.request_with_headers(method, path, &[])
+    }
+
+    fn request_with_headers(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> reqwest::RequestBuilder {
         let mut builder = self.http.request(method, self.url(path));
+        // The shell owns the platform header. A page may choose a different
+        // Accept type (e.g. artwork) without sending the default a second time.
         for (name, value) in native_headers() {
-            builder = builder.header(name, value);
+            if name == CLIENT_PLATFORM_HEADER
+                || !headers
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case(name))
+            {
+                builder = builder.header(name, value);
+            }
+        }
+        for (name, value) in headers {
+            if ![
+                "host",
+                "content-length",
+                "connection",
+                CLIENT_PLATFORM_HEADER,
+            ]
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+            {
+                builder = builder.header(name, value);
+            }
         }
         builder
     }
@@ -562,6 +605,35 @@ pub enum RawBody {
     Empty,
 }
 
+/// Bound text shown in dialogs, even for long proxy error pages.
+pub fn error_excerpt(body: &str) -> String {
+    let mut chars = body.trim().chars();
+    let mut excerpt: String = chars.by_ref().take(300).collect();
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    excerpt
+}
+
+impl RawResponse {
+    /// Native commands that expect a JSON document on HTTP 200. The WebView
+    /// proxy and commands with status-specific outcomes handle raw responses.
+    pub fn command_json(self, action: &str) -> Result<Value, String> {
+        let RawBody::Text(text) = self.body else {
+            return Err("Der Server hat keine lesbare Antwort geliefert.".into());
+        };
+        if self.status != 200 {
+            return Err(format!(
+                "Der Server hat {action} abgelehnt (HTTP {}): {}",
+                self.status,
+                error_excerpt(&text)
+            ));
+        }
+        serde_json::from_str(&text)
+            .map_err(|e| format!("Die Antwort des Servers war nicht lesbar: {e}"))
+    }
+}
+
 /// What a proxied request needs.
 #[derive(Debug, Clone)]
 pub struct RawRequest {
@@ -578,6 +650,42 @@ pub struct RawRequest {
     pub timeout_ms: Option<u64>,
 }
 
+impl RawRequest {
+    /// Native commands always use the current profile and its resolve pin.
+    fn for_profile(method: &str, path: String, token: Option<&str>, timeout_ms: u64) -> Self {
+        let mut headers = Vec::new();
+        if let Some(token) = token {
+            headers.push(("Authorization".into(), format!("Bearer {token}")));
+        }
+        Self {
+            method: method.into(),
+            path,
+            base_url: None,
+            headers,
+            body: None,
+            timeout_ms: Some(timeout_ms),
+        }
+    }
+
+    pub fn get(path: String, token: Option<&str>, timeout_ms: u64) -> Self {
+        Self::for_profile("GET", path, token, timeout_ms)
+    }
+
+    pub fn post_json(
+        path: impl Into<String>,
+        body: String,
+        token: Option<&str>,
+        timeout_ms: u64,
+    ) -> Self {
+        let mut request = Self::for_profile("POST", path.into(), token, timeout_ms);
+        request
+            .headers
+            .push(("Content-Type".into(), "application/json".into()));
+        request.body = Some(body);
+        request
+    }
+}
+
 impl ApiClient {
     /// Performs a request and returns the response as it came, errors and all.
     ///
@@ -590,42 +698,22 @@ impl ApiClient {
 
         // A per-request base URL is honoured only if it matches the configured server.
         // Otherwise a page could redirect the app's credentials elsewhere.
-        let client = match &request.base_url {
-            Some(base) => {
-                if !self.accepts_base_url(base) {
-                    return Err(ApiError::Unexpected(format!(
-                        "Die Adresse `{base}` gehört nicht zum aktiven Profil."
-                    )));
-                }
-                self.clone()
+        if let Some(base) = &request.base_url {
+            if !self.accepts_base_url(base) {
+                return Err(ApiError::Unexpected(format!(
+                    "Die Adresse `{base}` gehört nicht zum aktiven Profil."
+                )));
             }
-            None => self.clone(),
-        };
+        }
 
-        let mut builder = client
-            .http
-            .request(method, client.url(&request.path))
-            .timeout(std::time::Duration::from_millis(
+        let mut builder = self
+            .request_with_headers(method, &request.path, &request.headers)
+            .timeout(Duration::from_millis(
                 request
                     .timeout_ms
                     .unwrap_or(REQUEST_TIMEOUT.as_millis() as u64),
             ));
 
-        // The platform header is applied here as well, so a page cannot omit it. It is
-        // what makes the server hand out a refresh token in the body; without it the
-        // session dies on restart.
-        for (name, value) in native_headers() {
-            builder = builder.header(name, value);
-        }
-        // Page headers are applied afterwards, so a page may override `Accept` but not
-        // add a second platform header.
-        for (name, value) in &request.headers {
-            let lowered = name.to_ascii_lowercase();
-            if lowered == "host" || lowered == "content-length" || lowered == "connection" {
-                continue;
-            }
-            builder = builder.header(name, value);
-        }
         if let Some(body) = &request.body {
             builder = builder.body(body.clone());
         }
@@ -793,6 +881,106 @@ pub type SharedApi = Arc<ApiClient>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_commands_keep_bearer_and_login_separate() {
+        let callback = RawRequest::post_json("/api/auth/callback", "{}".into(), None, 30_000);
+        assert_eq!(callback.method, "POST");
+        assert_eq!(callback.body.as_deref(), Some("{}"));
+        assert_eq!(
+            callback.headers,
+            [("Content-Type".into(), "application/json".into())]
+        );
+        assert!(callback.base_url.is_none());
+        let request = RawRequest::get("/api/media".into(), Some("test"), 2500);
+        assert_eq!(request.method, "GET");
+        assert!(request.body.is_none());
+        assert_eq!(request.timeout_ms, Some(2500));
+        assert_eq!(
+            request.headers,
+            [("Authorization".into(), "Bearer test".into())]
+        );
+        let reconnect = RawRequest::post_json(
+            "/api/coordinator/reconnect",
+            "{}".into(),
+            Some("test"),
+            4000,
+        );
+        assert_eq!(
+            reconnect.headers,
+            [request.headers[0].clone(), callback.headers[0].clone()]
+        );
+        assert_eq!(reconnect.timeout_ms, Some(4000));
+    }
+
+    #[test]
+    fn native_and_webview_requests_send_one_platform_and_accept_header() {
+        let client = ApiClient::new(&ServerAddress::new("https://streamarr.example.test")).unwrap();
+        let page = [
+            ("x-client-PLATFORM".into(), "web".into()),
+            ("accept".into(), "image/webp".into()),
+            ("Host".into(), "other.example.test".into()),
+        ];
+        let requests = [
+            (
+                client.request(reqwest::Method::GET, "/api/auth/status"),
+                "application/json",
+            ),
+            (
+                client.request_with_headers(reqwest::Method::GET, "/art", &page),
+                "image/webp",
+            ),
+        ];
+        for (builder, expected) in requests {
+            let request = builder.build().unwrap();
+            let headers = request.headers();
+            assert_eq!(headers.get_all(CLIENT_PLATFORM_HEADER).iter().count(), 1);
+            assert_eq!(headers[CLIENT_PLATFORM_HEADER], "native");
+            assert_eq!(headers.get_all("accept").iter().count(), 1);
+            assert_eq!(headers["accept"], expected);
+            assert!(!headers.contains_key("host"));
+        }
+    }
+
+    #[test]
+    fn command_json_checks_status_before_parsing_and_rejects_non_text() {
+        let response = |status, body| RawResponse {
+            status,
+            status_text: String::new(),
+            headers: Vec::new(),
+            body,
+        };
+        let ok = response(200, RawBody::Text(r#"{"ok":true}"#.into()));
+        assert_eq!(ok.command_json("die Anmeldung").unwrap()["ok"], true);
+        let rejected = response(403, RawBody::Text("denied".into()));
+        let error = rejected.command_json("die Wiedergabe").unwrap_err();
+        assert!(error.contains("Wiedergabe") && error.contains("403") && error.ends_with("denied"));
+        for body in [
+            RawBody::Empty,
+            RawBody::Base64("AQ==".into()),
+            RawBody::Text("{".into()),
+        ] {
+            assert!(response(200, body).command_json("die Anmeldung").is_err());
+        }
+    }
+
+    #[test]
+    fn error_excerpts_keep_short_messages_and_cut_at_character_boundaries() {
+        assert_eq!(error_excerpt(" kurz "), "kurz");
+        let limit = "ä".repeat(300);
+        assert_eq!(error_excerpt(&limit), limit);
+        assert_eq!(error_excerpt(&format!("{limit}𐐷")), format!("{limit}…"));
+    }
+
+    #[test]
+    fn connection_help_keeps_server_errors_and_adds_advice_for_dns() {
+        let server = ServerAddress::new("https://streamarr.example.test");
+        let http = ApiError::Unexpected("HTTP 429".into());
+        assert_eq!(http.connection_message(&server), http.to_string());
+        let address = ApiError::BadAddress("test".into());
+        let error = address.connection_message(&server);
+        assert!(error.starts_with(&address.to_string()) && error.len() > address.to_string().len());
+    }
 
     // ── Resolve pin parsing ──
 
