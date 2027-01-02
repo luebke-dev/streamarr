@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-VERSIONS_DIR = Path(__file__).resolve().parents[2] / "migrations" / "versions"
+from tests.migrations.fixtures import VERSIONS_DIR
 
 # `ALTER TYPE mediatype ADD VALUE IF NOT EXISTS 'X'` - only this enum; other
 # enums (listtype, markertype, ...) have their own values and must not count as

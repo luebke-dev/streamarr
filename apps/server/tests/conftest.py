@@ -22,6 +22,8 @@ os.environ["REDIS_URL"] = os.environ.get("PYTEST_REDIS_URL") or "redis://localho
 async def _clear_test_redis():
     import redis.asyncio as redis
 
+    from streamarr.infrastructure.cache.redis_client import close_redis
+
     client = redis.from_url(os.environ["REDIS_URL"])
     if not client.connection_pool.connection_kwargs.get("db"):
         await client.aclose()
@@ -32,6 +34,13 @@ async def _clear_test_redis():
         pass
     finally:
         await client.aclose()
+
+    # Each test owns a fresh event loop. Drain the application's pool before
+    # pytest closes that loop, just as the API and worker do on shutdown.
+    try:
+        yield
+    finally:
+        await close_redis()
 
 
 @pytest.fixture(autouse=True)
