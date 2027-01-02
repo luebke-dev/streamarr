@@ -31,7 +31,7 @@ from streamarr.modules.admin.routes.health import router as health_router
 from streamarr.modules.integrations.routes import oauth
 from streamarr.modules.mcp.routes.mcp_server import mcp_lifespan
 from streamarr.modules.mcp.routes.mcp_server import router as mcp_router
-from streamarr.modules.settings.services.store import load_settings_from_database
+from streamarr.modules.settings.services import store as settings_store
 
 # Configure logging before anything else
 setup_logging(
@@ -45,13 +45,21 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Lifecycle manager for FastAPI app - handles startup and shutdown."""
+    from streamarr.infrastructure.cache.redis_client import close_redis
+
+    await settings_store.start_runtime_settings()
+    try:
+        async with _api_services(_app):
+            yield
+    finally:
+        await settings_store.stop_runtime_settings()
+        await close_redis()
+
+
+@asynccontextmanager
+async def _api_services(_app: FastAPI):
     metrics_stop_event = asyncio.Event()
     metrics_task: asyncio.Task | None = None
-    # Startup: Load settings from database
-    try:
-        await load_settings_from_database()
-    except Exception:
-        logger.error("Failed to load settings from database", exc_info=True)
 
     # Provision registered libraries after loading existing settings.
     try:
@@ -129,17 +137,6 @@ async def lifespan(_app: FastAPI):
             await close_pinned_async_clients()
         except Exception:
             logger.warning("Failed to close pinned HTTP clients", exc_info=True)
-
-        try:
-            from streamarr.infrastructure.cache.redis_client import close_redis
-            from streamarr.modules.settings.services.store import (
-                stop_settings_invalidator,
-            )
-
-            await stop_settings_invalidator()
-            await close_redis()
-        except Exception:
-            logger.warning("Failed to close shared Redis client")
 
 
 app = FastAPI(

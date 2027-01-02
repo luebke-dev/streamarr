@@ -8,27 +8,16 @@ from prometheus_client import multiprocess
 from taskiq import TaskiqEvents, TaskiqState
 
 from streamarr.infrastructure.messaging.broker import WORKER_UP, create_scheduler
-from streamarr.modules.settings.services.store import load_settings_from_database
+from streamarr.modules.settings.services import store as settings_store
 from streamarr.runtime.registry import broker as broker
 
 logger = logging.getLogger(__name__)
 
 
-@broker.on_event(TaskiqEvents.WORKER_STARTUP, TaskiqEvents.CLIENT_STARTUP)
-async def _hydrate_settings_from_database(_state: TaskiqState) -> None:
-    """Populate the global ``settings`` snapshot from the database.
-
-    The FastAPI app hydrates ``settings`` in its lifespan, but the Taskiq
-    worker and scheduler processes never run that code path. Without this
-    hook they would only ever see the in-memory defaults (email/transcoding/
-    oidc disabled, empty API keys, …) and admin changes stored in the DB
-    would be invisible to background jobs. ``WORKER_STARTUP`` fires for the
-    worker process and ``CLIENT_STARTUP`` for the scheduler process.
-    """
-    try:
-        await load_settings_from_database()
-    except Exception:
-        logger.error("Failed to load settings from database", exc_info=True)
+@broker.on_event(TaskiqEvents.CLIENT_STARTUP)
+async def _scheduler_ready(_state: TaskiqState) -> None:
+    if broker.is_scheduler_process:
+        await settings_store.start_runtime_settings()
 
 
 @broker.on_event(TaskiqEvents.WORKER_STARTUP)
@@ -36,10 +25,9 @@ async def _worker_ready(_state: TaskiqState) -> None:
     from multiprocessing import current_process
 
     from streamarr.modules.libraries.jobs.library_monitor import monitor_library_changes
-    from streamarr.modules.settings.services.store import start_settings_invalidator
     from streamarr.modules.transcoding.tasks import watch_transcodes
 
-    await start_settings_invalidator()
+    await settings_store.start_runtime_settings()
     WORKER_UP.set(1)
     # Taskiq preserves slot names across restarts. One watcher per pool.
     if current_process().name not in ("MainProcess", "worker-0"):
@@ -64,6 +52,7 @@ async def _close_pools() -> None:
     from streamarr.core.database import sessionmanager
     from streamarr.infrastructure.cache.redis_client import close_redis
 
+    await settings_store.stop_runtime_settings()
     await asyncio.gather(close_redis(), sessionmanager.close())
 
 
@@ -76,8 +65,6 @@ async def _scheduler_stopped(_state: TaskiqState) -> None:
 
 @broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
 async def _worker_stopped(_state: TaskiqState) -> None:
-    from streamarr.modules.settings.services.store import stop_settings_invalidator
-
     WORKER_UP.set(0)
     watchers = [
         task
@@ -87,7 +74,6 @@ async def _worker_stopped(_state: TaskiqState) -> None:
     for task in watchers:
         task.cancel()
     await asyncio.gather(*watchers, return_exceptions=True)
-    await stop_settings_invalidator()
     await _close_pools()
     if os.getenv("PROMETHEUS_MULTIPROC_DIR"):
         multiprocess.mark_process_dead(os.getpid())

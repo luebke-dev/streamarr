@@ -164,15 +164,24 @@ class TestLoadSettingsFromDatabase:
 
         monkeypatch.setattr(config, "settings", config.AppSettings())
 
-    def test_only_declared_fields_and_nonblank_url_override(self):
-        from streamarr.core.config import apply_database_settings, settings
+    def test_only_declared_fields_and_nonblank_url_override(self, monkeypatch):
+        from streamarr.core.config import (
+            apply_database_settings,
+            connection_settings,
+            settings,
+        )
 
-        settings.app_url = "https://example.com"
+        monkeypatch.setattr(connection_settings, "app_url", "https://example.com")
+        settings.app_url = "https://previous.example.org"
         apply_database_settings({"system.app_url": " ", "email.__dict__": {}, "email.enabled": True})
         assert settings.app_url == "https://example.com"
         assert settings.email.enabled and "smtp_host" in vars(settings.email)
         apply_database_settings({"system.app_url": " https://example.org "})
         assert settings.app_url == "https://example.org"
+        apply_database_settings({"email.enabled": False})
+        assert settings.app_url == "https://example.org"
+        apply_database_settings({"system.app_url": ""})
+        assert settings.app_url == "https://example.com"
 
     @pytest.mark.asyncio
     async def test_load_settings_applies_prefixes(self):

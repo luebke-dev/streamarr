@@ -10,7 +10,7 @@ from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.jose import jwt as jose_jwt
 from authlib.oidc.core import CodeIDToken
 
-from streamarr.core.config import settings
+from streamarr.core.config import OIDCConfig, settings
 from streamarr.infrastructure.http.net import assert_safe_url, safe_get
 
 logger = logging.getLogger(__name__)
@@ -19,29 +19,22 @@ logger = logging.getLogger(__name__)
 class OIDCClient:
     """OIDC client for authenticating with OpenID Connect providers."""
 
-    def __init__(self):
-        self._uses_runtime_settings = True
-        self.config = settings.oidc
-        self.client_id = self.config.client_id
-        self.client_secret = self.config.client_secret
-        self.redirect_uri = self.config.redirect_uri
-        self.scopes = " ".join(self.config.scopes)
+    def __init__(self, config: OIDCConfig | None = None):
+        self._config = config
+        self._jwks_ttl_seconds = 300
+        self.invalidate_provider_cache()
 
-        # Provider metadata
+    @property
+    def config(self) -> OIDCConfig:
+        return self._config or settings.oidc
+
+    def invalidate_provider_cache(self) -> None:
+        """Discard data from the previously configured provider."""
+        self._metadata_url = self.config.server_metadata_url
         self._metadata: dict[str, Any] | None = None
+        self._jwks_uri: str | None = None
         self._jwks: dict[str, Any] | None = None
         self._jwks_loaded_at = 0.0
-        self._jwks_ttl_seconds = 300
-
-    def _refresh_config(self) -> None:
-        """Refresh import-time convenience attributes from runtime settings."""
-        if not getattr(self, "_uses_runtime_settings", False):
-            return
-        self.config = settings.oidc
-        self.client_id = self.config.client_id
-        self.client_secret = self.config.client_secret
-        self.redirect_uri = self.config.redirect_uri
-        self.scopes = " ".join(self.config.scopes)
 
     @staticmethod
     def _validate_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -53,25 +46,27 @@ class OIDCClient:
 
     async def get_provider_metadata(self) -> dict[str, Any]:
         """Load provider metadata from the well-known URL."""
-        self._refresh_config()
-        if self._metadata:
+        url = self.config.server_metadata_url
+        if not url:
+            # The live settings already contain these values.
+            return self._validate_metadata(
+                {
+                    "issuer": self.config.issuer,
+                    "authorization_endpoint": self.config.authorization_endpoint,
+                    "token_endpoint": self.config.token_endpoint,
+                    "userinfo_endpoint": self.config.userinfo_endpoint,
+                    "jwks_uri": self.config.jwks_uri,
+                    "end_session_endpoint": self.config.end_session_endpoint,
+                }
+            )
+
+        # Other API processes receive settings changes via Redis.
+        if self._metadata and self._metadata_url == url:
             return self._metadata
-
-        if not self.config.server_metadata_url:
-            # Fall back to manual configuration.
-            self._metadata = {
-                "issuer": self.config.issuer,
-                "authorization_endpoint": self.config.authorization_endpoint,
-                "token_endpoint": self.config.token_endpoint,
-                "userinfo_endpoint": self.config.userinfo_endpoint,
-                "jwks_uri": self.config.jwks_uri,
-                "end_session_endpoint": self.config.end_session_endpoint,
-            }
-            return self._validate_metadata(self._metadata)
-
-        response = await safe_get(self.config.server_metadata_url)
+        response = await safe_get(url)
         response.raise_for_status()
         self._metadata = self._validate_metadata(response.json())
+        self._metadata_url = url
 
         return self._metadata
 
@@ -127,15 +122,17 @@ class OIDCClient:
 
     async def _get_jwks(self, jwks_uri: str) -> dict[str, Any]:
         now = time.monotonic()
-        jwks = getattr(self, "_jwks", None)
-        loaded_at = getattr(self, "_jwks_loaded_at", 0.0)
-        ttl = getattr(self, "_jwks_ttl_seconds", 300)
-        if jwks and now - loaded_at < ttl:
-            return jwks
+        if (
+            self._jwks
+            and self._jwks_uri == jwks_uri
+            and now - self._jwks_loaded_at < self._jwks_ttl_seconds
+        ):
+            return self._jwks
 
         jwks_response = await safe_get(jwks_uri)
         jwks_response.raise_for_status()
         self._jwks = jwks_response.json()
+        self._jwks_uri = jwks_uri
         self._jwks_loaded_at = now
         return self._jwks
 
@@ -203,7 +200,6 @@ class OIDCClient:
 
     def map_claims_to_user_data(self, claims: dict[str, Any]) -> dict[str, Any]:
         """Map OIDC claims to local user data."""
-        self._refresh_config()
         user_data = {}
 
         for oidc_claim, local_field in self.config.claim_mapping.items():
@@ -234,7 +230,6 @@ class OIDCClient:
 
     def is_enabled(self) -> bool:
         """Whether OIDC is enabled and configured."""
-        self._refresh_config()
         return bool(
             self.config.enabled
             and self.config.client_id

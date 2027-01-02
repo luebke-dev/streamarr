@@ -812,13 +812,26 @@ class TestWebApp:
 
         monkeypatch.delenv("STREAMARR_CLOUD_URL", raising=False)
         with (
-            patch("streamarr.runtime.api.load_settings_from_database", side_effect=settings_error),
-            patch("streamarr.runtime.api.elasticsearch_service", new_callable=AsyncMock) as search,
+            patch(
+                "streamarr.runtime.api.settings_store.load_settings_from_database",
+                side_effect=settings_error,
+            ),
+            patch(
+                "streamarr.runtime.api.elasticsearch_service", new_callable=AsyncMock
+            ) as search,
             patch("streamarr.core.database.sessionmanager"),
-            patch("streamarr.modules.libraries.services.library.LibraryService.initialize_default_libraries", return_value=[]) as provision,
+            patch(
+                "streamarr.modules.libraries.services.library.LibraryService.initialize_default_libraries",
+                return_value=[],
+            ) as provision,
             patch("streamarr.runtime.api.metrics_sampler_loop", new_callable=AsyncMock),
-            patch("streamarr.infrastructure.messaging.websocket.get_websocket_manager", return_value=AsyncMock()) as manager,
-            patch("streamarr.infrastructure.messaging.redis_event.shutdown_redis_event_service"),
+            patch(
+                "streamarr.infrastructure.messaging.websocket.get_websocket_manager",
+                return_value=AsyncMock(),
+            ) as manager,
+            patch(
+                "streamarr.infrastructure.messaging.redis_event.shutdown_redis_event_service"
+            ),
             patch("streamarr.infrastructure.cache.redis_client.close_redis"),
             patch("streamarr.infrastructure.http.http.close_pinned_async_clients"),
         ):

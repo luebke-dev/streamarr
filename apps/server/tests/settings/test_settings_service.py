@@ -2,9 +2,8 @@
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import SQLModel
 
-from streamarr.modules.settings.models.setting import DEFAULT_SETTINGS, Setting
+from streamarr.modules.settings.models.setting import Setting
 from streamarr.modules.settings.services import store as settings_module
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -180,6 +179,33 @@ class TestSettingsBulkOperations:
     """Test bulk setting operations."""
 
     @pytest.mark.asyncio
+    async def test_one_notification_for_a_committed_batch(
+        self, db_session, monkeypatch
+    ):
+        from unittest.mock import AsyncMock
+
+        notify = AsyncMock()
+        monkeypatch.setattr(settings_module, "_publish_invalidate", notify)
+        store = SettingsService(db_session)
+        await store.set_many({"batch.one": 1, "batch.two": False, "batch.three": ""})
+        notify.assert_awaited_once_with(settings_module._BROADCAST_ALL)
+        notify.reset_mock()
+        await store.set("batch.one", 2)
+        notify.assert_awaited_once_with("batch.one")
+        assert await store.get("batch.one") == 2
+        assert await store.get("batch.two", True) is False
+        assert await store.get("batch.three", "fallback") == ""
+
+    @pytest.mark.asyncio
+    async def test_missing_setting_does_not_cache_the_callers_fallback(
+        self, db_session
+    ):
+        store = SettingsService(db_session)
+        assert await store.get("system.locale", "first") == "first"
+        assert await store.get_many(["system.locale"]) == {"system.locale": "de-DE"}
+        assert await store.get("system.locale", "second") == "second"
+
+    @pytest.mark.asyncio
     async def test_get_all(self, db_session: AsyncSession):
         """Test getting all settings."""
         service = SettingsService(db_session)
@@ -332,25 +358,45 @@ class TestSettingsConvenienceMethods:
         assert enabled is False
 
     @pytest.mark.asyncio
-    async def test_oidc_settings_mask_secret(self, db_session: AsyncSession):
+    async def test_oidc_settings_mask_secret(
+        self, db_session: AsyncSession, monkeypatch
+    ):
+        from unittest.mock import AsyncMock
+
+        from streamarr.core.config import OIDCConfig, settings
+        from streamarr.modules.auth.security.oidc_client import oidc_client
         from streamarr.modules.settings.services.sections import SettingsSections
 
+        monkeypatch.setattr(settings, "oidc", OIDCConfig())
+        monkeypatch.setattr(oidc_client, "_metadata", {"issuer": "old"})
+        commit = AsyncMock(wraps=db_session.commit)
+        monkeypatch.setattr(db_session, "commit", commit)
         service = SettingsSections(db_session)
         await service.update_oidc_settings(
             enabled=True,
             client_id="streamarr",
             client_secret="super-secret",
             scopes=["openid", "profile", "email"],
+            open_registration=True,
+            jwt_algorithm="ignored",
         )
 
+        commit.assert_awaited_once()
+        assert oidc_client._metadata is None
+        assert settings.oidc.open_registration is True
+        assert settings.oidc.jwt_algorithm != "ignored"
         result = await service.get_oidc_settings()
 
         assert result["enabled"] is True
+        assert result["open_registration"] is True
         assert result["client_id"] == "streamarr"
         assert result["client_secret_configured"] is True
         assert "client_secret" not in result
+        assert "jwt_secret_key" not in result
+        assert "jwt_algorithm" not in result
 
         await service.update_oidc_settings(client_secret="")
+        commit.assert_awaited_once()
         stored = await SettingsService(db_session).get("oidc.client_secret")
         assert stored == "super-secret"
 
@@ -400,13 +446,13 @@ class TestSettingsConvenienceMethods:
         assert origins == []
 
     @pytest.mark.asyncio
-    async def test_get_library_settings(self, db_session: AsyncSession):
+    async def test_get_all_with_library_prefix(self, db_session: AsyncSession):
         """Test getting all settings for a library."""
         service = SettingsService(db_session)
 
         await service.set("plugin.movies.custom_setting", "custom")
 
-        settings = await service.get_library_settings("movies")
+        settings = await service.get_all("plugin.movies.")
 
         # Should include both defaults and custom settings
         assert "plugin.movies.enabled" in settings
@@ -431,14 +477,11 @@ async def test_cache_missing_key_once_and_use_each_callers_default(db_session, m
 
 @pytest.mark.asyncio
 async def test_missed_invalidation_expires_cached_values_and_misses(db_session, monkeypatch):
-    from unittest.mock import AsyncMock
-
     from cachetools import TTLCache
 
     now = 0
     cache = TTLCache(maxsize=2, ttl=5, timer=lambda: now)
     monkeypatch.setattr(settings_module, "_cache", cache)
-    monkeypatch.setattr(settings_module, "start_settings_invalidator", AsyncMock())
     service = SettingsService(db_session)
     cache["old"] = "stale"
     assert await service.get("new", "fallback") == "fallback"
@@ -450,3 +493,84 @@ async def test_missed_invalidation_expires_cached_values_and_misses(db_session, 
     assert await service.get_many(["new", "new"]) == {"new": False}
     await service.get("third")
     assert len(cache) == 2 and "old" not in cache
+    assert settings_module._invalidator_task is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_subscribes_once_and_refreshes_after_reconnect(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    loaded = []
+    ready = asyncio.Event()
+    events = MagicMock()
+    events.subscribe = AsyncMock()
+
+    async def load():
+        events.subscribe.assert_awaited_once()
+        loaded.append(dict(settings_module._cache))
+        if len(loaded) == 1:
+            await asyncio.sleep(0)
+            settings_module._cache.update({"old": True, "other": False})
+
+    async def messages():
+        yield {"type": "subscribe"}
+        # A change made as the initial snapshot is being read must follow it.
+        yield {"type": "message", "data": "old"}
+        # Redis sends a fresh subscription acknowledgement on reconnect.
+        yield {"type": "subscribe"}
+        ready.set()
+        await asyncio.Event().wait()
+
+    events.listen = messages
+    client = MagicMock()
+    client.pubsub.return_value.__aenter__.return_value = events
+    client.__aenter__.return_value = client
+    monkeypatch.setattr(settings_module.redis, "from_url", lambda *a, **kw: client)
+    monkeypatch.setattr(settings_module, "load_settings_from_database", load)
+    try:
+        await settings_module.start_runtime_settings()
+        await settings_module.start_runtime_settings()
+        await asyncio.wait_for(ready.wait(), timeout=2)
+        events.subscribe.assert_awaited_once()
+        assert loaded == [{}, {"other": False}, {}]
+    finally:
+        await settings_module.stop_runtime_settings()
+    client.pubsub.return_value.__aexit__.assert_awaited_once()
+    client.__aexit__.assert_awaited_once()
+    assert settings_module._invalidator_task is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_uses_database_while_waiting_for_redis(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    allow_subscription = asyncio.Event()
+    rejoined = asyncio.Event()
+    load = AsyncMock()
+
+    async def messages():
+        await allow_subscription.wait()
+        yield {"type": "subscribe"}
+        rejoined.set()
+        await asyncio.Event().wait()
+
+    client = MagicMock()
+    events = client.pubsub.return_value.__aenter__.return_value
+    events.subscribe = AsyncMock()
+    events.listen = messages
+    client.__aenter__.return_value = client
+    monkeypatch.setattr(settings_module, "_SUBSCRIBE_TIMEOUT", 0.02)
+    monkeypatch.setattr(settings_module.redis, "from_url", lambda *a, **kw: client)
+    monkeypatch.setattr(settings_module, "load_settings_from_database", load)
+    try:
+        await asyncio.wait_for(settings_module.start_runtime_settings(), timeout=1)
+        load.assert_awaited_once()
+        settings_module._cache["stale"] = True
+        allow_subscription.set()
+        await asyncio.wait_for(rejoined.wait(), timeout=1)
+        assert "stale" not in settings_module._cache
+        assert load.await_count == 2
+    finally:
+        await settings_module.stop_runtime_settings()

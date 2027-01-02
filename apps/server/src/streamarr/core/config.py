@@ -334,8 +334,10 @@ def apply_database_settings(values: dict) -> None:
     if "system.cors_allowed_origins" in values:
         settings.cors_allowed_origins = values["system.cors_allowed_origins"]
     app_url = values.get("system.app_url")
-    if isinstance(app_url, str) and app_url.strip():
-        settings.app_url = app_url.strip()
+    if isinstance(app_url, str):
+        # Clearing the override must restore the configured origin in every
+        # process, including workers that already loaded a previous override.
+        settings.app_url = app_url.strip() or connection_settings.app_url.strip()
 
 
 def get_app_url() -> str:

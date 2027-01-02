@@ -89,17 +89,25 @@ async def test_worker_closes_monitor_and_subscriber_before_pools(monkeypatch):
 async def test_scheduler_closes_pools_but_other_producers_leave_them_open(monkeypatch):
     from streamarr.core import database
     from streamarr.infrastructure.cache import redis_client
-    from streamarr.runtime.tasks import broker, scheduler
+    from streamarr.modules.settings.services import store as settings
+    from streamarr.runtime.tasks import _scheduler_ready, broker, scheduler
 
-    pools = [AsyncMock(), AsyncMock()]
+    start = AsyncMock()
+    pools = [AsyncMock(), AsyncMock(), AsyncMock()]
     monkeypatch.setattr(database.sessionmanager, "close", pools[0])
     monkeypatch.setattr(redis_client, "close_redis", pools[1])
+    monkeypatch.setattr(settings, "start_runtime_settings", start)
+    monkeypatch.setattr(settings, "stop_runtime_settings", pools[2])
 
+    await _scheduler_ready(None)
+    start.assert_not_awaited()
     await broker.shutdown()
     for pool in pools:
         pool.assert_not_awaited()
 
     monkeypatch.setattr(broker, "is_scheduler_process", True)
+    await _scheduler_ready(None)
+    start.assert_awaited_once()
     await scheduler.shutdown()
     for pool in pools:
         pool.assert_awaited_once()
@@ -116,7 +124,7 @@ async def test_one_watcher_per_worker_pool(monkeypatch):
     from streamarr.runtime import tasks as runtime
 
     start = AsyncMock()
-    monkeypatch.setattr(settings, "start_settings_invalidator", start)
+    monkeypatch.setattr(settings, "start_runtime_settings", start)
     monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", "managed")
     monkeypatch.setattr(
         library_monitor, "monitor_library_changes", lambda: asyncio.sleep(60)

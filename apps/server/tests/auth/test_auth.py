@@ -474,19 +474,11 @@ class TestOIDCClient:
             userinfo_endpoint="https://idp.example.com/userinfo",
             jwks_uri="https://idp.example.com/certs",
             end_session_endpoint="https://idp.example.com/logout",
-            redirect_uri="http://localhost:8000/auth/callback",
+            redirect_uri="http://localhost:8000/api/auth/callback",
             post_logout_redirect_uri="http://localhost:8000",
         )
         defaults.update(overrides)
-        config = OIDCConfig(**defaults)
-        client = OIDCClient.__new__(OIDCClient)
-        client.config = config
-        client.client_id = config.client_id
-        client.client_secret = config.client_secret
-        client.redirect_uri = config.redirect_uri
-        client.scopes = " ".join(config.scopes)
-        client._metadata = None
-        return client
+        return OIDCClient(OIDCConfig(**defaults))
 
     def test_is_enabled_true(self):
         client = self._make_client()
@@ -525,6 +517,40 @@ class TestOIDCClient:
         result = await client.get_provider_metadata()
         assert result["issuer"] == "https://idp.example.com"
         assert result["authorization_endpoint"] == "https://idp.example.com/auth"
+        client.config.authorization_endpoint = "https://idp.example.com/login"
+        result = await client.get_provider_metadata()
+        assert result["authorization_endpoint"] == "https://idp.example.com/login"
+
+    @pytest.mark.asyncio
+    async def test_provider_change_after_runtime_reload(self):
+        client = self._make_client()
+        providers = ("https://first.example.com", "https://second.example.com")
+        responses = []
+        for issuer in providers:
+            for data in (
+                {
+                    "issuer": issuer,
+                    "authorization_endpoint": f"{issuer}/auth",
+                    "token_endpoint": f"{issuer}/token",
+                    "jwks_uri": f"{issuer}/certs",
+                },
+                {"keys": [{"kid": issuer}]},
+            ):
+                response = MagicMock()
+                response.json.return_value = data
+                responses.append(response)
+        with patch(
+            "streamarr.modules.auth.security.oidc_client.safe_get",
+            new=AsyncMock(side_effect=responses),
+        ) as fetch:
+            for issuer in providers:
+                client.config.server_metadata_url = f"{issuer}/configuration"
+                for _ in range(2):
+                    metadata = await client.get_provider_metadata()
+                    assert metadata["issuer"] == issuer
+                    keys = await client._get_jwks(metadata["jwks_uri"])
+                    assert keys["keys"][0]["kid"] == issuer
+        assert fetch.await_count == 4
 
     @pytest.mark.asyncio
     async def test_get_provider_metadata_from_url(self):

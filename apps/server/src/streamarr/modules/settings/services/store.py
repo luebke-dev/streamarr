@@ -13,7 +13,12 @@ from sqlmodel import col
 
 from streamarr.core.config import apply_database_settings, get_app_url
 from streamarr.core.config import settings as app_settings
-from streamarr.modules.settings.models.setting import DEFAULT_SETTINGS, Setting
+from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.modules.settings.models.setting import (
+    DEFAULT_LOCALE,
+    DEFAULT_SETTINGS,
+    Setting,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +37,6 @@ async def load_settings_from_database():
         )
 
 
-# The single canonical fallback locale, used when ``system.locale`` is unset.
-DEFAULT_LOCALE = "de-DE"
-
-
 # ── Process-global setting cache ────────────────────────────────────────────
 #
 # pg_stat_statements showed ~75k `SELECT settings WHERE key=$1` per 14 days,
@@ -47,6 +48,7 @@ DEFAULT_LOCALE = "de-DE"
 
 _INVALIDATE_CHANNEL = "streamarr:settings:invalidate"
 _BROADCAST_ALL = "*"
+_SUBSCRIBE_TIMEOUT = 2.0
 _MISSING = object()  # sentinel: "no DB row for this key" — avoids re-querying
 
 _UNCACHED = object()
@@ -56,57 +58,67 @@ _invalidator_task: asyncio.Task | None = None
 _invalidator_lock = asyncio.Lock()
 
 
-async def _invalidator_loop() -> None:
-    """Subscribe to the invalidation channel; evict on every message."""
-    r = redis.from_url(
-        app_settings.redis_url, encoding="utf-8", decode_responses=True
-    )
+async def _reload_runtime_settings() -> None:
     try:
-        pubsub = r.pubsub()
-        await pubsub.subscribe(_INVALIDATE_CHANNEL)
-        logger.debug("Settings cache: subscribed to %s", _INVALIDATE_CHANNEL)
-        async for message in pubsub.listen():
-            if message.get("type") != "message":
-                continue
-            key = message.get("data")
-            if key == _BROADCAST_ALL or key is None:
-                _cache.clear()
-            else:
-                _cache.pop(key, None)
-            # Re-hydrate the process-global settings snapshot so worker/
-            # scheduler/web processes pick up admin changes live, not just on
-            # restart. Best-effort: a failure must not kill the loop.
-            try:
-                await load_settings_from_database()
-            except Exception:
-                logger.exception("Settings invalidator: snapshot re-hydrate failed")
-    except asyncio.CancelledError:
-        raise
+        await load_settings_from_database()
     except Exception:
-        # Don't let pubsub hiccups crash callers — just log and clear so the
-        # next start-up is a fresh state.
-        logger.exception("Settings invalidator loop crashed; clearing cache")
-        _cache.clear()
-    finally:
+        logger.exception("Failed to load settings from database")
+
+
+async def _invalidator_loop(subscribed: asyncio.Event) -> None:
+    """Reload after changes and after reconnecting to a missed stream of changes."""
+    while True:
         try:
-            await r.aclose()
-        except Exception as exc:
-            logger.debug("Settings client close failed (%s)", type(exc).__name__)
+            async with (
+                redis.from_url(app_settings.redis_url, decode_responses=True) as client,
+                client.pubsub() as events,
+            ):
+                await events.subscribe(_INVALIDATE_CHANNEL)
+                async for message in events.listen():
+                    if message["type"] == "subscribe" and not subscribed.is_set():
+                        # The caller takes the initial snapshot after this ACK.
+                        subscribed.set()
+                        continue
+                    if message["type"] not in ("subscribe", "message"):
+                        continue
+                    # Redis does not replay messages missed during a disconnect.
+                    key = (
+                        _BROADCAST_ALL if message["type"] == "subscribe" else message["data"]
+                    )
+                    async with _invalidator_lock:
+                        if key == _BROADCAST_ALL:
+                            _cache.clear()
+                        else:
+                            _cache.pop(key, None)
+                        await _reload_runtime_settings()
+        except (redis.RedisError, OSError) as exc:
+            logger.warning("Settings subscription interrupted (%s)", type(exc).__name__)
+        subscribed.set()
+        _cache.clear()
+        await asyncio.sleep(3)
 
 
-async def start_settings_invalidator() -> None:
+async def start_runtime_settings() -> None:
+    """Start one settings subscription for a long-running process."""
     global _invalidator_task
-    if _invalidator_task is not None and not _invalidator_task.done():
-        return
     async with _invalidator_lock:
         if _invalidator_task is not None and not _invalidator_task.done():
             return
+        subscribed = asyncio.Event()
         _invalidator_task = asyncio.create_task(
-            _invalidator_loop(), name="settings-invalidator"
+            _invalidator_loop(subscribed), name="settings-invalidator"
         )
+        # Subscribe before reading so changes during startup will be queued.
+        # A slow broker must not prevent startup from the database alone.
+        try:
+            await asyncio.wait_for(subscribed.wait(), timeout=_SUBSCRIBE_TIMEOUT)
+        except TimeoutError:
+            subscribed.set()  # a late ACK must reload the snapshot too
+        _cache.clear()
+        await _reload_runtime_settings()
 
 
-async def stop_settings_invalidator() -> None:
+async def stop_runtime_settings() -> None:
     """Drain the subscriber before the owning loop and database pool close."""
     global _invalidator_task
     async with _invalidator_lock:
@@ -119,13 +131,8 @@ async def stop_settings_invalidator() -> None:
 
 async def _publish_invalidate(key: str) -> None:
     try:
-        r = redis.from_url(
-            app_settings.redis_url, encoding="utf-8", decode_responses=True
-        )
-        try:
-            await r.publish(_INVALIDATE_CHANNEL, key)
-        finally:
-            await r.aclose()
+        client = await get_redis()
+        await client.publish(_INVALIDATE_CHANNEL, key)
     except Exception:
         # Cache invalidation is best-effort — never let a Redis blip fail a
         # settings write. The next read after the affected process's TTL or
@@ -149,33 +156,8 @@ class SettingsService:
         self.session = session
 
     async def get(self, key: str, default: Any = None) -> Any:
-        """Return a setting value, falling back to ``default`` or ``DEFAULT_SETTINGS``.
-
-        Process-global cache hits stay out of Postgres entirely; misses fetch
-        once and store either the value or ``_MISSING`` until invalidation or expiry.
-        """
-        await start_settings_invalidator()
-
-        cached = _cache.get(key, _UNCACHED)
-        if cached is _MISSING:
-            return default if default is not None else DEFAULT_SETTINGS.get(key)
-        if cached is not _UNCACHED:
-            return cached
-
-        statement = select(Setting).where(col(Setting.key) == key)
-        result = await self.session.execute(statement)
-        setting = result.scalars().first()
-
-        if setting is not None:
-            _cache[key] = setting.value
-            return setting.value
-
-        # Cache the miss too — DEFAULT_SETTINGS lookups are cheap but the DB
-        # round-trip behind the miss isn't.
-        _cache[key] = _MISSING
-        if default is not None:
-            return default
-        return DEFAULT_SETTINGS.get(key)
+        """Use the same cache, misses and default values as a bulk read."""
+        return (await self.get_many([key], default=default))[key]
 
     async def set(self, key: str, value: Any) -> Setting:
         """Set a setting value. Creates or updates the setting."""
@@ -245,15 +227,16 @@ class SettingsService:
                 row.updated_at = datetime.now(UTC)
             results.append(row)
         await self.session.commit()
-        for key, value in settings.items():
-            _cache[key] = value
-            await _publish_invalidate(key)
+        _cache.update(settings)
+        # Subscribers reload the whole runtime configuration per notification.
+        # One commit should trigger one reload, even for the initial setup.
+        await _publish_invalidate(
+            next(iter(settings)) if len(settings) == 1 else _BROADCAST_ALL
+        )
         return results
 
     async def get_many(self, keys: list[str], *, default: Any = None) -> dict[str, Any]:
         """Get multiple settings by keys in a single query."""
-        await start_settings_invalidator()
-
         out: dict[str, Any] = {}
         missing: list[str] = []
         for k in dict.fromkeys(keys):
@@ -296,19 +279,16 @@ class SettingsService:
 
     async def get_igdb_credentials(self) -> tuple[str | None, str | None]:
         """Get IGDB client ID and secret."""
-        client_id = await self.get("plugin.igdb.client_id")
-        client_secret = await self.get("plugin.igdb.client_secret")
-        return client_id, client_secret
+        values = await self.get_many(
+            ["plugin.igdb.client_id", "plugin.igdb.client_secret"]
+        )
+        return values["plugin.igdb.client_id"], values["plugin.igdb.client_secret"]
 
     async def get_locale(self) -> str:
         """Get the configured system locale (falls back to ``DEFAULT_LOCALE``)."""
         return await self.get("system.locale") or DEFAULT_LOCALE
 
     # Library settings (plugin-based)
-    async def get_library_settings(self, library: str) -> dict[str, Any]:
-        """Get all settings for a specific library (movies, shows, music, etc.)."""
-        return await self.get_all(f"plugin.{library}.")
-
     async def is_library_enabled(self, library: str) -> bool:
         """Check if a library is enabled."""
         return await self.get(f"plugin.{library}.enabled", True)

@@ -41,6 +41,8 @@ class Setting(SQLModel, table=True):
     )
 
 
+DEFAULT_LOCALE = "de-DE"
+
 # Default settings with their default values and types
 # This serves as documentation and provides defaults when settings don't exist
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -77,13 +79,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "plugin.igdb.client_id": None,
     "plugin.igdb.client_secret": None,
     # System Settings
-    "system.locale": "de-DE",
+    "system.locale": DEFAULT_LOCALE,
     "system.site_name": "Streamarr",
     # Public-facing app URL used in outbound email links, OIDC redirects,
     # invite URLs. Admins should set this to the canonical https URL in
     # production — e.g. "https://streamarr.luebke.dev". Falls back to
     # `APP_URL` env var or the first CORS origin when empty.
     "system.app_url": "",
+    # Storage settings
+    "storage.temp_max_age_hours": 2.0,
+    "storage.temp_max_size_gb": None,
+    "storage.download_record_max_age_days": 30,
+    "storage.cleanup_orphaned_files": True,
+    "storage.cleanup_duplicates": True,
+    "storage.cleanup_interval_hours": 6,
     # OIDC Settings
     "oidc.enabled": False,
     "oidc.client_id": None,
