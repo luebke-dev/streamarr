@@ -28,7 +28,9 @@ If only one combination fails, try another audio or subtitle track. Administrato
 
 ### HDR playback
 
-A compatible player and display can show HDR when the original video plays directly. Streamarr keeps the original colors when it copies the video track. When it re-encodes video for playback, it maps PQ, HLG and Dolby Vision Profile 5 to SDR. A 10-bit file alone does not trigger conversion.
+A compatible player and display can show HDR when the original video plays directly. Streamarr keeps the original colors when it copies the video track. When it re-encodes PQ or HLG video for playback, it maps the colors to SDR. A 10-bit file alone does not trigger conversion.
+
+Streamarr converts Dolby Vision Profile 5 to SDR even when your device supports HEVC. This prevents a pink or green image at the start of playback and after seeking. The server keeps the original resolution if no other limit requires scaling.
 
 The embedded Linux desktop player tone-maps HDR to SDR. If a film looks washed out, check the selected file and ask an administrator to inspect [how the server is playing it](../administration/dashboard.md#active-playbacks). [Game streaming](games.md#availability-and-limits) uses a separate video path.
 
@@ -54,7 +56,9 @@ Open **Quality** to check the current file. Other local files can appear as **Do
 
 ### Audio tracks & subtitles
 
-Choose a language or commentary under **Audio Track**. Switching tracks can briefly restart playback. Select a track under **Subtitles**, or choose **Off**. Your [playback settings](settings.md#playback) control defaults.
+Streamarr uses your preferred audio language when the selected file has a matching track, including during direct playback. Choose a language or commentary under **Audio Track** to override it for this session. Switching tracks can briefly restart playback.
+
+Select a track under **Subtitles**, or choose **Off**. The player remembers your selection when you change video quality. Your [playback settings](settings.md#playback) control defaults.
 
 ### Skip intro, outro & credits
 

@@ -47,6 +47,23 @@ The version numbers are examples. Check [published releases](https://github.com/
 
 Run `sudo bash streamarr.sh backup` **before replacing a pinned file** so you keep the original version for rollback. Review the new file and preserve the matching overrides, then run `sudo bash streamarr.sh update`.
 
+### Upgrading from RC2
+
+RC3 adds no database migrations. [Back up](maintenance.md#backups), let active games, transcodes and downloads finish, then update the server, Coordinator, downloaders and clients together. You can keep your existing configuration and library index.
+
+If you use custom scripts, check their API calls before updating. RC3 removes five setup operations and seven library settings operations. The replacement endpoints use the normal account and admin permissions. Check the request bodies when migrating a script.
+
+| Previous calls | Use in RC3 |
+| --- | --- |
+| `/api/install/wizard/configuration` | Read or update `site_name` and `locale` at `/api/settings/system`. Omit the old wizard's metadata country and language fields. |
+| `/api/install/wizard/user` | Sign in, read `GET /api/auth/me` and use the returned GUID with `PUT /api/users/{guid}`. |
+| `/api/install/wizard/remote-access` | Set `remote_access_enabled` with `PUT /api/settings/network`. Manage [Streamarr Link](link.md) separately. |
+| `/api/settings/libraries` | List libraries with `GET /api/libraries`. Change one library with `PUT /api/libraries/{guid}`. |
+| Library and naming settings under `/api/settings/{library_type}` and `/api/settings/naming/{library_type}` | Read or update `/api/libraries/{library_type}/config`. |
+| `/api/settings/naming/{library_type}/preview` | Send the preview request to `POST /api/libraries/{library_type}/preview-naming`. |
+
+The initial setup key and the `/api/install/status`, `/api/install/setup`, `/api/install/wizard` and `/api/install/wizard/complete` endpoints remain available. Existing administrators can sign in as usual.
+
 ### Upgrading from RC1
 
 RC2 adds no server database migrations. [Back up](maintenance.md#backups) and let active games, transcodes and downloads finish. Use the same release for the server, Coordinator, downloaders and clients. If you already reindexed the shared Elasticsearch catalog on RC1, you can skip that step.

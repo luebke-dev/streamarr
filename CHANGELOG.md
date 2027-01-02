@@ -5,6 +5,59 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
+## [2026.12.0-rc.3] - 2027-01-02
+
+RC3 fixes pink or green video on Dolby Vision Profile 5 titles and
+respects your preferred audio language during direct playback. It also
+improves large download queues and the first-run wizard.
+
+### Upgrade notes
+
+- **Server operators** should [back up](docs/docs/administration/maintenance.md#backups)
+  and let active games, transcodes and transfers finish. Update the server,
+  Coordinator, downloaders and clients together. RC3 adds no database
+  migrations over RC2.
+- **Custom integrations** using the old setup, library or naming routes
+  must switch to the [current endpoints](docs/docs/administration/updates.md#upgrading-from-rc2).
+  Existing installations keep their settings.
+- **Desktop users** can select the **Beta / RC** channel. Update standalone
+  Flatpak installations with Flatpak.
+
+### Fixed
+
+- Streamarr applies [Dolby Vision Profile 5 tone mapping](docs/docs/administration/transcoding.md#hdr-conversion)
+  before playback and after seeking. It keeps the source resolution when
+  only the colors need conversion.
+- Android, desktop and web players honor your preferred audio language
+  even when a file can play directly. An explicit track choice takes priority.
+- Subtitles stay selected when you change video quality. Stopping or
+  switching a video cancels pending starts and releases unused streams.
+  Delayed controls for a previous episode no longer affect the companion
+  video during a game.
+- Late pause or resume responses can no longer reopen finished downloads.
+  The queue rechecks failed jobs before removing them.
+- Personal sections can be saved with empty search filters. Both admin
+  views agree on which metadata providers are configured and enabled.
+- The API and workers reload settings after reconnecting to Redis.
+  Processes without a settings subscription read the current database
+  values, so a disabled video runner stays out of new jobs.
+
+### Changed
+
+- The [setup wizard](docs/docs/getting-started/quick-start.md) recovers
+  interrupted onboarding, validates each step and saves the optional server
+  address when you leave that step.
+- The [download queue](docs/docs/administration/downloaders.md#monitoring-the-download-queue)
+  loads history a page at a time and can refresh just the live progress.
+  All three downloaders report completed jobs in batches. Imports use the
+  downloader's file list when available and reject symlinked directories.
+- **Continue Watching** skips game discovery when browsing other libraries.
+  The player reuses track preferences and converted subtitles. It stops
+  retrying HLS streams that cannot start.
+- Shared settings forms, desktop requests, permission fields and IGDB
+  queries replace duplicate implementations. Updated Python, Rust and
+  Vue I18n dependencies.
+
 ## [2026.12.0-rc.2] - 2026-12-31
 
 RC2 brings the same video controls to Android, desktop and the web. It also
