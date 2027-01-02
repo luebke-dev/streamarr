@@ -112,7 +112,8 @@ async def _add_downloads(db, user, members, sources, missing):
         )
     )
     fields = [MediaItem.media_type, MediaItem.monitored, MediaItem.monitored_source]
-    if (await policy(db)).assignments:
+    assignments = (await policy(db)).assignments
+    if assignments:
         # Assignment rules inspect the series, even for an individual episode.
         source = (
             MediaItem.parent_guid,
@@ -130,7 +131,10 @@ async def _add_downloads(db, user, members, sources, missing):
         )
     pairs = (await db.execute(query.options(load_only(*fields)))).all()
     choices = await ReleaseSelector(db).preferred_offers(
-        {item.guid: item for _, item, _ in pairs}, str(user.guid), transports
+        {item.guid: item for _, item, _ in pairs},
+        str(user.guid),
+        transports,
+        assignments=assignments,
     )
     for root, item, episode in pairs:
         if release := choices.get(item.guid):

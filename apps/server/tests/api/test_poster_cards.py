@@ -268,6 +268,50 @@ async def test_badges_batch_assignment_and_language_checks_without_per_poster_qu
     assert {row["resolution"] for row in data.values()} == {"720p"}
 
 
+async def test_badges_keep_assignments_per_title_and_reload_rules_next_batch(
+    db_session, test_superuser, offers
+):
+    movie = MediaItem(title="Selected film", media_type=MediaType.MOVIES)
+    selected = MediaItem(title="Selected show", media_type=MediaType.SHOWS)
+    standard = MediaItem(title="Other show", media_type=MediaType.SHOWS)
+    for item in (movie, selected, standard):
+        source = (
+            item
+            if item is movie
+            else MediaItem(title="First", media_type=MediaType.EPISODES, parent=item)
+        )
+        for quality in ("720p", "1080p", "2160p"):
+            offers(source, f"Source.{quality}.WEB-DL", resolution=quality)
+    settings = SettingsService(db_session)
+    await settings.set_many(
+        {
+            "automation.media_policy": {
+                "assignments": [
+                    {
+                        "category": "SHOWS",
+                        "contains": "Selected",
+                        "profile": "favorites",
+                        "tag": "T",
+                    }
+                ]
+            },
+            "quality.profile.movies": {"items": [{"id": "webdl-2160p"}]},
+            "quality.profile.shows": {"items": [{"id": "webdl-720p"}]},
+            "quality.profile.favorites.shows": {"items": [{"id": "webdl-1080p"}]},
+        }
+    )
+    guids = [movie.guid, selected.guid, standard.guid]
+    db_session.expunge_all()
+
+    async def resolutions():
+        data = await poster_badges(db_session, test_superuser, None, guids)
+        return [data[guid]["resolution"] for guid in guids]
+
+    assert await resolutions() == ["4K", "1080p", "720p"]
+    await settings.set("automation.media_policy", {})
+    assert await resolutions() == ["4K", "720p", "720p"]
+
+
 async def test_badges_require_a_known_source_for_a_webdl_only_profile(
     db_session, test_superuser, offers
 ):

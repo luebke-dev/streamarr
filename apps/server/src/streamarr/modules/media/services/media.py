@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select
@@ -36,6 +36,11 @@ from streamarr.modules.media.services.metadata_fields import (
 )
 from streamarr.modules.playback.services import trickplay
 from streamarr.shared.extra_data import load_extra_data
+
+if TYPE_CHECKING:
+    from streamarr.modules.acquisition.services.quality_profile import (
+        QualityProfileService,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -965,6 +970,8 @@ class MediaService:
         codec_mismatch_penalty: int = 0,
         decisions: dict | None = None,
         require_links: bool = False,
+        *,
+        profile_service: "QualityProfileService | None" = None,
     ) -> MediaRelease | None:
         """Select the best release for a media item using quality scoring.
 
@@ -988,7 +995,7 @@ class MediaService:
         plugin_key = plugin_key_for(media_item.media_type)
         library_plugin = get_plugin_for_media_type(media_item.media_type)
 
-        qp_service = QualityProfileService(self.db)
+        qp_service = profile_service or QualityProfileService(self.db)
         profile, scoring_preferences = await qp_service.scoring_options(
             media_item, user_preferences
         )

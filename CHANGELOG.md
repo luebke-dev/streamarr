@@ -38,6 +38,8 @@ improves large download queues and the first-run wizard.
   The queue rechecks failed jobs before removing them.
 - Personal sections can be saved with empty search filters. Both admin
   views agree on which metadata providers are configured and enabled.
+- Poster grids load shared quality rules once per batch, even when Redis
+  is unavailable. Each title still uses its own profile.
 - The API and workers reload settings after reconnecting to Redis.
   Processes without a settings subscription read the current database
   values, so a disabled video runner stays out of new jobs.

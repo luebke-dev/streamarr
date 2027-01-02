@@ -11,6 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.acquisition.services.policy import Assignment
+from streamarr.modules.acquisition.services.quality_profile import (
+    QualityProfileService,
+    profile_type_for,
+)
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.libraries.types.categories import plugin_key_for
 from streamarr.modules.media.models.media import (
@@ -113,6 +118,8 @@ class ReleaseSelector:
         items: dict[uuid.UUID, MediaItem],
         user_guid: str,
         link_types: frozenset[str],
+        *,
+        assignments: list[Assignment],
     ) -> dict[uuid.UUID, MediaRelease]:
         """Preview Play from the catalog, without fetching URLs or starting a search."""
         if not items or not link_types:
@@ -132,6 +139,11 @@ class ReleaseSelector:
             }
 
         service = MediaService(self.db)
+        profiles = await QualityProfileService.for_batch(
+            self.db,
+            {profile_type_for(item.media_type) for item in items.values()},
+            assignments,
+        )
         choices = {}
         params = {}
         # A single page of series can cover thousands of episodes. Retain
@@ -144,7 +156,7 @@ class ReleaseSelector:
                 if category not in params:
                     params[category] = await self.scoring_params(item, user_guid)
                 best = await service.select_best_release(
-                    item, releases, **params[category]
+                    item, releases, profile_service=profiles, **params[category]
                 )
                 if best is not None:
                     choices[key] = best

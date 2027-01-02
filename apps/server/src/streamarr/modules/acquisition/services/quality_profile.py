@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.schemas.scoring import QualityProfile
-from streamarr.modules.acquisition.services.policy import assignment, policy
+from streamarr.modules.acquisition.services.policy import Assignment, assignment, policy
 from streamarr.modules.libraries.types import get_plugin_for_media_type
 from streamarr.modules.libraries.types.categories import (
     DOWNLOADABLE_CATEGORIES,
@@ -78,6 +78,9 @@ def default_profile(media_type: Any) -> QualityProfile:
 class QualityProfileService:
     def __init__(self, db: AsyncSession):
         self.db = db
+        self._assignments: list[Assignment] | None = None
+        self._profiles: dict[str, QualityProfile | None] = {}
+        self._scoring: dict[str, Any] = {}
 
     # ----- profile resolution ------------------------------------------- #
 
@@ -89,18 +92,49 @@ class QualityProfileService:
             else f"quality.profile.{profile_type}"
         )
 
+    @staticmethod
+    def _scoring_keys(kind: str) -> tuple[str, str]:
+        return f"scoring.config.{kind}", f"plugin.{kind}.allowed_languages"
+
+    @classmethod
+    async def for_batch(
+        cls, db: AsyncSession, kinds: set[str], assignments: list[Assignment]
+    ) -> QualityProfileService:
+        """Snapshot shared rules for one preview. Resolve assignments per title."""
+        from streamarr.modules.settings.services.store import SettingsService
+
+        service = cls(db)
+        service._assignments = assignments
+        profiles = {
+            cls.settings_key(kind, favorites=favorite): kind
+            for kind in kinds
+            for favorite in (False, True)
+        }
+        keys = [key for kind in kinds for key in cls._scoring_keys(kind)]
+        stored = await SettingsService(db).get_many([*profiles, *keys])
+        service._profiles = {
+            key: cls._parse_profile(kind, stored[key]) for key, kind in profiles.items()
+        }
+        service._scoring = {key: stored[key] for key in keys}
+        return service
+
     async def _load_profile(
         self, profile_type: str, *, favorites: bool
     ) -> QualityProfile | None:
         from streamarr.modules.settings.services.store import SettingsService
 
+        key = self.settings_key(profile_type, favorites=favorites)
+        if key in self._profiles:
+            return self._profiles[key]
         try:
-            raw = await SettingsService(self.db).get(
-                self.settings_key(profile_type, favorites=favorites), None
-            )
+            raw = await SettingsService(self.db).get(key, None)
         except Exception as e:  # pragma: no cover - settings backend hiccup
             logger.warning("Could not load quality profile %s: %s", profile_type, e)
             return None
+        return self._parse_profile(profile_type, raw)
+
+    @staticmethod
+    def _parse_profile(profile_type: str, raw: Any) -> QualityProfile | None:
         if not raw:
             return None
         try:
@@ -149,7 +183,9 @@ class QualityProfileService:
         ptype = profile_type_for(media_item.media_type)
         chosen = "inherit"
         if isinstance(media_item, MediaItem):
-            rules = (await policy(self.db)).assignments
+            rules = self._assignments
+            if rules is None:
+                rules = (await policy(self.db)).assignments
             if rules:
                 source = media_item
                 for _ in range(2):
@@ -184,10 +220,11 @@ class QualityProfileService:
             profile = None
 
         kind = plugin_key_for(item.media_type).lower()
-        config_key = f"scoring.config.{kind}"
-        languages_key = f"plugin.{kind}.allowed_languages"
+        config_key, languages_key = self._scoring_keys(kind)
+        stored = self._scoring
         try:
-            stored = await SettingsService(self.db).get_many([config_key, languages_key])
+            if config_key not in stored:
+                stored = await SettingsService(self.db).get_many([config_key, languages_key])
         except Exception as exc:
             logger.warning("Could not load scoring options for %s: %s", kind, exc)
             stored = {}
