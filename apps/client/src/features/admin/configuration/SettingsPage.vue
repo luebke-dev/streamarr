@@ -141,7 +141,7 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { useSettingsStore } from 'src/features/settings/settings'
 import { useAuthStore } from 'src/shared/session/auth'
-import { publicOrigin } from 'src/shared/utils/publicOrigin'
+import { publicOrigin } from 'src/shared/utils/serverAddress'
 import {
   getInactivitySettings,
   saveInactivitySettings,

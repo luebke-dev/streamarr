@@ -72,9 +72,7 @@ async def test_remote_admin_requires_local_consent(
         assert (await client.get("/api/" + path, headers=admin)).status_code == 200
         assert (await client.get("/api/" + path, headers=regular)).status_code == 403
         assert (await client.get("/api/" + path, headers=REMOTE)).status_code == 401
-    assert (
-        await client.get("/api/install/wizard/configuration", headers=admin)
-    ).status_code == 403
+    assert (await client.get("/api/install/wizard", headers=admin)).status_code == 403
     for action in ("admin-enable", "admin-disable"):
         denied = await client.post("/api/cloud", headers=admin, json={"action": action})
         assert denied.status_code == 403

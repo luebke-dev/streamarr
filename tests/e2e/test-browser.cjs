@@ -115,12 +115,16 @@ async function checkRuntimeConfiguration(page) {
   assert.equal(runner.runtime_available, false)
   assert.equal(runner.settings.turn_password_set, false)
   await page.locator('.inventory [data-section="hostDefaults"]').click()
-  await page.locator('.runner-form input[maxlength="80"]').fill('Test runner')
-  const updated = page.waitForResponse(r => r.url() === base + '/api/game-runtimes/settings' &&
-    r.request().method() === 'PUT')
-  await page.locator('.runner-form button[type=submit]').click()
-  assert.equal((await updated).status(), 200)
-  assert.equal((await (await updated).json()).hostname, 'Test runner')
+  // A fresh database can share a test Coordinator with an earlier run.
+  const hostname = runner.settings.hostname === 'Test runner' ? 'Second test runner' : 'Test runner'
+  await page.locator('.runner-form input[maxlength="80"]').fill(hostname)
+  const [updated] = await Promise.all([
+    page.waitForResponse(r => r.url() === base + '/api/game-runtimes/settings' &&
+      r.request().method() === 'PUT'),
+    page.locator('.runner-form button[type=submit]').click(),
+  ])
+  assert.equal(updated.status(), 200)
+  assert.equal((await updated.json()).hostname, hostname)
   await page.locator('.runner-form').waitFor({ state: 'hidden' })
   assert.ok(!requests.includes('/api/game-runtimes'))
   assert.ok(!requests.includes('/api/coordinator/inactivity'))
@@ -497,9 +501,14 @@ async function main() {
     assert.ok(system.database && system.writable && system.space_available)
     assert.equal(system.gpu, system.graphics.devices.some(device => device.accessible))
     assert.ok(!('free_bytes' in system))
+    let statusRequests = 0
+    page.on('request', r => {
+      if (new URL(r.url()).pathname === '/api/install/status') statusRequests++
+    })
     await page.goto(base)
     await page.waitForURL('**/install')
     await page.locator('input[type=password]').fill(key)
+    assert.equal(statusRequests, 1, 'Do not refetch status when redirecting to setup')
     await next()
     await page.locator('input[maxlength="100"]').waitFor()
     await checkPadFocus(page)
@@ -531,8 +540,34 @@ async function main() {
     await page.getByText(folder,{exact:true}).first().waitFor()
     for (const step of ['metadata', 'playback', 'extensions', 'network', 'link', 'finish']) {
       const discovery = step === 'extensions' && page.waitForResponse(r => r.url().endsWith('/api/downloaders/internal'))
+      const saved = step === 'link' && page.waitForResponse(r =>
+        r.url().endsWith('/api/settings/system') && r.request().method() === 'PUT')
       await page.getByRole('link',{name:/^(weiter|continue)$/i}).click()
       await page.waitForURL('**/admin/setup?step=' + step)
+      const current = page.locator('.setup-grid nav [aria-current]:not([aria-current=false])')
+      await current.locator('a[href$="step=' + step + '"]').waitFor()
+      assert.equal(await current.count(), 1)
+      if (step === 'network') {
+        const address = page.locator('.setup-panel input[placeholder="https://streamarr.example.org"]')
+        assert.equal(await address.inputValue(), '', 'Do not assume the temporary browser address is public')
+        await address.fill(base + '/path')
+        await page.locator('.setup-panel .q-field--error').waitFor()
+        const viewport = page.viewportSize()
+        await page.setViewportSize({ width: 320, height: 640 })
+        const nav = page.locator('.setup-grid nav')
+        await nav.locator('summary').click()
+        await nav.locator('a[href$="step=finish"]').press('Enter')
+        await page.locator('.setup-panel input:focus').waitFor()
+        assert.equal(await nav.locator('details').evaluate(el => el.open), false)
+        assert.equal(new URL(page.url()).searchParams.get('step'), 'network')
+        await address.fill(base + '/')
+        await page.setViewportSize(viewport)
+      }
+      if (saved) {
+        const response = await saved
+        assert.ok(response.ok())
+        assert.equal((await response.json()).app_url, base)
+      }
       if (discovery) {
         const response = await discovery
         assert.ok(response.ok())
@@ -548,6 +583,7 @@ async function main() {
         if (process.env.CHECK_INDEXER) await checkIndexer(page)
       }
     }
+    await page.locator('.setup-panel').getByText(base, { exact: false }).waitFor()
     assert.equal(await page.getByRole('checkbox').first().getAttribute('aria-checked'), 'true',
       'The first library should be scanned by default')
     const queued = page.waitForResponse(r=>r.url().endsWith('/api/tasks/scan_media_libraries/run'))

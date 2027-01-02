@@ -25,7 +25,7 @@
         <q-btn
           color="primary"
           :label="$t('installPage.goToLogin')"
-          @click="$router.push('/auth/login')"
+          :to="loginRoute"
           class="q-mt-md"
           icon="mdi-login"
           unelevated
@@ -33,8 +33,8 @@
       </q-card-section>
     </q-card>
 
-    <q-form v-else-if="!unlocked" class="q-gutter-md" @submit="unlockSetup">
-      <p>{{ t('installPage.setupKeyHint') }}</p>
+    <q-form v-else-if="!unlocked" class="install-fields" @submit="unlockSetup">
+      <p class="q-ma-none">{{ t('installPage.setupKeyHint') }}</p>
       <code class="block text-wrap" style="overflow-wrap: anywhere">
         docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
       </code>
@@ -46,8 +46,9 @@
         outlined
         dark
         maxlength="128"
+        :readonly="loading"
       />
-      <FormBanner v-if="error" :message="error" />
+      <FormBanner v-if="error" :message="error" no-margin />
       <q-btn
         type="submit"
         color="primary"
@@ -61,7 +62,7 @@
       <FormBanner v-if="error" :message="error" />
       <!-- Step 1: Site -->
       <template v-if="step === 1">
-        <div class="q-gutter-md">
+        <div class="install-fields">
           <q-input
             v-model.trim="form.site_name"
             maxlength="100"
@@ -76,29 +77,22 @@
             </template>
           </q-input>
 
-          <q-select
+          <LanguageSelect
             v-model="form.locale"
-            @update:model-value="changeLocale"
-            :options="localeOptions"
+            :options="UI_LANGUAGES"
             :label="$t('installPage.language')"
-            outlined
-            dark
-            dense
-            emit-value
-            map-options
             :hint="$t('installPage.languageHint')"
+            prepend-icon="mdi-translate"
+            dark
             popup-content-class="bg-grey-10 text-white"
-          >
-            <template v-slot:prepend>
-              <q-icon name="mdi-translate" />
-            </template>
-          </q-select>
+            @update:model-value="changeLocale"
+          />
         </div>
 
         <div class="row items-center q-gutter-sm q-mt-md">
           <q-btn
             unelevated
-            @click="step = 2"
+            @click="goToStep(2)"
             :disable="!form.site_name.trim()"
             color="primary"
             :label="$t('installPage.continue')"
@@ -126,80 +120,38 @@
         </q-list>
         <SetupGraphics v-model="form.graphics" :checks="checks" />
         <div class="row items-center q-gutter-sm q-mt-md">
-          <q-btn unelevated color="primary" :label="$t('installPage.continue')" @click="step = 3" />
+          <q-btn
+            unelevated
+            color="primary"
+            :label="$t('installPage.continue')"
+            @click="goToStep(3)"
+          />
           <q-btn
             flat
             icon="mdi-refresh"
             :label="t('setupGuide.recheck')"
             @click="checkInstallStatus"
           />
-          <q-btn flat :label="$t('installPage.back')" @click="step = 1" />
+          <q-btn flat :label="$t('installPage.back')" @click="goToStep(1)" />
         </div>
       </template>
 
       <!-- Step 3: Admin -->
       <template v-if="step === 3">
-        <q-form class="q-gutter-md" @submit="step = 4">
-          <q-input
-            v-model.trim="form.first_name"
-            :label="$t('installPage.firstName')"
-            outlined
-            dark
+        <q-form class="install-fields" @submit="goToStep(4)">
+          <AccountIdentityFields
+            v-model:first-name="form.first_name"
+            v-model:last-name="form.last_name"
+            v-model:email="form.email"
             dense
-            :rules="[(val) => !!val || $t('installPage.firstNameRequired')]"
-          >
-            <template v-slot:prepend>
-              <q-icon name="mdi-account" />
-            </template>
-          </q-input>
-
-          <q-input
-            v-model.trim="form.last_name"
-            :label="$t('installPage.lastName')"
-            outlined
-            dark
-            dense
-            :rules="[(val) => !!val || $t('installPage.lastNameRequired')]"
-          >
-            <template v-slot:prepend>
-              <q-icon name="mdi-account-outline" />
-            </template>
-          </q-input>
-
-          <q-input
-            v-model.trim="form.email"
-            type="email"
-            :label="$t('installPage.email')"
-            outlined
-            dark
-            dense
-            :rules="[
-              (val) => !!val || $t('installPage.emailRequired'),
-              (val) => isValidEmail(val) || $t('installPage.emailInvalid'),
-            ]"
-          >
-            <template v-slot:prepend>
-              <q-icon name="mdi-at" />
-            </template>
-          </q-input>
-
-          <PasswordPairField
+            icons
+          />
+          <AccountPasswordFields
             v-model="form.password"
             v-model:confirm="form.password_confirm"
-            :password-label="$t('installPage.password')"
-            :confirm-label="$t('installPage.confirmPassword')"
-            :dark="true"
             dense
-            require-complexity
-            :messages="{
-              required: $t('installPage.passwordRequired'),
-              minLength: $t('installPage.passwordMinLength'),
-              complexity: $t('installPage.passwordComplexity'),
-              confirmRequired: $t('installPage.confirmPasswordRequired'),
-              mismatch: $t('installPage.passwordsMustMatch'),
-            }"
           />
-          <div class="row items-center q-gutter-sm q-mt-md">
+          <div class="row items-center q-gutter-sm">
             <q-btn
               unelevated
               type="submit"
@@ -207,14 +159,14 @@
               :label="$t('installPage.continue')"
               icon-right="mdi-arrow-right"
             />
-            <q-btn flat :label="$t('installPage.back')" @click="step = 2" />
+            <q-btn flat :label="$t('installPage.back')" @click="goToStep(2)" />
           </div>
         </q-form>
       </template>
 
       <!-- Step 4: Confirm -->
       <template v-if="step === 4">
-        <div class="q-gutter-md">
+        <div class="install-fields">
           <FormBanner
             type="info"
             icon="mdi-information"
@@ -240,7 +192,7 @@
                 <q-icon name="mdi-email" color="primary" />
               </q-item-section>
               <q-item-section>
-                <q-item-label>{{ $t('installPage.email') }}</q-item-label>
+                <q-item-label>{{ $t('registerPage.email') }}</q-item-label>
                 <q-item-label caption class="text-grey-5">{{ form.email }}</q-item-label>
               </q-item-section>
             </q-item>
@@ -280,7 +232,7 @@
           />
           <q-btn
             flat
-            @click="step = 3"
+            @click="goToStep(3)"
             color="primary"
             :label="$t('installPage.back')"
             icon="mdi-arrow-left"
@@ -292,207 +244,209 @@
     </template>
   </SetupFrame>
 </template>
-<script>
+<script setup>
+import LanguageSelect from 'src/shared/components/LanguageSelect.vue'
 import SetupGraphics from 'src/features/setup/SetupGraphics.vue'
 import { useGpuRefresh } from 'src/features/setup/gpuChoices'
-import { defineComponent, ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getInstallStatus, getInstallWizard, setupInstall } from 'src/features/auth/authService'
 import { useAuthStore } from 'src/shared/session/auth'
 import { useSettingsStore } from 'src/features/settings/settings'
-import { loadLocale } from 'src/i18n'
+import { ensureLocale } from 'src/i18n'
 import { UI_LANGUAGES } from 'src/shared/utils/mediaLanguages'
 import { logger } from 'src/shared/utils/logger'
 import SetupFrame from 'src/features/setup/SetupFrame.vue'
 import { installSteps } from 'src/features/setup/setupSteps'
-import PasswordPairField from 'src/shared/components/PasswordPairField.vue'
+import AccountIdentityFields from 'src/features/auth/AccountIdentityFields.vue'
+import AccountPasswordFields from 'src/features/auth/AccountPasswordFields.vue'
 import FormBanner from 'src/shared/components/FormBanner.vue'
 
-export default defineComponent({
-  name: 'InstallPage',
-  components: { SetupFrame, PasswordPairField, FormBanner, SetupGraphics },
-  setup() {
-    const router = useRouter()
-    const { t, locale, availableLocales, setLocaleMessage } = useI18n({ useScope: 'global' })
-    const auth = useAuthStore()
-    const settings = useSettingsStore()
-    const statusFailed = ref(false)
+const router = useRouter()
+const loginRoute = { path: '/auth/login', query: { redirect: '/admin/setup' } }
+const i18n = useI18n({ useScope: 'global' })
+const { t, locale } = i18n
+const auth = useAuthStore()
+const settings = useSettingsStore()
+const statusFailed = ref(useRoute().meta?.installStatusFailed === true)
 
-    const checkingStatus = ref(true)
-    const alreadyInstalled = ref(false)
-    const loading = ref(false)
-    const error = ref('')
-    const checks = ref({})
-    const step = ref(1)
+const checkingStatus = ref(false)
+const alreadyInstalled = ref(false)
+const loading = ref(false)
+const error = ref('')
+const checks = ref({})
+const step = ref(1)
 
-    const form = ref({
-      first_name: '',
-      last_name: '',
-      email: '',
-      password: '',
-      password_confirm: '',
-      graphics: {},
-      site_name: 'Streamarr',
-      locale: locale.value,
-    })
+function goToStep(next) {
+  error.value = ''
+  step.value = next
+}
 
-    const isValidEmail = (val) => {
-      const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
-      return emailPattern.test(val)
-    }
+const form = ref({
+  first_name: '',
+  last_name: '',
+  email: '',
+  password: '',
+  password_confirm: '',
+  graphics: {},
+  site_name: 'Streamarr',
+  locale: locale.value,
+})
 
-    const getLocaleLabel = (locale) => {
-      const option = UI_LANGUAGES.find((o) => o.value === locale)
-      return option ? option.label : locale
-    }
+const getLocaleLabel = (locale) => {
+  const option = UI_LANGUAGES.find((o) => o.value === locale)
+  return option ? option.label : locale
+}
 
-    async function changeLocale(target) {
-      if (!availableLocales.includes(target)) {
-        const messages = await loadLocale(target)
-        if (messages) setLocaleMessage(target, messages)
-      }
-      if (form.value.locale !== target) return
-      locale.value = target
-      settings.setLanguage(target)
-    }
+async function changeLocale(target) {
+  const loaded = await ensureLocale(i18n, target)
+  if (form.value.locale !== target) return
+  if (!loaded) {
+    form.value.locale = locale.value
+    error.value = t('setupGuide.languageFailed')
+    return
+  }
+  error.value = ''
+  locale.value = target
+  settings.setLanguage(target)
+}
 
-    const setupKey = ref('')
-    const unlocked = ref(false)
+const setupKey = ref('')
+const unlocked = ref(false)
 
-    const lockSetup = () => {
-      unlocked.value = false
-      setupKey.value = ''
-      checks.value = {}
-    }
+const lockSetup = () => {
+  unlocked.value = false
+  setupKey.value = ''
+  step.value = 1
+  form.value.password = form.value.password_confirm = ''
+  form.value.graphics = {}
+  checks.value = {}
+}
 
-    const readChecks = async (key) => {
-      const wizard = await getInstallWizard(key)
-      return wizard.steps.find((item) => item.id === 'system')?.details || {}
-    }
-    useGpuRefresh(
-      () => (step.value === 2 ? checks.value.graphics?.devices : undefined),
-      async () => {
-        const key = setupKey.value
-        if (!unlocked.value || loading.value || !key) return
-        const result = await readChecks(key)
-        if (key === setupKey.value && unlocked.value && step.value === 2 && !loading.value) {
-          checks.value = result
-        }
-      },
-    )
-
-    const unlockSetup = async () => {
-      loading.value = true
-      error.value = ''
-      try {
-        checks.value = await readChecks(setupKey.value)
-        unlocked.value = true
-      } catch (err) {
-        if (err.response?.status === 403) {
-          lockSetup()
-          error.value = t('installPage.invalidKey')
-        } else {
-          error.value = t('setupGuide.statusFailed')
-        }
-      } finally {
-        loading.value = false
-      }
-    }
-
-    const checkInstallStatus = async () => {
-      try {
-        checkingStatus.value = true
-        statusFailed.value = false
-        const data = await getInstallStatus()
-        alreadyInstalled.value = data.installed
-        if (data.installed) lockSetup()
-        else if (unlocked.value) await unlockSetup()
-      } catch (err) {
-        logger.error('Error checking install status:', err)
-        statusFailed.value = true
-      } finally {
-        checkingStatus.value = false
-      }
-    }
-
-    const handleInstall = async () => {
-      try {
-        loading.value = true
-        error.value = ''
-
-        const data = await setupInstall(
-          {
-            email: form.value.email,
-            password: form.value.password,
-            first_name: form.value.first_name,
-            last_name: form.value.last_name,
-            site_name: form.value.site_name,
-            locale: form.value.locale,
-            graphics: form.value.graphics,
-          },
-          setupKey.value,
-        )
-
-        if (!data.success) {
-          error.value = t('installPage.error')
-          return
-        }
-        setupKey.value = ''
-        // The account already exists even if signing in fails. Never submit setup twice.
-        const { email, password } = form.value
-        form.value.password = form.value.password_confirm = ''
-        try {
-          await auth.localLogin(email, password)
-        } catch {
-          await router.replace({ path: '/auth/login', query: { redirect: '/admin/setup' } })
-          return
-        }
-        await router.replace('/admin/setup')
-      } catch (err) {
-        if (err.response?.status === 403) {
-          lockSetup()
-          error.value = t('installPage.invalidKey')
-          await checkInstallStatus()
-          return
-        }
-        logger.error('Installation error:', err.response?.status)
-        error.value = err.response?.data?.detail || err.message || t('installPage.error')
-      } finally {
-        loading.value = false
-      }
-    }
-
-    onMounted(() => {
-      checkInstallStatus()
-    })
-
-    return {
-      setupKey,
-      unlocked,
-      unlockSetup,
-      checks,
-      installSteps,
-      checkingStatus,
-      alreadyInstalled,
-      loading,
-      error,
-      step,
-      form,
-      localeOptions: UI_LANGUAGES,
-      isValidEmail,
-      getLocaleLabel,
-      t,
-      statusFailed,
-      changeLocale,
-      checkInstallStatus,
-      handleInstall,
+const readChecks = async (key) => {
+  const wizard = await getInstallWizard(key)
+  return wizard.steps.find((item) => item.id === 'system')?.details || {}
+}
+useGpuRefresh(
+  () => (step.value === 2 ? checks.value.graphics?.devices : undefined),
+  async () => {
+    const key = setupKey.value
+    if (!unlocked.value || loading.value || !key) return
+    const result = await readChecks(key)
+    if (key === setupKey.value && unlocked.value && step.value === 2 && !loading.value) {
+      checks.value = result
     }
   },
-})
+)
+
+const unlockSetup = async () => {
+  if (loading.value || !setupKey.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    checks.value = await readChecks(setupKey.value)
+    unlocked.value = true
+  } catch (err) {
+    if (err.response?.status === 401) {
+      lockSetup()
+      alreadyInstalled.value = true
+    } else if (err.response?.status === 403) {
+      lockSetup()
+      error.value = t('installPage.invalidKey')
+    } else {
+      error.value = t('setupGuide.statusFailed')
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+const checkInstallStatus = async () => {
+  try {
+    checkingStatus.value = true
+    statusFailed.value = false
+    const data = await getInstallStatus()
+    alreadyInstalled.value = data.installed
+    if (data.installed) lockSetup()
+    else if (unlocked.value && step.value === 2) await unlockSetup()
+  } catch (err) {
+    logger.error('Error checking install status:', err.response?.status)
+    statusFailed.value = true
+  } finally {
+    checkingStatus.value = false
+  }
+}
+
+const handleInstall = async () => {
+  if (
+    !unlocked.value ||
+    !setupKey.value ||
+    loading.value ||
+    checkingStatus.value ||
+    statusFailed.value
+  )
+    return
+  try {
+    loading.value = true
+    error.value = ''
+
+    await setupInstall(
+      {
+        email: form.value.email,
+        password: form.value.password,
+        first_name: form.value.first_name,
+        last_name: form.value.last_name,
+        site_name: form.value.site_name,
+        locale: form.value.locale,
+        graphics: form.value.graphics,
+      },
+      setupKey.value,
+    )
+
+    setupKey.value = ''
+    // The account already exists even if signing in fails. Never submit setup twice.
+    const { email, password } = form.value
+    form.value.password = form.value.password_confirm = ''
+    try {
+      await auth.localLogin(email, password)
+    } catch {
+      await router.replace(loginRoute)
+      return
+    }
+    await router.replace('/admin/setup')
+  } catch (err) {
+    if (err.response?.status === 403) {
+      lockSetup()
+      error.value = t('installPage.invalidKey')
+      await checkInstallStatus()
+      return
+    }
+    logger.error('Installation error:', err.response?.status)
+    if (err.response?.status === 422) {
+      const graphics = err.response.data?.detail?.code === 'invalid_graphics'
+      step.value = graphics ? 2 : 3
+      error.value = t(graphics ? 'installPage.reviewGraphics' : 'installPage.reviewAccount')
+    } else {
+      error.value = t('installPage.error')
+      // The server may have committed the account before the connection failed.
+      if (!err.response || err.response.status >= 500) await checkInstallStatus()
+    }
+  } finally {
+    loading.value = false
+  }
+}
 </script>
 
 <style scoped>
+.install-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.install-fields > .q-btn {
+  justify-self: start;
+}
 .summary-list {
   background: #ffffff08;
   border: 1px solid #ffffff14;

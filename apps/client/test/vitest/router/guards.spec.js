@@ -84,6 +84,27 @@ beforeEach(() => {
 })
 
 describe('router navigation guard', () => {
+  it.each(['/', '/install', '/favorites'])(
+    'checks a fresh server just once from %s',
+    async (path) => {
+      const router = buildRouter()
+      status.mockResolvedValue({ installed: false })
+      await router.push(path)
+      expect(router.currentRoute.value.path).toBe('/install')
+      expect(router.currentRoute.value.meta.installStatusFailed).toBe(false)
+      expect(status).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('keeps the retry screen open when the installation status is unavailable', async () => {
+    const router = buildRouter()
+    status.mockRejectedValueOnce(new Error('offline'))
+    await router.push('/install')
+    expect(router.currentRoute.value.path).toBe('/install')
+    expect(router.currentRoute.value.meta.installStatusFailed).toBe(true)
+    expect(status).toHaveBeenCalledTimes(1)
+  })
+
   it('rechecks after an outage and first setup, then caches success', async () => {
     const router = buildRouter()
     status.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ installed: false })

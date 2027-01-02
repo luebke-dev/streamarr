@@ -36,6 +36,7 @@ export async function verifyEmail(token) {
 
 export async function getInstallStatus() {
   const response = await api.get('/api/install/status')
+  if (typeof response.data?.installed !== 'boolean') throw new Error('Invalid installation status')
   return response.data
 }
 
@@ -45,6 +46,7 @@ function setupHeaders(key) {
 
 export async function setupInstall(payload, key) {
   const response = await api.post('/api/install/setup', payload, setupHeaders(key))
+  if (response.data?.success !== true) throw new Error('Invalid setup response')
   return response.data
 }
 

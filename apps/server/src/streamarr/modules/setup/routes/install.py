@@ -17,14 +17,16 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 
 from streamarr.api.dependencies import DatabaseSession
+from streamarr.api.private_input import PrivateInputRoute
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user_optional,
     via_link,
 )
-from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.auth.security.password import validate_password_strength
 from streamarr.modules.libraries.models.library import Library
-from streamarr.modules.settings.models.setting import WIZARD_COMPLETED
+from streamarr.modules.metadata.services.metadata import MetadataService
+from streamarr.modules.settings.models.setting import DEFAULT_LOCALE, WIZARD_COMPLETED
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.setup.services.installation import InstallationService
 from streamarr.modules.setup.services.setup_key import (
@@ -33,7 +35,7 @@ from streamarr.modules.setup.services.setup_key import (
 )
 from streamarr.modules.users.models.user import User
 
-router = APIRouter()
+router = APIRouter(route_class=PrivateInputRoute)
 
 logger = logging.getLogger(__name__)
 
@@ -61,28 +63,12 @@ class InstallWizardStatus(BaseModel):
     steps: list[InstallWizardStep]
 
 
-class InstallWizardConfiguration(BaseModel):
-    server_name: str | None = None
-    ui_culture: str | None = None
-    metadata_country_code: str | None = None
-    preferred_metadata_language: str | None = None
-
-
-class InstallWizardRemoteAccess(BaseModel):
-    enable_remote_access: bool
-
-
-class InstallWizardUser(BaseModel):
-    name: str | None = None
-    password: str | None = None
-
-
 class InitialSetupRequest(BaseModel):
     """Request model for initial system setup."""
 
     # Admin user details
     email: EmailStr
-    password: str = Field(..., min_length=8)
+    password: str = Field(repr=False)
     first_name: str = Field(..., min_length=1)
     last_name: str = Field(..., min_length=1)
 
@@ -90,19 +76,19 @@ class InitialSetupRequest(BaseModel):
 
     # Optional site configuration
     site_name: str | None = Field(default="Streamarr", max_length=100)
-    locale: str | None = Field(default="de-DE")
+    locale: str = DEFAULT_LOCALE
+
+    @field_validator("first_name", "last_name", "site_name", "locale")
+    @classmethod
+    def validate_text(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("This field must not be blank")
+        return value.strip() if value is not None else None
 
     @field_validator("password")
     @classmethod
     def validate_password(cls, v: str) -> str:
-        """Validate password complexity."""
-        import re
-
-        if not re.match(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)", v):
-            raise ValueError(
-                "Password must contain at least one lowercase letter, "
-                "one uppercase letter, and one digit"
-            )
+        validate_password_strength(v)
         return v
 
 
@@ -115,9 +101,9 @@ class InitialSetupResponse(BaseModel):
     site_name: str
 
 
-async def _count_users(db: DatabaseSession) -> int:
-    result = await db.execute(select(func.count()).select_from(User))
-    return result.scalar() or 0
+def _require_local_setup(request: Request) -> None:
+    if via_link(request):
+        raise HTTPException(403, "Use your local server address for setup")
 
 
 async def _require_install_wizard_access(
@@ -125,8 +111,7 @@ async def _require_install_wizard_access(
     request: Request,
     current_user: User | None = Depends(get_current_user_optional),
 ) -> User | None:
-    if via_link(request):
-        raise HTTPException(403, "Use your local server address for setup")
+    _require_local_setup(request)
     installation = InstallationService(db)
     if request.method != "GET":
         await installation.lock()
@@ -144,11 +129,6 @@ async def _require_install_wizard_access(
             status.HTTP_403_FORBIDDEN, "Installation wizard already completed"
         )
     return admin
-
-
-async def _get_first_user(db: DatabaseSession) -> User | None:
-    result = await db.execute(select(User).order_by(User.created_at.asc()))
-    return result.scalars().first()
 
 
 @router.get("/status", response_model=InstallationStatus)
@@ -176,19 +156,19 @@ async def get_installation_status(db: DatabaseSession):
 
 def _installation_checks(admin: bool, graphics: dict) -> dict:
     cache = Path(os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")).parent
-    storage = cache if cache.is_dir() else Path("/tmp")
+    free_bytes = shutil.disk_usage(cache if cache.is_dir() else Path("/tmp")).free
     details = {
         "database": True,  # The wizard has already queried PostgreSQL.
         "writable": all(
             os.access(p, os.W_OK | os.X_OK) for p in (cache, "/temp", "/backups")
         ),
-        "space_available": shutil.disk_usage(storage).free >= 1024**3,
+        "space_available": free_bytes >= 1024**3,
         "gpu": any(row["accessible"] for row in graphics["devices"]),
         "graphics": graphics,
     }
     if admin:
         details.update(
-            free_bytes=shutil.disk_usage(storage).free,
+            free_bytes=free_bytes,
             media_runner=graphics["video_ready"],
         )
     return details
@@ -200,34 +180,39 @@ async def get_install_wizard_status(
     current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Return setup checklist state for install/onboarding UIs."""
-    settings_service = SettingsService(db)
-    user_count = await _count_users(db)
-    library_count_result = await db.execute(
+    # The access check already proved there is no account before setup.
+    is_admin = current_user is not None
+    user_count = (
+        await db.scalar(select(func.count()).select_from(User)) if is_admin else 0
+    )
+    library_count = await db.scalar(
         select(func.count()).select_from(Library).where(Library.enabled)
     )
-    library_count = library_count_result.scalar() or 0
-
-    site_name = await settings_service.get("system.site_name", "Streamarr")
-    locale = await settings_service.get("system.locale", "de-DE")
-    app_url = await settings_service.get("system.app_url", "")
-    public_hostname = await settings_service.get("network.public_hostname")
-    metadata_keys = await settings_service.get_many(
+    config = await SettingsService(db).get_many(
         [
-            "plugin.tmdb.api_key",
-            "plugin.tvdb.api_key",
-            "plugin.igdb.client_id",
+            "system.site_name",
+            "system.locale",
+            "system.app_url",
+            "network.public_hostname",
         ]
     )
-    configured_metadata = sorted(
-        key.removeprefix("plugin.").split(".", 1)[0]
-        for key, value in metadata_keys.items()
-        if value
+    site_name, locale = config["system.site_name"], config["system.locale"]
+    app_url, public_hostname = (
+        config["system.app_url"],
+        config["network.public_hostname"],
     )
+    configured_metadata = []
+    if is_admin:
+        configured_metadata = [
+            provider["name"]
+            for provider in await MetadataService(db).list_providers()
+            if provider["enabled"] and provider["configured"]
+        ]
     steps = [
         InstallWizardStep(
             id="admin_user",
             label="Create administrator",
-            complete=user_count > 0,
+            complete=is_admin,
             details={"user_count": user_count},
         ),
         InstallWizardStep(
@@ -239,7 +224,8 @@ async def get_install_wizard_status(
         InstallWizardStep(
             id="libraries",
             label="Enable media libraries",
-            complete=library_count > 0,
+            complete=bool(library_count),
+            required=False,
             details={"library_count": library_count},
         ),
         InstallWizardStep(
@@ -261,7 +247,7 @@ async def get_install_wizard_status(
 
     checks = await asyncio.to_thread(
         _installation_checks,
-        bool(current_user and current_user.is_superuser),
+        is_admin,
         await setup_inventory(db),
     )
     steps.append(
@@ -278,7 +264,7 @@ async def get_install_wizard_status(
         None,
     )
     return InstallWizardStatus(
-        installed=user_count > 0,
+        installed=is_admin,
         completed=False,
         current_step=incomplete_required.id if incomplete_required else None,
         steps=steps,
@@ -298,6 +284,7 @@ async def initial_setup(
     **Security Note**: This endpoint is only available before the first user is created.
     After the initial setup, this endpoint will return a 403 Forbidden error.
     """
+    _require_local_setup(request)
     installation = InstallationService(db)
     await installation.lock()
     has_users, closed = await installation.state()
@@ -310,15 +297,6 @@ async def initial_setup(
 
     await require_setup_key(request.headers.get("X-Streamarr-Setup-Key"))
 
-    # Check if email is already taken (shouldn't happen, but be safe)
-    email_check = select(User).where(User.email == setup_data.email)
-    existing_user = await db.execute(email_check)
-    if existing_user.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email address is already in use",
-        )
-
     from streamarr.modules.setup.services.setup_graphics import assignments
 
     try:
@@ -326,7 +304,7 @@ async def initial_setup(
             await assignments(setup_data.graphics, db) if setup_data.graphics else {}
         )
     except ValueError as exc:
-        raise HTTPException(422, "Invalid graphics selection") from exc
+        raise HTTPException(422, detail={"code": "invalid_graphics"}) from exc
 
     try:
         await installation.perform_initial_setup(
@@ -352,105 +330,13 @@ async def initial_setup(
             site_name=setup_data.site_name or "Streamarr",
         )
 
-    except Exception as e:
+    except Exception as exc:
         await db.rollback()
-        logger.error("Initial setup failed: %s", e)
+        logger.error("Initial setup failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to complete initial setup",
-        )
-
-
-@router.get("/wizard/configuration", response_model=InstallWizardConfiguration)
-async def get_install_wizard_configuration(
-    db: DatabaseSession,
-    current_user: User | None = Depends(_require_install_wizard_access),
-):
-    """Return initial server configuration through the install wizard route."""
-    settings_service = SettingsService(db)
-    return InstallWizardConfiguration(
-        server_name=await settings_service.get("system.site_name", "Streamarr"),
-        ui_culture=await settings_service.get("system.locale", "de-DE"),
-        metadata_country_code=await settings_service.get("metadata.country_code", "DE"),
-        preferred_metadata_language=await settings_service.get(
-            "metadata.preferred_language", "de"
-        ),
-    )
-
-
-@router.post("/wizard/configuration", status_code=status.HTTP_204_NO_CONTENT)
-async def update_install_wizard_configuration(
-    db: DatabaseSession,
-    config: InstallWizardConfiguration,
-    current_user: User | None = Depends(_require_install_wizard_access),
-):
-    """Update initial server configuration through the install wizard route."""
-    settings_service = SettingsService(db)
-    await settings_service.set_many(
-        {
-            "system.site_name": config.server_name or "",
-            "system.locale": config.ui_culture or "",
-            "metadata.country_code": config.metadata_country_code or "",
-            "metadata.preferred_language": config.preferred_metadata_language or "",
-        }
-    )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.post("/wizard/remote-access", status_code=status.HTTP_204_NO_CONTENT)
-async def update_install_wizard_remote_access(
-    db: DatabaseSession,
-    config: InstallWizardRemoteAccess,
-    current_user: User | None = Depends(_require_install_wizard_access),
-):
-    """Update remote access through the install wizard route."""
-    await SettingsService(db).set(
-        "network.remote_access_enabled", config.enable_remote_access
-    )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.get("/wizard/user", response_model=InstallWizardUser)
-async def get_install_wizard_user(
-    db: DatabaseSession,
-    current_user: User | None = Depends(_require_install_wizard_access),
-):
-    """Return the first local user for install/onboarding UIs."""
-    user = await _get_first_user(db)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    return InstallWizardUser(name=user.preferred_username or user.first_name)
-
-
-@router.post("/wizard/user", status_code=status.HTTP_204_NO_CONTENT)
-async def update_install_wizard_user(
-    db: DatabaseSession,
-    user_data: InstallWizardUser,
-    current_user: User | None = Depends(_require_install_wizard_access),
-):
-    """Update the first local user's name and password."""
-    user = await _get_first_user(db)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if not user_data.password or not user_data.password.strip():
-        raise HTTPException(status_code=400, detail="Password must not be empty")
-
-    if user_data.name is not None:
-        name = user_data.name.strip()
-        if name:
-            user.first_name = name
-            user.preferred_username = name
-
-    from streamarr.modules.auth.security.password import validate_password_strength
-
-    try:
-        validate_password_strength(user_data.password)
-    except ValueError as exc:
-        raise HTTPException(400, "Password does not meet the password policy") from exc
-    user.hashed_password = await jwt_handler.hash_password_async(user_data.password)
-    db.add(user)
-    await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+        ) from exc
 
 
 @router.post("/wizard/complete", status_code=status.HTTP_204_NO_CONTENT)

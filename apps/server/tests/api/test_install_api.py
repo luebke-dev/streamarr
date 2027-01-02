@@ -2,12 +2,12 @@
 
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
+from redis.exceptions import RedisError
 
-from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.settings.models.setting import WIZARD_COMPLETED
 from streamarr.modules.settings.services.store import SettingsService
@@ -126,115 +126,42 @@ class TestInstallWizardStatus:
 
 
 class TestInstallWizardRoutes:
-    async def test_wizard_configuration_before_setup_with_key(
-        self, setup_headers, client: AsyncClient
-    ):
-        resp = await client.get("/api/install/wizard/configuration", headers=setup_headers)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["server_name"] == "Streamarr"
-        assert data["ui_culture"] == "de-DE"
-
-    async def test_wizard_configuration_updates_existing_settings(
-        self, setup_headers, client: AsyncClient, db_session
-    ):
-        payload = {
-            "server_name": "New Server",
-            "ui_culture": "en-US",
-            "metadata_country_code": "US",
-            "preferred_metadata_language": "en",
-        }
-
-        resp = await client.post("/api/install/wizard/configuration", headers=setup_headers, json=payload)
-
-        assert resp.status_code == 204
-        service = SettingsService(db_session)
-        assert await service.get("system.site_name") == "New Server"
-        assert await service.get("system.locale") == "en-US"
-        assert await service.get("metadata.country_code") == "US"
-        assert await service.get("metadata.preferred_language") == "en"
-
+    @pytest.mark.usefixtures("onboarding")
     async def test_wizard_routes_require_admin_after_setup(
-        self, client: AsyncClient, test_superuser: User, test_user: User, user_headers
+        self, client: AsyncClient, user_headers
     ):
-        unauthenticated = await client.get("/api/install/wizard/configuration")
-        forbidden = await client.get(
-            "/api/install/wizard/configuration", headers=user_headers
-        )
-
-        assert unauthenticated.status_code == 401
-        assert forbidden.status_code == 403
+        for method, suffix in (("GET", ""), ("POST", "/complete")):
+            url = "/api/install/wizard" + suffix
+            assert (await client.request(method, url)).status_code == 401
+            assert (
+                await client.request(method, url, headers=user_headers)
+            ).status_code == 403
 
     @pytest.mark.usefixtures("onboarding")
-    async def test_wizard_configuration_allows_admin_during_onboarding(
-        self, client: AsyncClient, test_superuser: User, admin_headers
+    async def test_wizard_uses_provider_requirements(
+        self, client, admin_headers, db_session
     ):
-        resp = await client.get(
-            "/api/install/wizard/configuration", headers=admin_headers
+        await SettingsService(db_session).set_many(
+            {
+                "plugin.igdb.client_id": "incomplete",
+                "plugin.tmdb.api_key": "test-key-not-for-display",
+                "plugin.musicbrainz.disabled": True,
+            }
         )
-
-        assert resp.status_code == 200
-        assert resp.json()["server_name"] == "Streamarr"
-
-        remote = await client.get(
-            "/api/install/wizard/configuration",
-            headers={**admin_headers, "X-Streamarr-Remote": "1"},
-        )
-        assert remote.status_code == 403
-
-    @pytest.mark.usefixtures("onboarding")
-    async def test_wizard_remote_access_updates_existing_network_setting(
-        self, client: AsyncClient, test_superuser: User, admin_headers, db_session
-    ):
-        resp = await client.post(
-            "/api/install/wizard/remote-access",
-            json={"enable_remote_access": False},
-            headers=admin_headers,
-        )
-
-        assert resp.status_code == 204
-        assert await SettingsService(db_session).get("network.remote_access_enabled") is False
-
-    @pytest.mark.usefixtures("onboarding")
-    async def test_wizard_user_reads_first_user(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        resp = await client.get("/api/install/wizard/user", headers=admin_headers)
-
-        assert resp.status_code == 200
-        assert resp.json()["name"] == test_superuser.first_name
-        assert resp.json()["password"] is None
-
-    @pytest.mark.usefixtures("onboarding")
-    async def test_wizard_user_update_changes_first_user(
-        self, client: AsyncClient, test_superuser: User, admin_headers, db_session
-    ):
-        resp = await client.post(
-            "/api/install/wizard/user",
-            json={"name": "Captain", "password": "NewPassword123!"},
-            headers=admin_headers,
-        )
-
-        assert resp.status_code == 204
-        await db_session.refresh(test_superuser)
-        assert test_superuser.first_name == "Captain"
-        assert test_superuser.preferred_username == "Captain"
-        assert jwt_handler.verify_password(
-            "NewPassword123!", test_superuser.hashed_password
-        )
-
-    @pytest.mark.usefixtures("onboarding")
-    async def test_wizard_user_update_requires_password(
-        self, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        resp = await client.post(
-            "/api/install/wizard/user",
-            json={"name": "Captain", "password": ""},
-            headers=admin_headers,
-        )
-
-        assert resp.status_code == 400
+        result = await client.get("/api/install/wizard", headers=admin_headers)
+        assert result.status_code == 200
+        assert "test-key-not-for-display" not in result.text
+        steps = {step["id"]: step for step in result.json()["steps"]}
+        assert not steps["libraries"]["required"]
+        assert result.json()["current_step"] is None
+        providers = steps["metadata"]["details"]["configured_providers"]
+        assert "TMDB" in providers
+        assert "IGDB" not in providers
+        assert "MusicBrainz" not in providers
+        await SettingsService(db_session).set("plugin.igdb.client_secret", "complete")
+        result = await client.get("/api/install/wizard", headers=admin_headers)
+        metadata = next(s for s in result.json()["steps"] if s["id"] == "metadata")
+        assert "IGDB" in metadata["details"]["configured_providers"]
 
     @pytest.mark.usefixtures("onboarding")
     async def test_wizard_complete_marks_wizard_completed(
@@ -243,9 +170,7 @@ class TestInstallWizardRoutes:
         resp = await client.post("/api/install/wizard/complete", headers=admin_headers)
 
         assert resp.status_code == 204
-        assert await SettingsService(db_session).get(
-            "system.install_wizard_completed"
-        ) is True
+        assert await SettingsService(db_session).get(WIZARD_COMPLETED) is True
 
 
 # ---------------------------------------------------------------------------
@@ -271,11 +196,16 @@ class TestInitialSetup:
         assert data["site_name"] == "My Media Server"
 
     async def test_graphics_choices(self, setup_headers, client, db_session):
-
         payload = dict(self._VALID_PAYLOAD, graphics={"gaming": "/dev/dri/renderD128"})
-        assert (await client.post("/api/install/setup", headers=setup_headers, json=payload)).status_code == 422
+        rejected = await client.post(
+            "/api/install/setup", headers=setup_headers, json=payload
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == {"code": "invalid_graphics"}
         payload["graphics"] = {"gaming": "cpu", "video": "cpu", "ai": "cpu"}
-        assert (await client.post("/api/install/setup", headers=setup_headers, json=payload)).status_code == 200
+        assert (
+            await client.post("/api/install/setup", headers=setup_headers, json=payload)
+        ).status_code == 200
         service = SettingsService(db_session)
         from streamarr.modules.computing.services import runners
 
@@ -346,50 +276,104 @@ class TestInitialSetup:
         resp = await client.post("/api/install/setup", json=payload)
         assert resp.status_code == 422
 
-    async def test_setup_email_already_in_use(self, setup_headers, client: AsyncClient):
-        """Returns 400 when the email is already taken (mocked duplicate check)."""
-        from streamarr.core.database import get_db_session
-        from streamarr.runtime.api import app
+    async def test_configured_password_policy_and_private_errors(
+        self, client, setup_headers, monkeypatch
+    ):
+        from streamarr.core.config import settings
 
-        mock_db = AsyncMock()
-        mock_db.get_bind = MagicMock()
+        monkeypatch.setattr(settings.oidc, "min_password_length", 16)
+        payload = {**self._VALID_PAYLOAD, "password": "ShortSecret1"}
+        for invalid in [payload, {"password": payload["password"]}]:
+            response = await client.post(
+                "/api/install/setup", headers=setup_headers, json=invalid
+            )
+            assert response.status_code == 422
+            assert payload["password"] not in response.text
+        assert not (await client.get("/api/install/status")).json()["installed"]
+        monkeypatch.setattr(settings.oidc, "require_password_complexity", False)
+        payload["password"] = "a rather long passphrase"
+        response = await client.post(
+            "/api/install/setup", headers=setup_headers, json=payload
+        )
+        assert response.status_code == 200
 
-        mock_db.scalar.return_value = None
-        marker_result = MagicMock()
-        marker_result.all.return_value = []
+    @pytest.mark.parametrize(
+        "field", ["first_name", "last_name", "site_name", "locale"]
+    )
+    async def test_blank_setup_fields(self, client, setup_headers, field):
+        payload = {**self._VALID_PAYLOAD, field: "   "}
+        result = await client.post(
+            "/api/install/setup", headers=setup_headers, json=payload
+        )
+        assert result.status_code == 422
+        assert payload["password"] not in result.text
 
-        # Simulate the duplicate email check seeing a concurrently created account.
-        email_result = MagicMock()
-        email_result.scalar_one_or_none.return_value = MagicMock()
+    async def test_bootstrap_stays_local_with_valid_key(self, client, setup_headers):
+        remote = {**setup_headers, "X-Streamarr-Remote": "1"}
+        assert (
+            await client.get("/api/install/wizard", headers=remote)
+        ).status_code == 403
+        result = await client.post(
+            "/api/install/setup", headers=remote, json=self._VALID_PAYLOAD
+        )
+        assert result.status_code == 403
+        assert (
+            await client.get("/api/install/wizard", headers=setup_headers)
+        ).status_code == 200
 
-        mock_db.execute = AsyncMock(side_effect=[marker_result, email_result])
-
-        async def _mock_db():
-            yield mock_db
-
-        original = app.dependency_overrides.get(get_db_session)
-        app.dependency_overrides[get_db_session] = _mock_db
-        try:
-            resp = await client.post("/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD)
-            assert resp.status_code == 400
-        finally:
-            if original is not None:
-                app.dependency_overrides[get_db_session] = original
-            else:
-                app.dependency_overrides.pop(get_db_session, None)
-
-    async def test_setup_db_exception_returns_500(self, setup_headers, client: AsyncClient):
-        """Returns 500 when an unexpected exception occurs during DB operations."""
-        from streamarr.modules.setup.routes.install import jwt_handler
-
+    async def test_setup_rolls_back_the_admin_if_saving_settings_fails(
+        self, setup_headers, client
+    ):
+        # The account has already been flushed at this point. A retry must
+        # work with the same setup key after the transaction rolls back.
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(
-                jwt_handler,
-                "get_password_hash",
-                lambda v: (_ for _ in ()).throw(Exception("DB failure")),
+                SettingsService,
+                "set_many",
+                AsyncMock(side_effect=RuntimeError("DB failure")),
             )
-            resp = await client.post("/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD)
+            resp = await client.post(
+                "/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD
+            )
         assert resp.status_code == 500
+        assert self._VALID_PAYLOAD["password"] not in resp.text
+        status = (await client.get("/api/install/status")).json()
+        assert not status["installed"] and not status["has_users"]
+        retry = await client.post(
+            "/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD
+        )
+        assert retry.status_code == 200
+
+    async def test_unavailable_key_verification_does_not_consume_key(
+        self, client, setup_headers
+    ):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(
+                "streamarr.modules.setup.services.setup_key.get_redis",
+                AsyncMock(side_effect=RedisError("offline")),
+            )
+            result = await client.post(
+                "/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD
+            )
+        assert result.status_code == 503
+        assert not (await client.get("/api/install/status")).json()["installed"]
+        assert (
+            await client.get("/api/install/wizard", headers=setup_headers)
+        ).status_code == 200
+
+    async def test_lost_key_cleanup_after_commit_cannot_reopen_setup(
+        self, client, setup_headers, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "streamarr.modules.setup.routes.install.revoke_setup_key",
+            AsyncMock(side_effect=RedisError("offline")),
+        )
+        for expected in [200, 403]:
+            result = await client.post(
+                "/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD
+            )
+            assert result.status_code == expected
+
 
 async def test_setup_key_is_required_rotatable_and_revoked(client, setup_headers):
     from fastapi import HTTPException
@@ -428,15 +412,8 @@ async def test_first_admin_onboarding_closes_all_wizard_endpoints(client, db_ses
     headers = auth_headers(user)
     assert (await client.get(url, headers=headers)).status_code == 200
     assert (await client.post(f"{url}/complete", headers=headers)).status_code == 204
-    for path in ("", "/user", "/configuration"):
-        assert (await client.get(url + path, headers=headers)).status_code == 403
-    for path, body in (
-        ("/complete", {}),
-        ("/configuration", {"server_name": "Changed"}),
-        ("/user", {"name": "Changed", "password": "OtherPassword1!"}),
-        ("/remote-access", {"enable_remote_access": True}),
-    ):
-        assert (await client.post(url + path, headers=headers, json=body)).status_code == 403
+    assert (await client.get(url, headers=headers)).status_code == 403
+    assert (await client.post(f"{url}/complete", headers=headers)).status_code == 403
     assert (await client.get("/api/settings/system", headers=headers)).status_code == 200
 
     # A local setup key cannot bootstrap the same installation after account removal.

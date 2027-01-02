@@ -55,10 +55,10 @@ export default defineRouter(function (/* { store, ssrContext } */) {
     try {
       const data = await getInstallStatus()
       installed = data?.installed === true
-      return data?.installed !== false
+      return data.installed
     } catch (error) {
       logger.error('Install status check failed:', error?.response?.status)
-      return true
+      return null
     }
   }
 
@@ -105,18 +105,17 @@ export default defineRouter(function (/* { store, ssrContext } */) {
         return next({ path: authStore.isSuperuser ? '/admin/settings' : '/', replace: true })
       }
       if (!authStore.isLoggedIn) {
-        const installed = await ensureInstalled()
-        if (!installed) {
-          if (to.path === '/install') {
-            next()
-            return
-          }
-          next('/install')
-          return
-        }
+        // Carry the result across this redirect only. Another tab may finish
+        // the installation before the next navigation.
+        const installed = to.redirectedFrom?.meta.installed ?? (await ensureInstalled())
         if (to.path === '/install') {
-          next('/auth/login')
-          return
+          if (installed) return next('/auth/login')
+          to.meta.installStatusFailed = installed === null
+          return next()
+        }
+        if (installed === false) {
+          to.meta.installed = false
+          return next('/install')
         }
       }
 

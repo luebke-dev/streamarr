@@ -1,10 +1,14 @@
 export default {
   setupGuide: {
+    site: 'Systemkonfiguration',
+    account: 'Administrator-Konto',
+    confirm: 'Konto prüfen',
     progress: 'Schritt {current} von {total}',
     overview: 'Alle Schritte',
     statusFailed:
       'Der Installationsstatus ist nicht verfügbar. Prüfe, ob der Server läuft, und versuche es erneut.',
     recheck: 'Erneut prüfen',
+    playbackFailed: 'Die Wiedergabeeinstellungen konnten nicht bestätigt werden. Lade sie erneut.',
     loadTypesFailed:
       'Bibliothekstypen oder Plugins konnten nicht geladen werden. Lade die Seite erneut.',
     folderHint:
@@ -124,7 +128,9 @@ export default {
       'Link ist optional. Mit „Weiter“ kannst du die Einrichtung ohne Verbindung abschließen. Streamarr bleibt kostenlos selbst hostbar.',
     linkGaming: 'Spiele unterwegs',
     networkText:
-      'Diese Adresse dient für Einladungen und Anmeldungen. Für den Zugriff von unterwegs kannst du im nächsten Schritt Streamarr Link einrichten oder einen eigenen HTTPS-Reverse-Proxy nutzen. Hier werden keine Ports geöffnet.',
+      'Gib die Adresse für Einladungen und Anmeldungen ein oder lass das Feld leer. Beim Schrittwechsel wird die Adresse gespeichert. Für den Fernzugriff kannst du im nächsten Schritt Streamarr Link einrichten.',
+    addressFailed: 'Die Serveradresse konnte nicht gespeichert werden. Versuche es erneut.',
+    languageFailed: 'Die Sprache konnte nicht geladen werden. Die bisherige Sprache bleibt aktiv.',
     invalidUrl: 'Gib eine vollständige HTTP- oder HTTPS-Adresse ohne Pfad an.',
     saved: 'Serveradresse gespeichert',
     finish: 'Übersicht',
@@ -139,43 +145,21 @@ export default {
     setupKey: 'Einrichtungsschlüssel',
     setupKeyHint:
       'Führe diesen Befehl im Compose-Verzeichnis auf dem Server aus. Der Schlüssel gilt 30 Minuten. Ein neuer Schlüssel ersetzt den bisherigen.',
+    reviewGraphics: 'Die Geräteauswahl ist ungültig. Prüfe die verfügbaren Geräte erneut.',
+    reviewAccount: 'Prüfe deine Kontodaten und versuche es erneut.',
     invalidKey: 'Der Schlüssel ist ungültig oder abgelaufen. Erzeuge bei Bedarf einen neuen.',
-    title: 'Willkommen bei Streamarr',
-    subtitle: 'Richte dein Mediensystem in wenigen Schritten ein',
     checkingStatus: 'Installationsstatus wird überprüft...',
     alreadyInstalled: 'System bereits installiert',
     alreadyInstalledHint: 'Das System wurde bereits eingerichtet. Du kannst dich jetzt anmelden.',
     goToLogin: 'Zur Anmeldung',
 
-    // Step 1: Admin Account
-    step1Title: 'Administrator-Konto',
-    step1Caption: 'Erstelle das erste Benutzerkonto',
-    firstName: 'Vorname',
-    lastName: 'Nachname',
-    email: 'E-Mail-Adresse',
     password: 'Passwort',
-    confirmPassword: 'Passwort bestätigen',
-    firstNameRequired: 'Vorname ist erforderlich',
-    lastNameRequired: 'Nachname ist erforderlich',
-    emailRequired: 'E-Mail ist erforderlich',
-    emailInvalid: 'Bitte gib eine gültige E-Mail-Adresse ein',
-    passwordRequired: 'Passwort ist erforderlich',
-    passwordMinLength: 'Passwort muss mindestens 8 Zeichen haben',
-    passwordComplexity: 'Passwort muss Groß-, Kleinbuchstaben und eine Zahl enthalten',
-    confirmPasswordRequired: 'Passwortbestätigung ist erforderlich',
-    passwordsMustMatch: 'Passwörter stimmen nicht überein',
 
-    // Step 2: Site Configuration
-    step2Title: 'Systemkonfiguration',
-    step2Caption: 'Passe dein System an',
     siteName: 'Seitenname',
     siteNameHint: 'Der Name deiner Mediensammlung',
     language: 'Sprache',
     languageHint: 'Standardsprache für das System',
 
-    // Step 3: Confirmation
-    step3Title: 'Konto prüfen',
-    step3Caption: 'Überprüfe deine Einstellungen',
     confirmationInfo:
       'Prüfe deine Angaben. Streamarr meldet dich anschließend an und öffnet die Bibliothekseinrichtung.',
     adminAccount: 'Administrator',
@@ -184,11 +168,8 @@ export default {
     continue: 'Weiter',
     back: 'Zurück',
     completeSetup: 'Konto erstellen und weiter',
-    fillAllFields: 'Bitte fülle alle Pflichtfelder aus',
 
     // Results
-    success: 'Installation erfolgreich!',
-    successMessage: 'Das System wurde eingerichtet. Du kannst dich jetzt anmelden.',
     error: 'Installation fehlgeschlagen',
   },
 }

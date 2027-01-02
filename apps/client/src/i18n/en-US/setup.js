@@ -1,10 +1,15 @@
 export default {
   setupGuide: {
+    site: 'System Configuration',
+    account: 'Administrator Account',
+    confirm: 'Review account',
     progress: 'Step {current} of {total}',
     overview: 'All steps',
     statusFailed:
       'Streamarr could not check the installation. Check that the server is running and try again.',
     recheck: 'Check again',
+    playbackFailed:
+      'Could not confirm the playback settings. Reload them to check the current value.',
     loadTypesFailed: 'Could not load library types or plugins. Reload this page to try again.',
     folderHint:
       'With default Docker Compose settings, copy a movie to data/library/movies on the host. Choose Movies and check that the server path is /library/movies.',
@@ -118,7 +123,9 @@ export default {
       'Link is optional. Choose Continue to finish setup without connecting. Self-hosting Streamarr stays free.',
     linkGaming: 'Play away from home',
     networkText:
-      'This address is used for invitations and sign-in. For remote access, set up Streamarr Link in the next step or use your own HTTPS reverse proxy. This setting opens no ports.',
+      'Enter the address for invitations and sign-in or leave it blank. Your changes are saved when you switch steps. You can set up Streamarr Link for remote access in the next step.',
+    addressFailed: 'Could not save the server address. Try again.',
+    languageFailed: 'Could not load this language. Your previous language is still active.',
     invalidUrl: 'Enter an HTTP or HTTPS address without a path.',
     saved: 'Server address saved',
     finish: 'Review',
@@ -133,43 +140,21 @@ export default {
     setupKey: 'Setup key',
     setupKeyHint:
       'Run this command in the Compose directory on your server. The key expires after 30 minutes. Creating another key replaces it.',
+    reviewGraphics: 'The device selection is invalid. Check the available devices again.',
+    reviewAccount: 'Check your account details and try again.',
     invalidKey: 'Invalid or expired key. Generate a new one if needed.',
-    title: 'Welcome to Streamarr',
-    subtitle: 'Set up your media system in a few steps',
     checkingStatus: 'Checking installation status...',
     alreadyInstalled: 'System already installed',
     alreadyInstalledHint: 'The system has already been set up. You can now log in.',
     goToLogin: 'Go to Login',
 
-    // Step 1: Admin Account
-    step1Title: 'Administrator Account',
-    step1Caption: 'Create the first user account',
-    firstName: 'First Name',
-    lastName: 'Last Name',
-    email: 'Email Address',
     password: 'Password',
-    confirmPassword: 'Confirm Password',
-    firstNameRequired: 'First name is required',
-    lastNameRequired: 'Last name is required',
-    emailRequired: 'Email is required',
-    emailInvalid: 'Please enter a valid email address',
-    passwordRequired: 'Password is required',
-    passwordMinLength: 'Password must be at least 8 characters',
-    passwordComplexity: 'Password must contain uppercase, lowercase letters and a number',
-    confirmPasswordRequired: 'Password confirmation is required',
-    passwordsMustMatch: 'Passwords do not match',
 
-    // Step 2: Site Configuration
-    step2Title: 'System Configuration',
-    step2Caption: 'Customize your system',
     siteName: 'Site Name',
     siteNameHint: 'The name of your media collection',
     language: 'Language',
     languageHint: 'Default language for the system',
 
-    // Step 3: Confirmation
-    step3Title: 'Review account',
-    step3Caption: 'Review your settings',
     confirmationInfo:
       'Review your settings. Streamarr will sign you in and open the library setup.',
     adminAccount: 'Administrator',
@@ -178,11 +163,8 @@ export default {
     continue: 'Continue',
     back: 'Back',
     completeSetup: 'Create account and continue',
-    fillAllFields: 'Please fill in all required fields',
 
     // Results
-    success: 'Installation successful!',
-    successMessage: 'The system has been set up. You can now log in.',
     error: 'Installation failed',
   },
 }

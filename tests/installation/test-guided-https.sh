@@ -75,7 +75,7 @@ link_request() {
 for path in /admin /api/cloud /api/backups/settings /api/settings/dashboard; do
     [[ $(link_request "$path") == '1 200' ]] || exit 1
 done
-for path in /api/install/setup /api/install/wizard/configuration /api/cloud/certificate; do
+for path in /api/install/setup /api/install/wizard /api/install/wizard/complete /api/cloud/certificate; do
     [[ $(link_request "$path") == *' 403' ]] || exit 1
 done
 echo 'Both TLS configurations validated, Caddy to nginx and loopback verified'

@@ -8,18 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.auth.security.password import validate_password_strength
 from streamarr.modules.settings.models.setting import (
+    DEFAULT_LOCALE,
     INSTALLATION_KEYS,
     WIZARD_COMPLETED,
     Setting,
 )
-from streamarr.modules.settings.services.store import DEFAULT_LOCALE, SettingsService
+from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
 
 
 class InstallationService:
-    """Service for performing initial system setup."""
+    """Serialize setup and keep the first account and its settings atomic."""
 
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -77,8 +78,6 @@ class InstallationService:
         Raises:
             Exception: If setup fails (caller should handle rollback)
         """
-        logger.info("Starting initial setup for admin email=%s locale=%s", email, locale)
-
         # Defense-in-depth: enforce password policy at the service layer so
         # direct callers (scripts, admin tooling) can't bypass the API schema.
         validate_password_strength(password)
@@ -99,7 +98,6 @@ class InstallationService:
 
         self.db.add(admin_user)
         await self.db.flush()
-        logger.info("Created admin user email=%s id=%s", email, admin_user.guid)
 
         # set_many commits the initial account and all its settings atomically.
         await SettingsService(self.db).set_many(
@@ -113,6 +111,6 @@ class InstallationService:
             }
         )
 
-        logger.info("Initial setup completed. Admin user created: %s", email)
+        logger.info("Initial setup completed for administrator %s", admin_user.guid)
 
         return admin_user

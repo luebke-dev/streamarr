@@ -7,14 +7,12 @@
     <q-spinner v-else size="32px" />
   </q-page>
   <SetupFrame v-else admin :step="step">
-    <q-banner v-if="error" class="bg-negative text-white rounded-borders"
+    <q-banner
+      v-if="error && step === 'finish'"
+      role="alert"
+      class="bg-negative text-white rounded-borders"
       >{{ error }}
-      <q-btn
-        flat
-        icon="mdi-refresh"
-        :aria-label="t('setupGuide.retry')"
-        @click="step === 'finish' ? finish() : load()"
-      />
+      <q-btn flat icon="mdi-refresh" :aria-label="t('setupGuide.retry')" @click="finish" />
     </q-banner>
     <div>
       <p class="text-grey-5">{{ t('setupGuide.' + step + 'Text') }}</p>
@@ -53,7 +51,7 @@
             :persistent="savingLibrary"
             aria-labelledby="library-title"
           >
-            <q-card v-if="draft" dark class="library-editor q-pa-lg">
+            <q-card v-if="draft" dark class="library-editor form-on-dark q-pa-lg">
               <q-form @submit="saveLibrary">
                 <h3 id="library-title" class="text-h6 q-ma-none">
                   {{ t(draft.row.type.toLowerCase()) }}
@@ -71,6 +69,7 @@
                   v-model.trim="draft.path"
                   :label="t('adminLibrary.libraryPath')"
                   :hint="t('adminLibrary.libraryPathHint')"
+                  hide-bottom-space
                   lazy-rules
                   :rules="[validLibraryPath]"
                 >
@@ -139,14 +138,21 @@
       </template>
       <template v-if="step === 'playback'">
         <div class="q-mb-lg">
+          <q-banner v-if="playbackFailed" role="alert" class="bg-negative text-white">
+            {{ t('setupGuide.playbackFailed') }}
+            <template #action>
+              <q-btn flat no-caps :label="t('setupGuide.retry')" @click="loadPlayback" />
+            </template>
+          </q-banner>
           <q-toggle
             dark
-            v-if="transcoding !== null"
+            v-else-if="transcoding !== null"
             :model-value="transcoding"
             :disable="busy || (!transcoding && !checks.graphics?.video_ready)"
             :label="t('transcoding.enable')"
             @update:model-value="toggleTranscoding"
           />
+          <q-spinner v-else size="24px" />
           <p v-if="!checks.graphics?.video_ready" class="text-grey-5">
             {{ t('setupGuide.media_runnerHint') }}
           </p>
@@ -174,22 +180,35 @@
       <LinkSettings v-if="step === 'link'" in-setup />
       <template v-if="step === 'network'">
         <q-input
+          ref="addressField"
+          class="q-mb-md"
           dark
           outlined
+          hide-bottom-space
           v-model.trim="url"
           label="URL"
           placeholder="https://streamarr.example.org"
-          :error="!!url && !validUrl"
-          :error-message="t('setupGuide.invalidUrl')"
+          :readonly="busy"
+          :error="invalidUrl || saveFailed"
+          :error-message="t(invalidUrl ? 'setupGuide.invalidUrl' : 'setupGuide.addressFailed')"
+          @update:model-value="saveFailed = false"
         />
         <q-btn
           outline
           no-caps
           icon="mdi-content-save"
-          :disable="!validUrl || url === savedUrl"
+          :disable="invalidUrl || validUrl === savedUrl"
           :loading="busy"
           :label="t('common.save')"
-          @click="save"
+          @click="saveAddress(true)"
+        />
+        <q-btn
+          v-if="url !== savedUrl"
+          flat
+          no-caps
+          :disable="busy"
+          :label="t('common.cancel')"
+          @click="resetAddress"
         />
       </template>
       <q-separator class="q-my-lg" />
@@ -199,6 +218,7 @@
           no-caps
           :label="t('installPage.back')"
           v-if="index"
+          :disable="busy"
           :to="'/admin/setup?step=' + steps[index - 1]"
         />
         <q-space />
@@ -209,6 +229,7 @@
           color="primary"
           icon-right="mdi-chevron-right"
           :label="t('installPage.continue')"
+          :disable="busy || (step === 'network' && invalidUrl)"
           :to="'/admin/setup?step=' + steps[index + 1]"
         />
         <q-btn
@@ -234,20 +255,21 @@ import {
   getTranscodingSettings,
   saveTranscodingSettings,
 } from 'src/features/admin/libraries/libraryAdminService'
-import { ref, computed, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, onMounted, watch } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { getInstallWizard, completeInstallWizard } from 'src/features/auth/authService'
 import LinkSettings from 'src/features/admin/link/LinkSettings.vue'
 import SetupAcquisition from 'src/features/setup/SetupAcquisition.vue'
-import { getSystemSettings, saveSystemSettings } from 'src/features/admin/system/systemAdminService'
+import { useSettingsStore } from 'src/features/settings/settings'
 import { useLibraryScan } from 'src/features/library/useLibraryScan'
 import { isLibraryPath } from 'src/features/library/libraryPath'
-import { publicOrigin } from 'src/shared/utils/publicOrigin'
+import { publicOrigin } from 'src/shared/utils/serverAddress'
 
 const { t } = useI18n()
 const { startScan, scanFailed } = useLibraryScan()
+const settings = useSettingsStore()
 const route = useRoute(),
   router = useRouter(),
   q = useQuasar()
@@ -288,7 +310,7 @@ async function saveLibrary() {
     row.enabled = saved.enable_library
     row.path = saved.library_path
     if (!libraries.value.length) scan.value = false
-    else if (previouslyEmpty && !wizard.value.completed) scan.value = true
+    else if (previouslyEmpty) scan.value = true
     editorOpen.value = false
   } catch {
     libraryError.value = t('setupGuide.failed')
@@ -300,14 +322,40 @@ const info = (key) => wizard.value?.steps.find((s) => s.id === key)
 const checks = computed(() => info('system')?.details || {})
 const providers = computed(() => info('metadata')?.details.configured_providers?.join(', '))
 const validUrl = computed(() => publicOrigin(url.value))
+const invalidUrl = computed(() => !!url.value && !validUrl.value)
+const addressField = ref(null)
+const saveFailed = ref(false)
 const transcoding = ref(null)
+const playbackFailed = ref(false)
+const loadingPlayback = ref(false)
+
+async function loadPlayback() {
+  if (loadingPlayback.value) return
+  loadingPlayback.value = true
+  playbackFailed.value = false
+  try {
+    transcoding.value = (await getTranscodingSettings()).enabled
+  } catch {
+    playbackFailed.value = true
+  } finally {
+    loadingPlayback.value = false
+  }
+}
+watch(
+  () => wizard.value && step.value === 'playback',
+  (active) => {
+    if (active && transcoding.value === null) loadPlayback()
+  },
+)
 async function toggleTranscoding(enabled) {
+  if (busy.value || transcoding.value === null) return
   busy.value = true
-  error.value = ''
   try {
     transcoding.value = (await saveTranscodingSettings({ enabled })).enabled
   } catch {
-    error.value = t('setupGuide.failed')
+    // The change might have succeeded even if its response was lost.
+    transcoding.value = null
+    playbackFailed.value = true
   } finally {
     busy.value = false
   }
@@ -317,37 +365,46 @@ async function load() {
   try {
     const status = await getInstallWizard()
     if (status.completed) return router.replace('/admin/settings')
-    const [rows, settings, playback] = await Promise.all([
-      listLibraries({ include_disabled: true }),
-      getSystemSettings(),
-      getTranscodingSettings().catch(() => null),
-    ])
-    transcoding.value = playback?.enabled ?? null
-    choices.value = rows
-    savedUrl.value = settings.app_url || ''
-    url.value =
-      savedUrl.value || (['http:', 'https:'].includes(location.protocol) ? location.origin : '')
-    scan.value = !!libraries.value.length
+    choices.value = await listLibraries({ include_disabled: true })
     wizard.value = status
+    savedUrl.value = url.value = info('network')?.details.app_url || ''
+    scan.value = !!libraries.value.length
   } catch (reason) {
     if (reason.response?.status === 403) return router.replace('/admin/settings')
     error.value = t('setupGuide.failed')
   }
 }
-async function save() {
-  if (!validUrl.value) return
+function resetAddress() {
+  url.value = savedUrl.value
+  saveFailed.value = false
+}
+async function saveAddress(notify = false) {
+  if (busy.value) return false
+  if (invalidUrl.value) {
+    addressField.value?.focus()
+    return false
+  }
+  if (validUrl.value === savedUrl.value) return true
   busy.value = true
-  error.value = ''
+  saveFailed.value = false
   try {
-    const result = await saveSystemSettings({ app_url: validUrl.value })
-    savedUrl.value = url.value = result.app_url
-    q.notify({ type: 'positive', message: t('setupGuide.saved') })
+    await settings.updateSystemSettings({ app_url: validUrl.value })
+    savedUrl.value = url.value = settings.publicUrl
   } catch {
-    error.value = t('setupGuide.failed')
+    saveFailed.value = true
+    addressField.value?.focus()
+    return false
   } finally {
     busy.value = false
   }
+  if (notify) q.notify({ type: 'positive', message: t('setupGuide.saved') })
+  return true
 }
+// Step links, forward/back and browser history all use the same route.
+onBeforeRouteUpdate(() => {
+  if (busy.value || savingLibrary.value) return false
+  if (step.value === 'network') return saveAddress()
+})
 async function finish() {
   if (busy.value || !wizard.value) return
   busy.value = true

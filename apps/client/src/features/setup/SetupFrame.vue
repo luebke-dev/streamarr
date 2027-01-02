@@ -27,9 +27,10 @@
                 <router-link
                   v-if="admin && adminSteps.includes(key)"
                   :to="{ path: '/admin/setup', query: { step: key } }"
+                  aria-current-value="false"
+                  @click="collapseMenu"
                 >
-                  <span>{{ i + 1 }}</span
-                  >{{ title(key) }}
+                  <span>{{ i + 1 }}</span>{{ title(key) }}
                 </router-link>
                 <div v-else :class="{ muted: i + 1 !== position }">
                   <span
@@ -42,7 +43,7 @@
             </ol>
           </details>
         </nav>
-        <section class="setup-panel">
+        <section class="setup-panel form-on-dark">
           <h2 tabindex="-1" ref="heading" class="text-h5 q-mt-none q-mb-md">{{ title(step) }}</h2>
           <slot />
         </section>
@@ -60,18 +61,16 @@ const props = defineProps({ step: { type: String, required: true }, admin: Boole
 const { t } = useI18n()
 const q = useQuasar()
 const position = computed(() => setupSteps.indexOf(props.step) + 1)
-const labels = {
-  site: 'installPage.step2Title',
-  account: 'installPage.step1Title',
-  confirm: 'installPage.step3Title',
-}
-const title = (key) => t(labels[key] || 'setupGuide.' + key)
+const title = (key) => t('setupGuide.' + key)
 const heading = ref(null),
   menu = ref(null)
+function collapseMenu() {
+  if (q.screen.lt.sm) menu.value.open = false
+}
 watch(
   position,
   () => {
-    if (q.screen.lt.sm) menu.value.open = false
+    collapseMenu()
     heading.value.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   },

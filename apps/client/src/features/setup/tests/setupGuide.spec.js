@@ -18,7 +18,7 @@ const svc = vi.hoisted(() =>
       'setupInstall',
       'localLogin',
       'listLibraries',
-      'getSystemSettings',
+      'updateSystemSettings',
       'getTranscodingSettings',
       'saveLibraryConfig',
       'saveTranscodingSettings',
@@ -32,8 +32,14 @@ const svc = vi.hoisted(() =>
     ].map((name) => [name, vi.fn()]),
   ),
 )
-const route = reactive({ query: {} })
-vi.mock('vue-router', () => ({ useRouter: () => svc, useRoute: () => route }))
+const route = reactive({ query: {}, meta: {} })
+vi.mock('vue-router', () => ({
+  useRouter: () => svc,
+  useRoute: () => route,
+  onBeforeRouteUpdate: (guard) => {
+    svc.stepGuard = guard
+  },
+}))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: ref('en-US') }) }))
 vi.mock('src/shared/session/auth', () => ({ useAuthStore: () => svc }))
 vi.mock('src/features/settings/settings', () => ({ useSettingsStore: () => svc }))
@@ -64,6 +70,8 @@ async function render(component, props = {}) {
 beforeEach(() => {
   vi.resetAllMocks()
   route.query = {}
+  route.meta = {}
+  svc.publicUrl = ''
   svc.isSuperuser = true
   svc.availableLibrariesLoaded = true
   svc.availableLibraries = [
@@ -73,7 +81,9 @@ beforeEach(() => {
   svc.getInstallStatus.mockResolvedValue({ installed: false })
   svc.getInstallWizard.mockResolvedValue({ steps: [], completed: false })
   svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'MOVIES', enabled: true }])
-  svc.getSystemSettings.mockResolvedValue({})
+  svc.updateSystemSettings.mockImplementation(async ({ app_url }) => {
+    svc.publicUrl = app_url
+  })
   svc.getTranscodingSettings.mockResolvedValue({ enabled: false })
 })
 afterEach(() => {
@@ -86,15 +96,17 @@ describe('first run', () => {
     const vm = await render(Setup)
     expect(wrapper.findAll('nav li')).toHaveLength(11)
     expect(wrapper.find('header button').exists()).toBe(false)
-    expect(wrapper.find('nav [aria-current]').text()).toContain('7setupGuide.playback')
+    expect(wrapper.findAll('nav [aria-current="step"]')).toHaveLength(1)
+    expect(wrapper.find('nav [aria-current="step"]').text()).toContain('7setupGuide.playback')
     svc.saveTranscodingSettings.mockResolvedValue({ enabled: true })
     await vm.toggleTranscoding(true)
     expect(svc.saveTranscodingSettings).toHaveBeenCalledWith({ enabled: true })
     expect(vm.transcoding).toBe(true)
   })
   it('lets an offline server retry before showing the installation form', async () => {
-    svc.getInstallStatus.mockRejectedValueOnce(new Error('offline'))
+    route.meta.installStatusFailed = true
     const vm = await render(Install)
+    expect(svc.getInstallStatus).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('setupGuide.statusFailed')
     await vm.checkInstallStatus()
     expect(vm.statusFailed).toBe(false)
@@ -111,13 +123,157 @@ describe('first run', () => {
     await vm.checkInstallStatus()
     expect(svc.getInstallWizard).toHaveBeenNthCalledWith(2, 'test-key')
     expect(vm.checks.writable).toBe(true)
+    vm.form.password = vm.form.password_confirm = 'temporary input'
+    vm.form.graphics = { video: 'gpu' }
     svc.getInstallWizard.mockRejectedValueOnce({ response: { status: 403 } })
     await vm.checkInstallStatus()
     expect(vm.unlocked).toBe(false)
     expect(vm.setupKey).toBe('')
+    expect(vm.step).toBe(1)
+    expect(vm.form.password).toBe('')
+    expect(vm.form.password_confirm).toBe('')
+    expect(vm.form.graphics).toEqual({})
+    expect(vm.checks).toEqual({})
     expect(vm.error).toBe('installPage.invalidKey')
     await vm.checkInstallStatus()
     expect(svc.getInstallWizard).toHaveBeenCalledTimes(3)
+  })
+  it('handles another tab creating the account between entering and submitting the key', async () => {
+    const vm = await render(Install)
+    svc.getInstallWizard.mockRejectedValueOnce({ response: { status: 401 } })
+    vm.setupKey = 'already-used'
+    await vm.unlockSetup()
+    expect(vm.alreadyInstalled).toBe(true)
+    expect(vm.unlocked).toBe(false)
+    expect(vm.setupKey).toBe('')
+  })
+  it.each([true, false])(
+    'checks whether a lost setup response committed the account (installed %s)',
+    async (installed) => {
+      const vm = await render(Install)
+      vm.setupKey = 'test-key'
+      await vm.unlockSetup()
+      vm.step = 4
+      vm.form.password = vm.form.password_confirm = 'temporary input'
+      svc.setupInstall.mockRejectedValueOnce(new Error('connection lost'))
+      svc.getInstallStatus.mockResolvedValueOnce({ installed })
+      await vm.handleInstall()
+      expect(svc.getInstallStatus).toHaveBeenCalledOnce()
+      expect(svc.localLogin).not.toHaveBeenCalled()
+      expect(svc.setupInstall).toHaveBeenCalledOnce()
+      expect(vm.alreadyInstalled).toBe(installed)
+      expect(vm.unlocked).toBe(!installed)
+      if (installed) {
+        expect(vm.setupKey).toBe('')
+        expect(vm.form.password).toBe('')
+        expect(vm.form.password_confirm).toBe('')
+        expect(wrapper.text()).toContain('installPage.alreadyInstalled')
+      } else {
+        expect(vm.step).toBe(4)
+        expect(vm.error).toBe('installPage.error')
+        expect(vm.form.password).toBe('temporary input')
+      }
+    },
+  )
+  it('only retries the status check when the setup result is unknown', async () => {
+    const vm = await render(Install)
+    vm.setupKey = 'test-key'
+    await vm.unlockSetup()
+    vm.step = 4
+    svc.setupInstall.mockRejectedValueOnce({ response: { status: 504 } })
+    svc.getInstallStatus.mockRejectedValueOnce(new Error('offline'))
+    await vm.handleInstall()
+    expect(wrapper.text()).toContain('setupGuide.statusFailed')
+    await vm.handleInstall()
+    svc.getInstallStatus.mockResolvedValueOnce({ installed: true })
+    await vm.checkInstallStatus()
+    expect(vm.setupKey).toBe('')
+    expect(vm.alreadyInstalled).toBe(true)
+    expect(svc.setupInstall).toHaveBeenCalledOnce()
+  })
+  it.each([
+    ['Invalid private settings', 3, 'reviewAccount'],
+    [{ code: 'invalid_graphics' }, 2, 'reviewGraphics'],
+  ])(
+    'returns to the rejected step for %j without losing the account',
+    async (detail, step, key) => {
+      const vm = await render(Install)
+      vm.setupKey = 'test-key'
+      await vm.unlockSetup()
+      vm.form.email = 'test@example.org'
+      vm.goToStep(4)
+      svc.setupInstall.mockRejectedValueOnce({ response: { status: 422, data: { detail } } })
+      await vm.handleInstall()
+      expect(vm.step).toBe(step)
+      expect(vm.error).toBe('installPage.' + key)
+      expect(vm.form.email).toBe('test@example.org')
+      expect(vm.setupKey).toBe('test-key')
+      expect(svc.localLogin).not.toHaveBeenCalled()
+      vm.goToStep(step + 1)
+      expect(vm.error).toBe('')
+    },
+  )
+  it('does not save a guessed host and only saves a changed origin once on navigation', async () => {
+    route.query = { step: 'network' }
+    const vm = await render(Setup)
+    expect(vm.url).toBe('')
+    expect(await svc.stepGuard()).toBe(true)
+    expect(svc.updateSystemSettings).not.toHaveBeenCalled()
+    vm.url = 'https://Streamarr.example.org:443/'
+    expect(await svc.stepGuard()).toBe(true)
+    expect(vm.url).toBe('https://streamarr.example.org')
+    expect(await svc.stepGuard()).toBe(true)
+    expect(svc.updateSystemSettings).toHaveBeenCalledExactlyOnceWith({ app_url: vm.url })
+  })
+  it('keeps invalid or unsaved addresses on the step until fixed or discarded', async () => {
+    route.query = { step: 'network' }
+    svc.getInstallWizard.mockResolvedValueOnce({
+      steps: [{ id: 'network', details: { app_url: 'https://old.example.org' } }],
+    })
+    const vm = await render(Setup)
+    expect(vm.url).toBe('https://old.example.org')
+    vm.url = 'https://streamarr.example.org/path'
+    expect(await svc.stepGuard()).toBe(false)
+    expect(svc.updateSystemSettings).not.toHaveBeenCalled()
+    vm.url = 'https://new.example.org'
+    svc.updateSystemSettings.mockRejectedValueOnce(new Error('offline'))
+    expect(await svc.stepGuard()).toBe(false)
+    expect(vm.saveFailed).toBe(true)
+    expect(vm.url).toBe('https://new.example.org')
+    vm.resetAddress()
+    expect(vm.saveFailed).toBe(false)
+    expect(vm.url).toBe('https://old.example.org')
+    expect(await svc.stepGuard()).toBe(true)
+    expect(svc.updateSystemSettings).toHaveBeenCalledTimes(1)
+  })
+  it('only loads playback settings on their step and allows a failed request to be retried', async () => {
+    const vm = await render(Setup)
+    expect(svc.getTranscodingSettings).not.toHaveBeenCalled()
+    svc.getTranscodingSettings.mockRejectedValueOnce(new Error('offline'))
+    route.query = { step: 'playback' }
+    await flushPromises()
+    expect(vm.playbackFailed).toBe(true)
+    expect(vm.transcoding).toBe(null)
+    await vm.loadPlayback()
+    expect(vm.playbackFailed).toBe(false)
+    expect(vm.transcoding).toBe(false)
+    expect(svc.getTranscodingSettings).toHaveBeenCalledTimes(2)
+  })
+  it('reads back an unconfirmed playback change without resetting the scan choice', async () => {
+    route.query = { step: 'playback' }
+    const vm = await render(Setup)
+    vm.scan = false
+    svc.saveTranscodingSettings.mockRejectedValueOnce(new Error('response lost'))
+    await vm.toggleTranscoding(true)
+    expect(vm.playbackFailed).toBe(true)
+    expect(vm.transcoding).toBe(null)
+    svc.getTranscodingSettings.mockResolvedValueOnce({ enabled: true })
+    await Promise.all([vm.loadPlayback(), vm.loadPlayback()])
+    expect(svc.saveTranscodingSettings).toHaveBeenCalledTimes(1)
+    expect(svc.getTranscodingSettings).toHaveBeenCalledTimes(2)
+    expect(svc.getInstallWizard).toHaveBeenCalledTimes(1)
+    expect(vm.transcoding).toBe(true)
+    expect(vm.scan).toBe(false)
   })
   it.each([true, false])(
     'uses normal sign-in and keeps the setup destination (success %s)',
