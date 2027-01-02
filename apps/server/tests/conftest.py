@@ -44,26 +44,28 @@ async def _clear_test_redis():
 
 
 @pytest.fixture(autouse=True)
-def _clear_settings_cache():
-    """Reset the process-global settings cache between tests.
-
-    ``streamarr.modules.settings.services.store`` keeps a ``_cache: dict[str, Any]`` at
-    module scope so production hot-path reads don't hit Postgres on every
-    call. In tests this is observable as values bleeding across cases
-    (e.g. ``tmdb_api_key`` from one test still resolving in the next).
-    Each test starts with an empty cache; production behaviour is
-    unaffected because every running process has its own dict.
-    """
+def _clear_settings_cache(monkeypatch):
+    """Keep process-local settings and the registration policy isolated per test."""
     from streamarr.modules.settings.services import store as _settings_module
 
     # Admin changes also take effect in the in-memory registration policy.
     # Restore the policy with the cache when the test database is discarded.
     config = _settings_module.app_settings
     registration = config.oidc.open_registration, config.invites.enabled
-    _settings_module._cache.clear()
+    monkeypatch.setattr(_settings_module, "_cache", None)
     yield
     config.oidc.open_registration, config.invites.enabled = registration
-    _settings_module._cache.clear()
+
+
+@pytest.fixture
+def subscribed_cache(monkeypatch):
+    """Model the cache available after a Redis subscription acknowledgement."""
+    from cachetools import TTLCache
+
+    from streamarr.modules.settings.services import store
+
+    monkeypatch.setattr(store, "_cache", TTLCache(maxsize=32, ttl=60))
+
 
 # Now we can import streamarr modules safely
 from sqlalchemy import event  # noqa: E402

@@ -123,6 +123,42 @@ class TestSettingsBasicOperations:
         assert deleted is False
 
 
+@pytest.mark.asyncio
+async def test_standalone_reader_sees_runner_changes_without_a_subscriber(
+    test_db_engine,
+):
+    """The installation probe reads policies directly while the API edits them."""
+    from sqlalchemy import update
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from streamarr.modules.computing.services import runners
+
+    sessions = async_sessionmaker(test_db_engine)
+    secondary = {"id": "a" * 32, "roles": ["video"]}
+    initial = [{"id": "default", "roles": ["video"]}, secondary]
+    drained = [{"id": "default", "roles": []}, secondary]
+
+    async def video_hosts():
+        async with sessions() as reader:
+            return [r.id for r in await runners.registry(reader) if "video" in r.roles]
+
+    assert await video_hosts() == ["default"]
+    async with sessions() as writer:
+        writer.add(Setting(key=runners.STORAGE_KEY, value=initial))
+        await writer.commit()
+    assert await video_hosts() == ["default", secondary["id"]]
+    async with sessions() as writer:
+        await writer.execute(
+            update(Setting)
+            .where(Setting.key == runners.STORAGE_KEY)
+            .values(value=drained)
+        )
+        await writer.commit()
+    assert await video_hosts() == [secondary["id"]]
+    assert settings_module._invalidator_task is None
+
+
+@pytest.mark.usefixtures("subscribed_cache")
 class TestSettingsCache:
     """Test settings caching behavior."""
 
@@ -460,6 +496,7 @@ class TestSettingsConvenienceMethods:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("subscribed_cache")
 async def test_cache_missing_key_once_and_use_each_callers_default(db_session, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -539,6 +576,7 @@ async def test_runtime_subscribes_once_and_refreshes_after_reconnect(monkeypatch
     client.pubsub.return_value.__aexit__.assert_awaited_once()
     client.__aexit__.assert_awaited_once()
     assert settings_module._invalidator_task is None
+    assert settings_module._cache is None
 
 
 @pytest.mark.asyncio
@@ -567,10 +605,10 @@ async def test_runtime_uses_database_while_waiting_for_redis(monkeypatch):
     try:
         await asyncio.wait_for(settings_module.start_runtime_settings(), timeout=1)
         load.assert_awaited_once()
-        settings_module._cache["stale"] = True
+        assert settings_module._cache is None
         allow_subscription.set()
         await asyncio.wait_for(rejoined.wait(), timeout=1)
-        assert "stale" not in settings_module._cache
+        assert settings_module._cache is not None
         assert load.await_count == 2
     finally:
         await settings_module.stop_runtime_settings()

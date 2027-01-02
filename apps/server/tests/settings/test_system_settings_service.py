@@ -53,6 +53,7 @@ async def test_provider_settings_preserve_saved_keys(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("subscribed_cache")
 async def test_provider_edit_does_not_change_cache_before_commit(
     system_settings, db_session, monkeypatch
 ):
@@ -92,6 +93,7 @@ async def test_system_edit_only_publishes_after_commit(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("subscribed_cache")
 @pytest.mark.parametrize(
     "section", ["network", "storage", "system", "lyrics", "subtitle"]
 )

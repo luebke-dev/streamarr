@@ -39,12 +39,8 @@ async def load_settings_from_database():
 
 # ── Process-global setting cache ────────────────────────────────────────────
 #
-# pg_stat_statements showed ~75k `SELECT settings WHERE key=$1` per 14 days,
-# almost all returning the same handful of stable values. The previous
-# per-instance ``self._cache`` was thrown away every request because each
-# request spins up its own SettingsService. Move to a process-global cache
-# that survives request boundaries and is invalidated cross-process via
-# Redis Pub/Sub when ``set()``/``delete()`` runs.
+# Only a subscribed process can keep values across requests. Standalone
+# commands and disconnected workers read the database directly.
 
 _INVALIDATE_CHANNEL = "streamarr:settings:invalidate"
 _BROADCAST_ALL = "*"
@@ -52,10 +48,18 @@ _SUBSCRIBE_TIMEOUT = 2.0
 _MISSING = object()  # sentinel: "no DB row for this key" — avoids re-querying
 
 _UNCACHED = object()
-# Bound both misses and values. The TTL also covers missed Pub/Sub invalidations.
-_cache: TTLCache[str, Any] = TTLCache(maxsize=2048, ttl=300)
+_cache: TTLCache[str, Any] | None = None
 _invalidator_task: asyncio.Task | None = None
 _invalidator_lock = asyncio.Lock()
+
+
+def _evict(key: str) -> None:
+    if _cache is None:
+        return
+    if key == _BROADCAST_ALL:
+        _cache.clear()
+    else:
+        _cache.pop(key, None)
 
 
 async def _reload_runtime_settings() -> None:
@@ -67,6 +71,7 @@ async def _reload_runtime_settings() -> None:
 
 async def _invalidator_loop(subscribed: asyncio.Event) -> None:
     """Reload after changes and after reconnecting to a missed stream of changes."""
+    global _cache
     while True:
         try:
             async with (
@@ -75,26 +80,25 @@ async def _invalidator_loop(subscribed: asyncio.Event) -> None:
             ):
                 await events.subscribe(_INVALIDATE_CHANNEL)
                 async for message in events.listen():
-                    if message["type"] == "subscribe" and not subscribed.is_set():
-                        # The caller takes the initial snapshot after this ACK.
-                        subscribed.set()
+                    if message["type"] == "subscribe":
+                        # Redis does not replay missed messages. A new cache also
+                        # isolates reads still in flight on the old subscription.
+                        _cache = TTLCache(maxsize=2048, ttl=300)
+                        if not subscribed.is_set():
+                            # The caller takes the initial snapshot after this ACK.
+                            subscribed.set()
+                            continue
+                    elif message["type"] != "message":
                         continue
-                    if message["type"] not in ("subscribe", "message"):
-                        continue
-                    # Redis does not replay messages missed during a disconnect.
-                    key = (
-                        _BROADCAST_ALL if message["type"] == "subscribe" else message["data"]
-                    )
                     async with _invalidator_lock:
-                        if key == _BROADCAST_ALL:
-                            _cache.clear()
-                        else:
-                            _cache.pop(key, None)
+                        if message["type"] == "message":
+                            _evict(message["data"])
                         await _reload_runtime_settings()
         except (redis.RedisError, OSError) as exc:
             logger.warning("Settings subscription interrupted (%s)", type(exc).__name__)
+        finally:
+            _cache = None
         subscribed.set()
-        _cache.clear()
         await asyncio.sleep(3)
 
 
@@ -114,7 +118,6 @@ async def start_runtime_settings() -> None:
             await asyncio.wait_for(subscribed.wait(), timeout=_SUBSCRIBE_TIMEOUT)
         except TimeoutError:
             subscribed.set()  # a late ACK must reload the snapshot too
-        _cache.clear()
         await _reload_runtime_settings()
 
 
@@ -126,7 +129,6 @@ async def stop_runtime_settings() -> None:
             _invalidator_task.cancel()
             await asyncio.gather(_invalidator_task, return_exceptions=True)
             _invalidator_task = None
-        _cache.clear()
 
 
 async def _publish_invalidate(key: str) -> None:
@@ -145,7 +147,7 @@ async def clear_settings_cache() -> None:
 
     Useful for tests and one-off admin actions; not part of the hot path.
     """
-    _cache.clear()
+    _evict(_BROADCAST_ALL)
     await _publish_invalidate(_BROADCAST_ALL)
 
 
@@ -169,7 +171,7 @@ class SettingsService:
         result = await self.session.execute(statement)
         await self.session.commit()
 
-        _cache.pop(key, None)
+        _evict(key)
         await _publish_invalidate(key)
 
         deleted = result.rowcount > 0
@@ -189,6 +191,7 @@ class SettingsService:
         else:
             statement = select(Setting)
 
+        cache = _cache
         result = await self.session.execute(statement)
         settings = result.scalars().all()
 
@@ -200,11 +203,10 @@ class SettingsService:
         else:
             all_settings = dict(DEFAULT_SETTINGS)
 
-        # Override with stored values, populating the global cache as a
-        # side-effect so subsequent ``get(key)`` calls are free.
         for setting in settings:
             all_settings[setting.key] = setting.value
-            _cache[setting.key] = setting.value
+            if cache is not None:
+                cache[setting.key] = setting.value
 
         return all_settings
 
@@ -227,7 +229,8 @@ class SettingsService:
                 row.updated_at = datetime.now(UTC)
             results.append(row)
         await self.session.commit()
-        _cache.update(settings)
+        if _cache is not None:
+            _cache.update(settings)
         # Subscribers reload the whole runtime configuration per notification.
         # One commit should trigger one reload, even for the initial setup.
         await _publish_invalidate(
@@ -237,32 +240,26 @@ class SettingsService:
 
     async def get_many(self, keys: list[str], *, default: Any = None) -> dict[str, Any]:
         """Get multiple settings by keys in a single query."""
-        out: dict[str, Any] = {}
-        missing: list[str] = []
-        for k in dict.fromkeys(keys):
-            cached = _cache.get(k, _UNCACHED)
-            if cached is _UNCACHED:
-                missing.append(k)
-            elif cached is _MISSING:
-                out[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
-            else:
-                out[k] = cached
-
+        cache = _cache
+        values = {
+            k: cache.get(k, _UNCACHED) if cache is not None else _UNCACHED
+            for k in keys
+        }
+        missing = [k for k, value in values.items() if value is _UNCACHED]
         if missing:
             result = await self.session.execute(
                 select(Setting).where(col(Setting.key).in_(missing))
             )
-            found_keys: set[str] = set()
-            for setting in result.scalars().all():
-                out[setting.key] = setting.value
-                _cache[setting.key] = setting.value
-                found_keys.add(setting.key)
+            found = {row.key: row.value for row in result.scalars()}
             for k in missing:
-                if k not in found_keys:
-                    _cache[k] = _MISSING
-                    out[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
+                values[k] = found.get(k, _MISSING)
+                if cache is not None:
+                    cache[k] = values[k]
 
-        return out
+        for k, value in values.items():
+            if value is _MISSING:
+                values[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
+        return values
 
     # ============================================
     # Convenience methods for common setting groups
