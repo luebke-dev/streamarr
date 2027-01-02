@@ -1,8 +1,6 @@
 export default {
   // Login page specific translations
   auth: {
-    loginName: 'Email or username',
-    loginNameRequired: 'Enter your email or username.',
     loginTitle: 'Welcome back',
     chooseServer: 'Connect to a server',
     connectServer: 'Connect',

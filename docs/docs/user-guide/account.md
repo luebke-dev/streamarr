@@ -16,7 +16,7 @@ If your server allows public registration, select **Register** on the sign-in pa
 
 ## Sign in
 
-- **Local sign-in**. Enter your email address or username and your Streamarr password. If another account has the same username, use your email address. Choose **Sign In**. Use **Forgot Password** to request a reset email if your server sends mail.
+- **Local sign-in**. Enter your email address and Streamarr password, then choose **Sign In**. Use **Forgot Password** to request a reset email if your server sends mail.
 - **Sign In with OIDC**. If your server offers single sign-on, complete the sign-in at your identity provider and return to Streamarr. Manage that password at the provider.
 - **Sign in with QR code**. Use a phone that is already signed in to the same server. This works for accounts using either of the sign-in methods above.
 
@@ -42,6 +42,6 @@ To end access later, open [My Devices](devices.md) and sign out that device.
 
 ## Create an account with an invitation
 
-Open the invitation you received, or choose **Register** and supply the invitation details. Fill in your name, email and password. A username is optional. If Streamarr asks you to check your email, follow the verification link before signing in. The confirmation screen lets you request another email.
+Open your invitation link and enter your name, email address and password. You can also choose a username for your profile. Use your email address to sign in. If Streamarr asks you to check your email, follow the verification link before signing in. The confirmation screen lets you request another email.
 
 If you have no invitation, ask the server administrator about [access](../administration/user-management.md). After signing in, use [Settings](settings.md) to choose languages, playback options and your Home layout.

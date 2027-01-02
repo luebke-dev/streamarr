@@ -69,18 +69,22 @@
       >
         <q-input
           v-model.trim="email"
+          type="email"
           autocomplete="username"
           autocapitalize="off"
           spellcheck="false"
-          :label="$t('auth.loginName')"
+          :label="$t('auth.emailLabel')"
           outlined
           dark
           lazy-rules
           hide-bottom-space
           :disable="loading"
-          :rules="[(val) => !!val || $t('auth.loginNameRequired')]"
+          :rules="[
+            (val) => !!val || $t('auth.emailRequired'),
+            (val) => isValidEmail(val) || $t('auth.invalidEmail'),
+          ]"
         >
-          <template #prepend><q-icon name="mdi-account-outline" /></template>
+          <template #prepend><q-icon name="mdi-email-outline" /></template>
         </q-input>
         <PasswordField
           v-model="password"
@@ -161,6 +165,7 @@ import { useAuthStore } from 'src/shared/session/auth'
 import { useI18n } from 'vue-i18n'
 import { hasLocalServer } from 'src/shared/api/serverDiscovery'
 import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/platform/authStorage'
+import { isValidEmail } from 'src/shared/utils/email'
 import { isServerAddress } from 'src/shared/utils/serverAddress'
 import { isDesktopApp } from 'src/platform/runtime'
 import { selectPairingProfile } from 'src/platform/desktop/desktopConnection'
@@ -365,6 +370,7 @@ export default defineComponent({
       authStore,
       handleLocalLogin,
       handleOidcLogin,
+      isValidEmail,
       isValidUrl,
     }
   },

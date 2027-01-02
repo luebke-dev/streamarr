@@ -1,4 +1,4 @@
-import { shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import LoginPage from 'src/features/auth/LoginPage.vue'
 import { setServerUrl } from 'src/platform/authStorage'
@@ -16,7 +16,10 @@ vi.mock('src/platform/authStorage', () => ({
   isNativePlatform: () => true,
   setServerUrl: vi.fn(),
 }))
-vi.mock('vue-router', () => ({ useRouter: () => ({}), useRoute: () => ({ query: {} }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useRoute: () => ({ query: {} }),
+}))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 
 afterEach(() => {
@@ -27,6 +30,32 @@ afterEach(() => {
 function mountLogin() {
   return shallowMount(LoginPage, { global: { mocks: { $t: (value) => value } } })
 }
+
+it('requires an email address before sending a local sign-in request', async () => {
+  const page = mount(LoginPage, {
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { AuthFrame: { template: '<div><slot /></div>' } },
+    },
+  })
+  try {
+    const email = page.get('input[type="email"]')
+    expect(page.text()).toContain('auth.emailLabel')
+    await page.get('input[type="password"]').setValue('test')
+    await email.setValue('StreamPlayer')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(page.text()).toContain('auth.invalidEmail')
+    expect(auth.localLogin).not.toHaveBeenCalled()
+
+    await email.setValue('player@example.org')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(auth.localLogin).toHaveBeenCalledExactlyOnceWith('player@example.org', 'test')
+  } finally {
+    page.unmount()
+  }
+})
 
 it('clears credentials on server change and rolls back an unavailable server', async () => {
   const page = mountLogin()

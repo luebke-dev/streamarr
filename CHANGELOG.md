@@ -5,6 +5,14 @@ Check **Upgrade notes** before updating an existing installation. Each
 [GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
 the matching Compose file, installation tools and signed clients.
 
+## [Unreleased]
+
+### Upgrade notes
+
+- Local sign-in now requires your account email address and password.
+  If you saved a username in your password manager, replace it with your
+  email address. QR sign-in and OIDC are unchanged.
+
 ## [2026.12.0-rc.3] - 2027-01-02
 
 RC3 fixes pink or green video on Dolby Vision Profile 5 titles and

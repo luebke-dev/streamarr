@@ -24,7 +24,7 @@ You need Home Assistant 2026.10 or later and [HACS](https://www.hacs.xyz/). Home
 ## Connect your account
 
 1. Enter the HTTPS address configured as your Streamarr server address, such as `https://media.example.org`. Leave **Personal API key** empty. Home Assistant and the browser must both be able to reach this address.
-2. Select **Open Streamarr**. Sign in with your local username or email and password, or use your server’s OIDC provider. Your password stays with Streamarr or your identity provider.
+2. Select **Open Streamarr**. Sign in with your email address and Streamarr password, or use your server’s OIDC provider. Your password stays with Streamarr or your identity provider.
 3. Check that the code in the browser matches the one in Home Assistant. If you use another device, open **Settings → Integrations → Enter Home Assistant code** in Streamarr. Codes expire after ten minutes.
 4. Choose the permissions and allow access. Return to Home Assistant and submit the form to finish. You can connect one account per server.
 

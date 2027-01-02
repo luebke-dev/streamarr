@@ -58,27 +58,24 @@ class TestAuthStatus:
 # POST /api/auth/local/login
 # ---------------------------------------------------------------------------
 class TestLocalLogin:
-    async def test_login_unique_username_or_email(
-        self, client, db_session, test_user, test_superuser
-    ):
+    async def test_login_rejects_even_a_unique_username(self, client, db_session, test_user):
         test_user.preferred_username = "StreamPlayer"
         await db_session.commit()
-        path = "/api/auth/local/login"
-        login = {"email": " streamplayer ", "password": "TestPassword123"}
-        response = await client.post(path, json=login)
-        assert response.status_code == 200
-        identity = await client.get(
-            "/api/auth/me",
-            headers={"Authorization": f"Bearer {response.json()['access_token']}"},
+        response = await client.post(
+            "/api/auth/local/login",
+            json={"email": " streamplayer ", "password": "TestPassword123"},
         )
-        assert identity.json()["email"] == test_user.email
+        assert response.status_code == 422
+        assert "access_token" not in response.json()
 
-        test_superuser.preferred_username = "STREAMPLAYER"
+    async def test_login_ignores_email_shaped_username(self, client, db_session, test_user):
+        test_user.preferred_username = "alias@example.org"
         await db_session.commit()
-        ambiguous = await client.post(path, json=login)
-        assert ambiguous.status_code == 401
-        direct = await client.post(path, json={**login, "email": test_user.email})
-        assert direct.status_code == 200
+        response = await client.post(
+            "/api/auth/local/login",
+            json={"email": test_user.preferred_username, "password": "TestPassword123"},
+        )
+        assert response.status_code == 401
 
     async def test_login_success(self, client: AsyncClient, test_user: User):
         resp = await client.post(
