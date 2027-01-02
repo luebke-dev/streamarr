@@ -51,6 +51,7 @@ import { useMediaSection } from 'src/features/library/home/useMediaSection'
 import { useListTranslation } from 'src/features/library/lists/useListTranslation'
 import MediaRowSection from 'src/features/library/sections/MediaRowSection.vue'
 import DeferredSection from './DeferredSection.vue'
+import { SECTION_LIMITS } from './sectionRegistry'
 
 const props = defineProps({
   section: { type: Object, required: true },
@@ -134,7 +135,7 @@ async function loadLists(config, mediaType, isCurrent) {
       : await findSectionLists({
           owner: 'me',
           update_source_prefix: prefix.value,
-          per_page: Math.max(1, Math.min(20, Number(config.max_rows) || 3)),
+          per_page: Math.max(1, Math.min(SECTION_LIMITS.max_rows, Number(config.max_rows) || 3)),
         })
     const result = []
     for (const list of lists) {

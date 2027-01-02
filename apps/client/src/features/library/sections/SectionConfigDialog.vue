@@ -40,12 +40,10 @@
             clearable
           />
 
-          <component
-            :is="activeConfigComponent"
+          <SectionConfigFields
             :key="form.section_type"
-            v-if="activeConfigComponent"
             :section-type="form.section_type"
-            :config="form.config"
+            v-model:config="form.config"
             :options="sectionOptions"
             :genre-options="genreOptions"
             :list-options="listOptions"
@@ -72,7 +70,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createSectionConfigOptions } from './sectionConfigRegistry'
-import { getSectionConfigForm, getSectionDefaultConfig } from './sectionRegistry'
+import { SECTION_LIMITS, getSectionDefaultConfig } from './sectionRegistry'
+import SectionConfigFields from './configForms/SectionConfigFields.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -96,7 +95,6 @@ const defaultForm = () => ({
 const form = ref(defaultForm())
 const invalid = ref('')
 const sectionOptions = computed(() => createSectionConfigOptions(t, props))
-const activeConfigComponent = computed(() => getSectionConfigForm(form.value.section_type))
 
 watch(
   () => props.modelValue,
@@ -176,10 +174,9 @@ function save() {
     invalid.value = 'pageLayouts.chooseSource'
     return
   }
-  const limits = { max_items: 100, max_items_per_genre: 50, max_rows: 20 }
   const { year_from: from, year_to: to } = config.filters || {}
   if (
-    Object.entries(limits).some(
+    Object.entries(SECTION_LIMITS).some(
       ([field, max]) =>
         config[field] != null &&
         (!Number.isInteger(config[field]) || config[field] < 1 || config[field] > max),

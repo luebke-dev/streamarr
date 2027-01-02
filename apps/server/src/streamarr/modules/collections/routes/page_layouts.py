@@ -63,7 +63,12 @@ from streamarr.modules.collections.services.page_selection import (
     selection_order,
     trim_mixed_lists,
 )
-from streamarr.modules.collections.services.personal_page import page_for_viewer
+from streamarr.modules.collections.services.personal_page import (
+    MAX_SECTION_ITEMS,
+    MAX_SECTION_ROWS,
+    page_for_viewer,
+    section_search,
+)
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.libraries.services.catalog_availability import (
     BrowseSources,
@@ -74,6 +79,7 @@ from streamarr.modules.libraries.services.catalog_availability import (
 )
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.media.schemas.genre import MAX_ITEMS_PER_GENRE
 from streamarr.modules.media.schemas.media import MediaItemSummary
 from streamarr.modules.media.services.genre import GenreService
 from streamarr.modules.media.services.media_access import (
@@ -89,7 +95,6 @@ from streamarr.modules.recommendations.services.trend_rows import CHARTS
 from streamarr.modules.recommendations.services.trend_rows import (
     trend_cards as _render_trending_items,
 )
-from streamarr.modules.search.schemas.search import SearchRequest
 from streamarr.modules.search.services.local_queries import search_local_content
 from streamarr.modules.search.services.local_search import LocalSearchService
 from streamarr.modules.search.services.suggestion import SuggestionService
@@ -111,7 +116,6 @@ _LAYOUT_RENDER_CACHE_CONTROL = "private, max-age=60, stale-while-revalidate=600"
 _RENDER_CACHE_TTL_SECONDS = 120
 _RENDER_STALE_TTL_SECONDS = 1800
 _TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
-_MAX_RENDERED_ITEMS = 100
 
 _LIST_ITEM_TYPE_TO_MEDIA_TYPE = {
     "MOVIE": "MOVIES",
@@ -144,7 +148,7 @@ def _media_type_enum(value: str | MediaType | None) -> MediaType | None:
 
 
 def _clamped_limit(
-    value: Any, default: int = 20, maximum: int = _MAX_RENDERED_ITEMS
+    value: Any, default: int = 20, maximum: int = MAX_SECTION_ITEMS
 ) -> int:
     try:
         return max(1, min(int(value or default), maximum))
@@ -304,7 +308,7 @@ async def _render_list_section(
             if media_type and prefix == "rec:for_you:"
             else None
         )
-        max_rows = _clamped_limit(config.get("max_rows"), 3, 20)
+        max_rows = _clamped_limit(config.get("max_rows"), 3, MAX_SECTION_ROWS)
         lists, _total = await service.get_all(
             skip=0,
             limit=1 if source else max_rows,
@@ -382,23 +386,6 @@ async def _render_list_section(
     return {"rendered_items": items, "rendered_list_guid": list_obj.guid}
 
 
-def _search_payload(
-    filters: dict[str, Any], media_type: str | None, limit: int
-) -> dict[str, Any]:
-    allowed_fields = SearchRequest.model_fields.keys()
-    payload = {
-        key: value
-        for key, value in (filters or {}).items()
-        if key in allowed_fields and value not in (None, "")
-    }
-    if not payload.get("media_type") and media_type:
-        payload["media_type"] = media_type
-    payload["per_page"] = limit
-    payload["page"] = 1
-    payload["search_type"] = (category_for(payload.get("media_type")) or "all").lower()
-    return payload
-
-
 async def _render_search_items(
     db: DatabaseSession,
     filters: dict[str, Any],
@@ -408,7 +395,7 @@ async def _render_search_items(
     limit: int,
     sources: BrowseSources,
 ) -> list[dict[str, Any]]:
-    request = SearchRequest(**_search_payload(filters, media_type, limit))
+    request = section_search(filters, media_type, limit)
     result = await search_local_content(
         db, request, current_user, permissions, sources=sources
     )
@@ -515,8 +502,7 @@ async def _render_section(
         return {"rendered_items": []}
 
     if section_type == SectionType.ALL_GENRES.value:
-        criteria = {"availability": "ready", **(config.get("filters") or {})}
-        request = SearchRequest(**_search_payload(criteria, media_type, limit))
+        request = section_search(config.get("filters") or {}, media_type, limit)
         genre_filters = LocalSearchService.catalog_filters(
             request=request,
             media_type_enum=None,
@@ -530,7 +516,9 @@ async def _render_section(
             catalog_filter,
             media_type=configured or media_type,
             filters=genre_filters,
-            max_items=_clamped_limit(config.get("max_items_per_genre"), 10, 50),
+            max_items=_clamped_limit(
+                config.get("max_items_per_genre"), 10, MAX_ITEMS_PER_GENRE
+            ),
         )
         return {"rendered_genres": groups}
 

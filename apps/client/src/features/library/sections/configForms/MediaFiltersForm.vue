@@ -1,7 +1,7 @@
 <template>
   <div class="q-gutter-md">
     <q-select
-      v-if="showMediaType"
+      v-if="search && !options.library"
       v-model="filtersModel.media_type"
       :label="$t('pageLayouts.mediaType')"
       :options="options.mediaTypeOptions"
@@ -12,7 +12,7 @@
       clearable
     />
     <q-select
-      v-if="showGenre"
+      v-if="search"
       v-model="filtersModel.genre_id"
       :label="$t('pageLayouts.genre')"
       :options="genreOptions"
@@ -33,8 +33,8 @@
       dense
       clearable
     />
-    <div v-if="showAvailability || showPoster" class="row q-col-gutter-sm">
-      <div v-if="showAvailability" class="col-12 col-sm-6">
+    <div class="row q-col-gutter-sm">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.availability"
           :label="$t('pageLayouts.availabilityLabel')"
@@ -46,7 +46,7 @@
           clearable
         />
       </div>
-      <div v-if="showPoster" class="col-12 col-sm-6">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.has_poster"
           :label="$t('pageLayouts.hasPoster')"
@@ -59,8 +59,8 @@
         />
       </div>
     </div>
-    <div v-if="showBackdrop || showDescription" class="row q-col-gutter-sm">
-      <div v-if="showBackdrop" class="col-12 col-sm-6">
+    <div class="row q-col-gutter-sm">
+      <div v-if="full" class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.has_backdrop"
           :label="options.labels.hasBackdrop"
@@ -72,7 +72,7 @@
           clearable
         />
       </div>
-      <div v-if="showDescription" class="col-12 col-sm-6">
+      <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.has_description"
           :label="$t('pageLayouts.hasDescription')"
@@ -85,7 +85,7 @@
         />
       </div>
     </div>
-    <div v-if="showUserStates" class="row q-col-gutter-sm">
+    <div v-if="full" class="row q-col-gutter-sm">
       <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.is_favorite"
@@ -111,7 +111,7 @@
         />
       </div>
     </div>
-    <div v-if="showMetadata" class="row q-col-gutter-sm">
+    <div v-if="full" class="row q-col-gutter-sm">
       <div class="col-12 col-sm-4">
         <q-input
           v-model="filtersModel.studio_name"
@@ -140,7 +140,7 @@
         />
       </div>
     </div>
-    <div v-if="showYear" class="row q-col-gutter-sm">
+    <div v-if="search" class="row q-col-gutter-sm">
       <div class="col-12 col-sm-6">
         <q-input
           v-model.number="filtersModel.year_from"
@@ -160,7 +160,7 @@
         />
       </div>
     </div>
-    <div v-if="showSort" class="row q-col-gutter-sm">
+    <div v-if="search" class="row q-col-gutter-sm">
       <div class="col-12 col-sm-6">
         <q-select
           v-model="filtersModel.sort_by"
@@ -186,7 +186,7 @@
       </div>
     </div>
     <q-input
-      v-if="showQuery"
+      v-if="search"
       v-model="filtersModel.query"
       :label="$t('pageLayouts.searchQuery')"
       outlined
@@ -225,60 +225,9 @@ const props = defineProps({
 // The dialog owns an isolated draft. Bind to that copy without two deep watchers.
 const filtersModel = computed(() => props.filters)
 
-const modeConfig = computed(() => {
-  const modes = {
-    full: {
-      showMediaType: true,
-      showGenre: true,
-      showPlatform: true,
-      showAvailability: true,
-      showPoster: true,
-      showBackdrop: true,
-      showDescription: true,
-      showUserStates: true,
-      showMetadata: true,
-      showYear: true,
-      showSort: true,
-      showQuery: true,
-    },
-    search: {
-      showMediaType: true,
-      showGenre: true,
-      showPlatform: true,
-      showAvailability: true,
-      showPoster: true,
-      showDescription: true,
-      showYear: true,
-      showSort: true,
-      showQuery: true,
-    },
-    availability: {
-      showPlatform: true,
-      showAvailability: true,
-      showPoster: true,
-      showDescription: true,
-    },
-  }
-  return modes[props.mode] || modes.full
-})
-
-const showMediaType = computed(
-  () => !props.options.library && Boolean(modeConfig.value.showMediaType),
-)
-const showGenre = computed(() => Boolean(modeConfig.value.showGenre))
+const search = computed(() => props.mode !== 'availability')
+const full = computed(() => props.mode === 'full')
 const showPlatform = computed(
-  () =>
-    props.options.games &&
-    Boolean(modeConfig.value.showPlatform) &&
-    (!props.filters.media_type || props.filters.media_type === 'GAMES'),
+  () => props.options.games && (!props.filters.media_type || props.filters.media_type === 'GAMES'),
 )
-const showAvailability = computed(() => Boolean(modeConfig.value.showAvailability))
-const showPoster = computed(() => Boolean(modeConfig.value.showPoster))
-const showBackdrop = computed(() => Boolean(modeConfig.value.showBackdrop))
-const showDescription = computed(() => Boolean(modeConfig.value.showDescription))
-const showUserStates = computed(() => Boolean(modeConfig.value.showUserStates))
-const showMetadata = computed(() => Boolean(modeConfig.value.showMetadata))
-const showYear = computed(() => Boolean(modeConfig.value.showYear))
-const showSort = computed(() => Boolean(modeConfig.value.showSort))
-const showQuery = computed(() => Boolean(modeConfig.value.showQuery))
 </script>

@@ -13,6 +13,7 @@ from streamarr.api.dependencies import (
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.media.schemas.genre import (
+    MAX_ITEMS_PER_GENRE,
     GenreCreate,
     GenreRead,
     GenreUpdate,
@@ -43,7 +44,7 @@ async def list_genres_with_items(
     media_type: str | None = Query(None, description="Filter by media type"),
     available_only: bool = False,
     max_items_per_genre: int = Query(
-        10, ge=1, le=50, description="Max items per genre"
+        10, ge=1, le=MAX_ITEMS_PER_GENRE, description="Max items per genre"
     ),
 ):
     """Get all genres with their media items in a single query (optimized)."""
@@ -101,7 +102,9 @@ class BatchGenreItemsRequest(BaseModel):
     genre_ids: list[int] = Field(
         ..., description="List of genre IDs to fetch items for"
     )
-    max_items: int = Field(10, ge=1, le=50, description="Max items per genre")
+    max_items: int = Field(
+        10, ge=1, le=MAX_ITEMS_PER_GENRE, description="Max items per genre"
+    )
     media_type: str | None = Field(None, description="Filter by media type")
 
 

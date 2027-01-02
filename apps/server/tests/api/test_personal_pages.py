@@ -144,7 +144,11 @@ async def test_fallback_special_sections_respect_personal_removal(
         ("home", [section("unknown")]),
         ("home", [section(rendered_items=[{"title": "fake"}])]),
         ("home", [section(config={"filters": []})]),
+        ("home", [section(config={"filters": {"sort_by": "invalid"}})]),
+        ("home", [section(config={"filters": {"year_from": "unknown"}})]),
         ("home", [section(config={"max_items": 100000})]),
+        ("home", [section("all_genres", config={"max_items_per_genre": 51})]),
+        ("home", [section("list", config={"max_rows": 21})]),
         ("home", [section(config={"list_guid": "not-a-list"})]),
         ("home", [section("game_launchers")]),
         ("library-games", [section("game_launchers"), section("game_launchers")]),
@@ -156,6 +160,62 @@ async def test_fallback_special_sections_respect_personal_removal(
 async def test_reject_invalid_sections(client, user_headers, key, rows):
     response = await put(client, user_headers, key, rows)
     assert response.status_code == 422, response.text
+
+
+async def test_default_section_settings_round_trip_without_search_terms(
+    db_session, client, user_headers
+):
+    db_session.add(PageLayout(slug="home", name="Home", sections=[]))
+    movie = MediaItem(guid=uuid4(), title="Available", media_type=MediaType.MOVIES)
+    movie.files.append(MediaFile(file_path=f"/test/{movie.guid}"))
+    db_session.add(movie)
+    db_session.add(
+        MediaItem(guid=uuid4(), title="Unavailable", media_type=MediaType.MOVIES)
+    )
+    await db_session.commit()
+    rows = [
+        section(
+            "dynamic_search",
+            config={"filters": {"sort_order": "desc"}, "max_items": 20},
+        ),
+        section("favorites", config={}),
+        section("latest_items", config={"max_items": 20}),
+        section("all_genres", config={"filters": {}}),
+    ]
+    assert (await put(client, user_headers, "home", rows)).is_success
+    saved = await client.get("/api/page-layouts/slug/home", headers=user_headers)
+    assert [s["guid"] for s in saved.json()["sections"]] == [
+        row["guid"] for row in rows
+    ]
+    response = await client.get(
+        "/api/page-layouts/slug/home/rendered", headers=user_headers
+    )
+    assert response.status_code == 200
+    sections = response.json()["sections"]
+    # Empty rows and duplicates are omitted when rendering, not when editing.
+    assert [s["guid"] for s in sections] == [rows[0]["guid"]]
+    assert [item["title"] for item in sections[0]["rendered_items"]] == ["Available"]
+
+
+async def test_section_limits_match_rendering_and_preserve_existing_layouts(
+    client, user_headers, test_user, db_session
+):
+    rows = [
+        section("all_genres", config={"max_items_per_genre": 50}),
+        section("list", config={"max_items": 100, "max_rows": 20}),
+    ]
+    assert (await put(client, user_headers, "home", rows)).is_success
+    layout = PageLayout(slug="home", name="Home", sections=[])
+    db_session.add(layout)
+    await db_session.flush()
+    rows[0]["config"]["max_items_per_genre"] = 80
+    test_user.display_preferences = {"web:home": {"custom": {"sections": rows}}}
+    rendered = page_for_viewer(layout, None, test_user)
+    assert [s.config for s in rendered.sections] == [
+        {"max_items_per_genre": 50},
+        {"max_items": 100, "max_rows": 20},
+    ]
+    assert rows[0]["config"]["max_items_per_genre"] == 80
 
 
 async def test_invalid_stored_definition_falls_back_to_shared_page(

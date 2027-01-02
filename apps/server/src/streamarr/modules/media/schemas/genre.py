@@ -5,6 +5,8 @@ from pydantic import BaseModel, ConfigDict
 from streamarr.modules.media.schemas.media import MediaItemSummary
 from streamarr.shared.schemas import BaseSchema
 
+MAX_ITEMS_PER_GENRE = 50
+
 
 class GenreBase(BaseModel):
     name: str

@@ -15,10 +15,30 @@ from streamarr.modules.libraries.types.categories import (
     DOWNLOADABLE_CATEGORIES,
     category_for,
 )
+from streamarr.modules.media.schemas.genre import MAX_ITEMS_PER_GENRE
 from streamarr.modules.search.schemas.search import SearchRequest
 from streamarr.modules.users.services.user import display_preferences
 
 LIBRARY_PAGES = {f"library-{kind.lower()}": kind for kind in DOWNLOADABLE_CATEGORIES}
+MAX_SECTION_ITEMS = 100
+MAX_SECTION_ROWS = 20
+
+
+def section_search(
+    filters: dict[str, Any], media_type: str | None = None, limit: int = 20
+) -> SearchRequest:
+    """Validate and render the same catalog search, including rows without user filters."""
+    payload = {
+        key: value
+        for key, value in filters.items()
+        if key in SearchRequest.model_fields and value not in (None, "")
+    }
+    payload.setdefault("availability", "ready")
+    if media_type:
+        payload.setdefault("media_type", media_type)
+    payload["search_type"] = (category_for(payload.get("media_type")) or "all").lower()
+    payload.update(page=1, per_page=limit)
+    return SearchRequest.model_validate(payload)
 
 
 class PersonalSection(BaseModel):
@@ -38,7 +58,8 @@ class PersonalSection(BaseModel):
         filters = config.get("filters", {})
         if not isinstance(filters, dict):
             raise ValueError("Invalid section filters")
-        SearchRequest.model_validate(filters)
+        if filters:
+            section_search(filters)
         for key in (
             "media_type",
             "content_type",
@@ -52,9 +73,9 @@ class PersonalSection(BaseModel):
         if config.get("list_guid"):
             UUID(str(config["list_guid"]))
         for key, maximum in (
-            ("max_items", 100),
-            ("max_items_per_genre", 100),
-            ("max_rows", 20),
+            ("max_items", MAX_SECTION_ITEMS),
+            ("max_items_per_genre", MAX_SECTION_ITEMS),
+            ("max_rows", MAX_SECTION_ROWS),
         ):
             if key in config and (
                 type(config[key]) is not int or not 1 <= config[key] <= maximum
@@ -80,13 +101,20 @@ class PersonalPage(BaseModel):
         return rows
 
 
-def personal_sections(key: str, custom: dict) -> list[PageSectionRead] | None:
+def personal_sections(
+    key: str, custom: dict, *, stored: bool = False
+) -> list[PageSectionRead] | None:
     if (key != "home" and key not in LIBRARY_PAGES) or "sections" not in custom:
         return None
     kind = LIBRARY_PAGES.get(key)
     rows = PersonalPage.model_validate(custom).sections
     sections = []
     for index, row in enumerate(rows):
+        if row.config.get("max_items_per_genre", 0) > MAX_ITEMS_PER_GENRE:
+            if not stored:
+                raise ValueError("Too many items per genre")
+            # Keep the rest of a saved page if its former limit exceeded what we render.
+            row.config = {**row.config, "max_items_per_genre": MAX_ITEMS_PER_GENRE}
         if row.section_type == SectionType.GAME_LAUNCHERS and kind != "GAMES":
             raise ValueError("Launchers require the games library")
         if row.section_type == SectionType.TRAILERS and kind == "MUSIC":
@@ -134,7 +162,7 @@ def page_for_viewer(
     if not isinstance(custom, dict):
         custom = {}
     try:
-        sections = personal_sections(key, custom)
+        sections = personal_sections(key, custom, stored=True)
     except ValueError:
         # A malformed or obsolete preference must never make the page inaccessible.
         sections = None

@@ -9,57 +9,41 @@ const loadingComponent = {
 }
 const asyncSection = (loader) => defineAsyncComponent({ loader, delay: 0, loadingComponent })
 
+export const SECTION_LIMITS = { max_items: 100, max_items_per_genre: 50, max_rows: 20 }
+
 export const sectionRegistry = {
   hero_carousel: {
     component: asyncSection(() => import('src/features/library/sections/HeroCarouselSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/HeroCarouselConfigForm.vue'),
-    ),
     label: 'Hero Carousel',
     labelKey: 'pageLayouts.sectionTypes.heroCarousel',
     defaultConfig: { source_type: 'trending', filters: {} },
   },
   genre: {
     component: asyncSection(() => import('src/features/library/sections/GenreSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/GenreSectionConfigForm.vue'),
-    ),
     label: 'Specific Genre',
     labelKey: 'pageLayouts.sectionTypes.genre',
     defaultConfig: { filters: {}, max_items: 20 },
   },
   all_genres: {
     component: asyncSection(() => import('src/features/library/sections/AllGenresSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/GenreSectionConfigForm.vue'),
-    ),
     label: 'All Genres',
     labelKey: 'pageLayouts.sectionTypes.allGenres',
     defaultConfig: { filters: {}, max_items_per_genre: 20 },
   },
   list: {
     component: asyncSection(() => import('src/features/library/sections/ListSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/ListSectionConfigForm.vue'),
-    ),
     label: 'List',
     labelKey: 'pageLayouts.sectionTypes.list',
     defaultConfig: { filters: {}, max_items: 20, max_rows: 5 },
   },
   dynamic_search: {
     component: asyncSection(() => import('src/features/library/sections/DynamicSearchSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/DynamicSearchConfigForm.vue'),
-    ),
     label: 'Dynamic Search',
     labelKey: 'pageLayouts.sectionTypes.dynamicSearch',
     defaultConfig: { filters: { sort_order: 'desc' }, max_items: 20 },
   },
   latest_items: {
     component: asyncSection(() => import('src/features/library/sections/LatestItemsSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/LatestItemsConfigForm.vue'),
-    ),
     label: 'Latest Items',
     labelKey: 'pageLayouts.sectionTypes.latestItems',
     defaultConfig: { max_items: 20 },
@@ -68,16 +52,12 @@ export const sectionRegistry = {
     component: asyncSection(
       () => import('src/features/library/sections/ContinueWatchingSection.vue'),
     ),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/ContinueWatchingConfigForm.vue'),
-    ),
     label: 'Continue Watching',
     labelKey: 'pageLayouts.sectionTypes.continueWatching',
     defaultConfig: {},
   },
   favorites: {
     component: asyncSection(() => import('src/features/library/sections/FavoritesSection.vue')),
-    configForm: null,
     label: 'Favorites',
     labelKey: 'pageLayouts.sectionTypes.favorites',
     defaultConfig: {},
@@ -86,23 +66,18 @@ export const sectionRegistry = {
     mediaType: 'GAMES',
     unique: true,
     component: asyncSection(() => import('src/features/gaming/launchers/GameLaunchersSection.vue')),
-    configForm: null,
     label: 'Launchers',
     labelKey: 'launchers.title',
     defaultConfig: {},
   },
   platforms: {
     component: asyncSection(() => import('src/features/library/sections/PlatformsSection.vue')),
-    configForm: null,
     label: 'Platforms',
     labelKey: 'pageLayouts.sectionTypes.platforms',
     defaultConfig: {},
   },
   trailers: {
     component: asyncSection(() => import('src/features/library/sections/TrailersSection.vue')),
-    configForm: defineAsyncComponent(
-      () => import('src/features/library/sections/configForms/TrailersConfigForm.vue'),
-    ),
     label: 'Trailers',
     labelKey: 'pageLayouts.sectionTypes.trailers',
     defaultConfig: { max_items: 20 },
@@ -115,11 +90,6 @@ export const sectionTypes = Object.keys(sectionRegistry)
 /** Runtime section component for a type, or null if unknown. */
 export function getSectionComponent(type) {
   return sectionRegistry[type]?.component || null
-}
-
-/** Config form component for a type (null when the type has no config form). */
-export function getSectionConfigForm(type) {
-  return sectionRegistry[type]?.configForm || null
 }
 
 /**
