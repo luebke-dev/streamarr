@@ -109,23 +109,28 @@ class TestInitializeDefaultLibraries:
         }
 
     @pytest.mark.asyncio
-    async def test_legacy_and_current_settings_share_permissions_and_path(self, db_session):
+    async def test_library_edits_keep_permissions_and_scanner_in_sync(self, db_session):
         from streamarr.modules.libraries.services.library import LibraryConfigService
-        from streamarr.modules.settings.services.sections import SettingsSections
+        from streamarr.modules.settings.services.store import SettingsService
 
         service = LibraryService(db_session)
         service._plugins = {"BOOKS": service._plugins["BOOKS"]}
         [books] = await service.initialize_default_libraries()
-        legacy = SettingsSections(db_session)
+        settings = SettingsService(db_session)
         config = LibraryConfigService(db_session)
-        assert not (await legacy.get_libraries_enabled())["books_enabled"]
-        await legacy.update_library_settings("books", enabled=True, library_path="/mnt/books")
+        assert not await settings.is_library_enabled("books")
+        await config.write_type_settings(
+            "plugin.books", {"enable_library": True, "library_path": "/mnt/books"}
+        )
+        assert await settings.is_library_enabled("books")
         assert await config.read_type_settings("plugin.books", {}) == {
             "library_path": "/mnt/books", "enable_library": True,
         }
         await service.update_library(books.guid, enabled=False)
-        assert not (await legacy.get_library_settings("books"))["enable_library"]
-        assert not (await legacy.get_libraries_enabled())["books_enabled"]
+        assert not (await config.read_type_settings("plugin.books", {}))[
+            "enable_library"
+        ]
+        assert not await settings.is_library_enabled("books")
         assert await service.initialize_default_libraries() == []
         assert books.path == "/mnt/books"
 

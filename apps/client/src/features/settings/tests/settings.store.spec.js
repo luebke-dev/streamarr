@@ -47,17 +47,6 @@ describe('useSettingsStore', () => {
       expect(store.language).toBe('de-DE')
     })
 
-    it('has all libraries enabled by default', () => {
-      const store = useSettingsStore()
-      expect(store.libraries).toEqual({
-        movies: true,
-        shows: true,
-        music: true,
-        books: true,
-        games: true,
-      })
-    })
-
     it('has default site name', () => {
       const store = useSettingsStore()
       expect(store.siteName).toBe('Streamarr')
@@ -104,37 +93,6 @@ describe('useSettingsStore', () => {
   })
 
   describe('library getters', () => {
-    it('isMoviesEnabled reflects libraries.movies', () => {
-      const store = useSettingsStore()
-      expect(store.isMoviesEnabled).toBe(true)
-      store.libraries.movies = false
-      expect(store.isMoviesEnabled).toBe(false)
-    })
-
-    it('isShowsEnabled reflects libraries.shows', () => {
-      const store = useSettingsStore()
-      store.libraries.shows = false
-      expect(store.isShowsEnabled).toBe(false)
-    })
-
-    it('isMusicEnabled reflects libraries.music', () => {
-      const store = useSettingsStore()
-      store.libraries.music = false
-      expect(store.isMusicEnabled).toBe(false)
-    })
-
-    it('isBooksEnabled reflects libraries.books', () => {
-      const store = useSettingsStore()
-      store.libraries.books = false
-      expect(store.isBooksEnabled).toBe(false)
-    })
-
-    it('isGamesEnabled reflects libraries.games', () => {
-      const store = useSettingsStore()
-      store.libraries.games = false
-      expect(store.isGamesEnabled).toBe(false)
-    })
-
     it('isSubscriptionsEnabled defaults to false', () => {
       const store = useSettingsStore()
       expect(store.isSubscriptionsEnabled).toBe(false)
@@ -257,37 +215,6 @@ describe('useSettingsStore', () => {
     const store = useSettingsStore()
     await store.fetchAvailableLibraries()
     expect(store.availableLibraries.map((entry) => entry.type)).toEqual(['GAMES', 'BOOKS', 'MUSIC'])
-  })
-
-  describe('fetchLibrariesSettings', () => {
-    it('updates libraries from API response', async () => {
-      mockApi.get.mockResolvedValue({
-        data: {
-          movies_enabled: true,
-          shows_enabled: false,
-          music_enabled: true,
-          books_enabled: false,
-          games_enabled: true,
-        },
-      })
-      const store = useSettingsStore()
-      await store.fetchLibrariesSettings()
-      expect(store.libraries).toEqual({
-        movies: true,
-        shows: false,
-        music: true,
-        books: false,
-        games: true,
-      })
-      expect(store.librariesLoaded).toBe(true)
-    })
-
-    it('does not set librariesLoaded on error', async () => {
-      mockApi.get.mockRejectedValue(new Error('Network error'))
-      const store = useSettingsStore()
-      await store.fetchLibrariesSettings()
-      expect(store.librariesLoaded).toBe(false)
-    })
   })
 
   describe('fetchSubscriptionSettings', () => {

@@ -246,16 +246,9 @@ class MovieLibraryPlugin(VideoLibrary):
         Returns:
             str: Suggested folder name
         """
-        # Add IDs to media_info for template processing
-        if tmdb_id:
-            media_info = {**media_info, "tmdb_id": tmdb_id}
-        if imdb_id:
-            media_info = {**media_info, "imdb_id": imdb_id}
-
-        # Explicit argument first, then an operator-configured template, then
-        # the built-in convention.
-        if not template:
-            template = await self._configured_template(db, "plugin.movies.naming.folder")
+        template = template or await self._configured_template(
+            db, "plugin.movies.naming.folder"
+        )
         if template:
             return await self._apply_template(
                 template,
@@ -270,23 +263,12 @@ class MovieLibraryPlugin(VideoLibrary):
                 },
             )
 
-        # Default Trash Guide format
-        title = media_info.get("title", "Unknown Movie")
-        year = media_info.get("year", "")
-
-        clean_title = self._clean_title(title)
-
-        if year:
-            folder = f"{clean_title} ({year})"
-        else:
-            folder = clean_title
-
-        if tmdb_id:
-            folder += f" {{tmdb-{tmdb_id}}}"
-        elif imdb_id:
-            folder += f" {{imdb-{imdb_id}}}"
-
-        return folder
+        return self._default_folder_name(
+            media_info.get("title", "Unknown Movie"),
+            media_info.get("year"),
+            tmdb_id,
+            imdb_id,
+        )
 
     async def suggest_file_name(
         self,

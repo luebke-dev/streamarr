@@ -3,7 +3,7 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.api.dependencies import get_db_session
@@ -22,11 +22,8 @@ from streamarr.modules.settings.schemas.settings import (
     FriendsSettingsUpdate,
     InviteSettingsResponse,
     InviteSettingsUpdate,
-    LibrariesEnabledUpdate,
-    LibrarySettingsUpdate,
     LyricsSettingsResponse,
     LyricsSettingsUpdate,
-    NamingSettingsUpdate,
     NetworkRuntimeResponse,
     NetworkSettingsResponse,
     NetworkSettingsUpdate,
@@ -75,32 +72,6 @@ async def _log_settings_update(
         ),
         actor_guid=current_user.guid,
     )
-
-
-# Libraries endpoints - which libraries are enabled
-@router.get("/libraries")
-async def get_libraries_settings(
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_user),
-):
-    """Get which libraries are enabled (available to all authenticated users)"""
-    service = SettingsSections(session)
-    return await service.get_libraries_enabled()
-
-
-@router.put("/libraries")
-async def update_libraries_settings(
-    libraries_settings: LibrariesEnabledUpdate,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Update which libraries are enabled (admin only)"""
-    service = SettingsSections(session)
-    result = await service.update_libraries_enabled(
-        **libraries_settings.model_dump(exclude_none=True)
-    )
-    logger.info("Admin %s updated libraries settings", current_user.guid)
-    return result
 
 
 # Subscription Settings endpoints
@@ -550,69 +521,6 @@ async def trigger_storage_cleanup(
     return await service.trigger_storage_cleanup()
 
 
-# ============================================================================
-# Dynamic library settings - MUST be after all static routes to avoid conflicts
-# ============================================================================
-
-
-@router.get("/naming/{library_type}")
-async def get_naming_settings(
-    library_type: str,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Get naming settings for a library type"""
-    service = SettingsSections(session)
-    try:
-        return await service.get_naming_settings(library_type)
-    except ValueError:
-        raise HTTPException(
-            status_code=404, detail=f"Unknown library type: {library_type}"
-        )
-
-
-@router.put("/naming/{library_type}")
-async def update_naming_settings(
-    library_type: str,
-    naming_settings: NamingSettingsUpdate,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Update naming settings for a library type"""
-    service = SettingsSections(session)
-    try:
-        result = await service.update_naming_settings(
-            library_type, **naming_settings.model_dump(exclude_none=True)
-        )
-        logger.info(
-            "Admin %s updated naming settings for %s", current_user.guid, library_type
-        )
-        return result
-    except ValueError:
-        raise HTTPException(
-            status_code=404, detail=f"Unknown library type: {library_type}"
-        )
-
-
-@router.post("/naming/{library_type}/preview")
-async def preview_naming(
-    library_type: str,
-    preview_request: NamingSettingsUpdate,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Preview naming with example or custom data for a library type"""
-    service = SettingsSections(session)
-    try:
-        return await service.preview_naming(
-            library_type, **preview_request.model_dump(exclude_none=True)
-        )
-    except ValueError:
-        raise HTTPException(
-            status_code=404, detail=f"Unknown library type: {library_type}"
-        )
-
-
 # Permission Defaults endpoints
 @router.get("/permissions", response_model=PermissionSettingsResponse)
 async def get_permission_settings(
@@ -646,42 +554,3 @@ async def update_permission_settings(
     await _log_settings_update(session, current_user, "permissions", updates.keys())
 
     return await server_permissions(service)
-
-
-@router.get("/{library_type}")
-async def get_library_settings(
-    library_type: str,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Get settings for a library type including naming schema from plugin"""
-    service = SettingsSections(session)
-    try:
-        return await service.get_library_settings_with_schema(library_type)
-    except ValueError:
-        raise HTTPException(
-            status_code=404, detail=f"Unknown library type: {library_type}"
-        )
-
-
-@router.put("/{library_type}")
-async def update_library_settings(
-    library_type: str,
-    settings: LibrarySettingsUpdate,
-    session: AsyncSession = Depends(get_db_session),
-    current_user=Depends(get_current_superuser),
-):
-    """Update settings for a library type"""
-    service = SettingsSections(session)
-    try:
-        result = await service.update_library_settings(
-            library_type, **settings.model_dump(exclude_none=True)
-        )
-        logger.info(
-            "Admin %s updated library settings for %s", current_user.guid, library_type
-        )
-        return result
-    except ValueError:
-        raise HTTPException(
-            status_code=404, detail=f"Unknown library type: {library_type}"
-        )

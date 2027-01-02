@@ -1,19 +1,19 @@
 """Pydantic schemas for Settings API."""
 
+import re
 from typing import Literal
 
 from pydantic import (
-    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     StrictBool,
     field_validator,
     model_validator,
 )
 
 from streamarr.core.version import app_version
-from streamarr.modules.libraries.schemas.library import LibraryPath
 from streamarr.modules.transcoding.formats import VIDEO_SIZES, resolution_name
 from streamarr.modules.users.schemas.library_rules import AccountRules
 from streamarr.modules.users.schemas.user import UserPermissionOverride
@@ -240,6 +240,16 @@ class SystemSettingsUpdate(BaseModel):
     locale: str | None = None
     app_url: str | None = None
 
+    @field_validator("app_url")
+    @classmethod
+    def public_origin(cls, value: str | None) -> str | None:
+        if not value:
+            return value
+        # URL parsers can silently discard credentials or normalize /path/.. to /.
+        if not re.fullmatch(r"https?://[^/\\\s?#@]+/?", value, re.IGNORECASE):
+            raise ValueError("Expected an HTTP(S) origin without credentials or a path")
+        return str(HttpUrl(value)).removesuffix("/")
+
 
 # Network settings
 class NetworkSettingsResponse(BaseModel):
@@ -304,49 +314,6 @@ class StorageOverviewResponse(BaseModel):
     temp: DiskUsageResponse
     downloads: DiskUsageResponse
     libraries: dict[str, DiskUsageResponse]
-
-
-# Libraries enabled settings
-class LibrariesEnabledUpdate(BaseModel):
-    """Update which libraries are enabled."""
-
-    movies: bool | None = None
-    shows: bool | None = None
-    music: bool | None = None
-    games: bool | None = None
-    books: bool | None = None
-    audiobooks: bool | None = None
-
-
-# Naming settings
-class NamingSettingsUpdate(BaseModel):
-    """Update naming settings for a library type."""
-
-    folder_template: str | None = None
-    file_template: str | None = None
-    season_folder_template: str | None = None
-    folder: str | None = None
-    file: str | None = None
-    series_folder: str | None = None
-    season_folder: str | None = None
-    episode_file: str | None = None
-    author_folder: str | None = None
-    book_file: str | None = None
-    replace_illegal_characters: bool | None = None
-    colon_replacement: str | None = None
-    multi_episode_style: str | None = None
-
-
-# Library settings (generic)
-class LibrarySettingsUpdate(BaseModel):
-    """Update settings for a library type."""
-
-    enabled: bool | None = Field(
-        default=None, validation_alias=AliasChoices("enabled", "enable_library")
-    )
-    library_path: LibraryPath | None = None
-    enable_on_demand_downloads: bool | None = None
-    enable_prefetch_downloads: bool | None = None
 
 
 class PermissionSettingsResponse(AccountRules):

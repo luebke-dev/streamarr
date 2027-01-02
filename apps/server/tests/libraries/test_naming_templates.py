@@ -24,6 +24,30 @@ def movie_plugin() -> MovieLibraryPlugin:
     return MovieLibraryPlugin()
 
 
+@pytest.mark.parametrize("library", [MovieLibraryPlugin, ShowLibraryPlugin])
+async def test_default_folder_uses_one_id_and_omits_missing_year(library):
+    plugin = library()
+    media = {"title": "Original"}
+    assert await plugin.suggest_folder_name(media) == "Original"
+    assert (
+        await plugin.suggest_folder_name(media, imdb_id="tt12")
+        == "Original {imdb-tt12}"
+    )
+    assert (
+        await plugin.suggest_folder_name(media, tmdb_id=23, imdb_id="tt12")
+        == "Original {tmdb-23}"
+    )
+    assert media == {"title": "Original"}
+
+
+async def test_series_uses_embedded_id_unless_given_an_explicit_id(show_plugin):
+    media = {"title": "Series", "tmdb_id": 12}
+    assert await show_plugin.suggest_folder_name(media) == "Series {tmdb-12}"
+    assert (
+        await show_plugin.suggest_folder_name(media, tmdb_id=34) == "Series {tmdb-34}"
+    )
+
+
 class TestShowNamingTemplates:
     async def test_unset_template_keeps_the_trash_style_folder(
         self, db_session: AsyncSession, show_plugin: ShowLibraryPlugin

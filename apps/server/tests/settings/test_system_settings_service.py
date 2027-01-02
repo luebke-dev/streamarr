@@ -1,10 +1,14 @@
-"""Tests for SettingsSections (compatibility layer over SettingsService)."""
+"""Test the grouped settings used by the API."""
+
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.core.config import settings
 from streamarr.modules.settings.services.sections import SettingsSections
+from streamarr.modules.settings.services.store import SettingsService
 
 
 @pytest_asyncio.fixture
@@ -13,273 +17,95 @@ async def system_settings(db_session: AsyncSession) -> SettingsSections:
     return SettingsSections(db_session)
 
 
-class TestLibrarySettings:
-    """Tests for library enable/disable settings."""
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "section, prefix", [("lyrics", "lyrics"), ("subtitles", "subtitle")]
+)
+async def test_provider_settings_preserve_saved_keys(
+    system_settings, db_session, section, prefix, monkeypatch
+):
+    store = SettingsService(db_session)
+    key = f"{section}.provider_api_keys"
+    await store.set(key, {"saved": "retained"})
+    commit = AsyncMock(wraps=db_session.commit)
+    monkeypatch.setattr(db_session, "commit", commit)
+    update = getattr(system_settings, f"update_{prefix}_settings")
+    body = {
+        f"{prefix}_providers": ["saved", "added"],
+        f"{prefix}_provider_urls": {"added": "https://provider.example.org"},
+        f"{prefix}_provider_api_keys": {"saved": "  ", "added": "new-value"},
+    }
+    if section == "subtitles":
+        body.update(fallback_font_enabled=False, fallback_font_family="Example")
+    response = await update(**body)
+    commit.assert_awaited_once()
+    assert await store.get(key) == {"saved": "retained", "added": "new-value"}
+    for field, value in body.items():
+        if not field.endswith("api_keys"):
+            assert response[field] == value
+    assert response[f"{prefix}_provider_api_key_configured"] == {
+        "saved": True,
+        "added": True,
+    }
+    assert f"{prefix}_provider_api_keys" not in response
+    assert "retained" not in str(response)
+    assert "new-value" not in str(response)
 
-    @pytest.mark.asyncio
-    async def test_get_libraries_enabled_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test that all libraries are enabled by default."""
-        result = await system_settings.get_libraries_enabled()
 
-        assert result["movies_enabled"] is True
-        assert result["shows_enabled"] is True
-        assert result["music_enabled"] is True
-        assert result["books_enabled"] is True
-        assert result["games_enabled"] is True
-
-    @pytest.mark.asyncio
-    async def test_update_libraries_enabled(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating library enabled states."""
-        result = await system_settings.update_libraries_enabled(
-            movies_enabled=False,
-            games_enabled=False,
+@pytest.mark.asyncio
+async def test_provider_edit_does_not_change_cache_before_commit(
+    system_settings, db_session, monkeypatch
+):
+    store = SettingsService(db_session)
+    await store.set("lyrics.provider_api_keys", {"first": "keep"})
+    monkeypatch.setattr(
+        db_session, "commit", AsyncMock(side_effect=RuntimeError("write failed"))
+    )
+    with pytest.raises(RuntimeError, match="write failed"):
+        await system_settings.update_lyrics_settings(
+            lyrics_provider_api_keys={"first": "replacement"},
+            lyrics_providers=["first"],
         )
-
-        assert result["movies_enabled"] is False
-        assert result["games_enabled"] is False
-        # Unchanged
-        assert result["shows_enabled"] is True
-        assert result["music_enabled"] is True
-        assert result["books_enabled"] is True
-
-    @pytest.mark.asyncio
-    async def test_update_libraries_enabled_persists(
-        self, system_settings: SettingsSections
-    ):
-        """Test that library changes persist across reads."""
-        await system_settings.update_libraries_enabled(music_enabled=False)
-        result = await system_settings.get_libraries_enabled()
-        assert result["music_enabled"] is False
+    await db_session.rollback()
+    assert await store.get("lyrics.provider_api_keys") == {"first": "keep"}
+    assert await store.get("lyrics.providers") == []
 
 
-class TestMovieSettings:
-    """Tests for movie library settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_movie_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default movie settings."""
-        result = await system_settings.get_library_settings("movies")
-
-        assert result["enable_library"] is True
-        assert result["library_path"] == "/library/movies"
-        assert result["enable_on_demand_downloads"] is True
-        assert result["enable_prefetch_downloads"] is False
-        assert result["download_rules"] == []
-        assert result["on_demand_rules"] == []
-
-    @pytest.mark.asyncio
-    async def test_update_movie_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating movie settings."""
-        rules = [{"quality": "1080p", "source": "bluray"}]
-        result = await system_settings.update_library_settings(
-            "movies",
-            library_path="/custom/movies",
-            enable_prefetch_downloads=True,
-            download_rules=rules,
+@pytest.mark.asyncio
+async def test_system_edit_only_publishes_after_commit(
+    system_settings, db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "app_url", "https://before.example.org")
+    monkeypatch.setattr(settings.metadata, "locale", "de-DE")
+    before = await system_settings.get_system_settings()
+    monkeypatch.setattr(
+        db_session, "commit", AsyncMock(side_effect=RuntimeError("write failed"))
+    )
+    with pytest.raises(RuntimeError, match="write failed"):
+        await system_settings.update_system_settings(
+            site_name="After", locale="en-US", app_url="https://after.example.org"
         )
-
-        assert result["library_path"] == "/custom/movies"
-        assert result["enable_prefetch_downloads"] is True
-        assert result["download_rules"] == rules
-        # Unchanged defaults
-        assert result["enable_library"] is True
-        assert result["enable_on_demand_downloads"] is True
+    await db_session.rollback()
+    assert settings.app_url == "https://before.example.org"
+    assert settings.metadata.locale == "de-DE"
+    assert await system_settings.get_system_settings() == before
 
 
-class TestShowSettings:
-    """Tests for show library settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_show_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default show settings."""
-        result = await system_settings.get_library_settings("shows")
-
-        assert result["enable_library"] is True
-        assert result["library_path"] == "/library/shows"
-        assert result["hide_season_zero"] is False
-
-    @pytest.mark.asyncio
-    async def test_update_show_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating show settings."""
-        result = await system_settings.update_library_settings(
-            "shows",
-            hide_season_zero=True,
-            library_path="/custom/shows",
-        )
-
-        assert result["hide_season_zero"] is True
-        assert result["library_path"] == "/custom/shows"
-
-
-class TestMusicSettings:
-    """Tests for music library settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_music_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default music settings."""
-        result = await system_settings.get_library_settings("music")
-
-        assert result["enable_library"] is True
-        assert result["library_path"] == "/library/music"
-
-    @pytest.mark.asyncio
-    async def test_update_music_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating music settings."""
-        result = await system_settings.update_library_settings(
-            "music",
-            enable_library=False,
-            library_path="/custom/music",
-        )
-
-        assert result["enable_library"] is False
-        assert result["library_path"] == "/custom/music"
-
-
-class TestBooksSettings:
-    """Tests for books library settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_books_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default books settings."""
-        result = await system_settings.get_library_settings("books")
-
-        assert result["enable_library"] is True
-        assert result["library_path"] == "/library/books"
-
-    @pytest.mark.asyncio
-    async def test_update_books_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating books settings."""
-        result = await system_settings.update_library_settings(
-            "books",
-            enable_library=False,
-            library_path="/custom/books",
-        )
-
-        assert result["enable_library"] is False
-        assert result["library_path"] == "/custom/books"
-
-
-class TestGamesSettings:
-    """Tests for games library settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_games_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default games settings."""
-        result = await system_settings.get_library_settings("games")
-
-        assert result["enable_library"] is True
-        assert result["library_path"] == "/library/games"
-
-    @pytest.mark.asyncio
-    async def test_update_games_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating games settings."""
-        result = await system_settings.update_library_settings(
-            "games",
-            library_path="/custom/games",
-        )
-
-        assert result["library_path"] == "/custom/games"
-        assert result["enable_library"] is True  # unchanged
-
-
-class TestMetadataSettings:
-    """Tests for metadata provider settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_metadata_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default metadata settings."""
-        result = await system_settings.get_metadata_settings()
-
-        assert result["tmdb_api_key"] is None
-        assert result["igdb_client_id"] is None
-        assert result["igdb_client_secret"] is None
-        assert result["locale"] == "de-DE"
-
-    @pytest.mark.asyncio
-    async def test_update_metadata_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating metadata settings."""
-        result = await system_settings.update_metadata_settings(
-            tmdb_api_key="tmdb-key-123",
-            igdb_client_id="igdb-id",
-            igdb_client_secret="igdb-secret",
-            locale="en-US",
-        )
-
-        assert result["tmdb_api_key"] == "tmdb-key-123"
-        assert result["igdb_client_id"] == "igdb-id"
-        assert result["igdb_client_secret"] == "igdb-secret"
-        assert result["locale"] == "en-US"
-        # Unchanged
-
-
-class TestEmailSettings:
-    """Tests for email settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_email_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default email settings."""
-        result = await system_settings.get_email_settings()
-
-        assert result["enabled"] is False
-        assert result["smtp_host"] == "localhost"
-        assert result["smtp_port"] == 587
-        assert result["smtp_use_tls"] is True
-        assert result["smtp_use_ssl"] is False
-        assert result["from_email"] == "noreply@streamarr.media"
-        assert result["from_name"] == "Streamarr"
-
-    @pytest.mark.asyncio
-    async def test_update_email_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating email settings."""
-        result = await system_settings.update_email_settings(
-            enabled=True,
-            smtp_host="smtp.gmail.com",
-            smtp_port=465,
-            smtp_user="user@gmail.com",
-            smtp_password="secret",
-            smtp_use_ssl=True,
-            smtp_use_tls=False,
-        )
-
-        assert result["enabled"] is True
-        assert result["smtp_host"] == "smtp.gmail.com"
-        assert result["smtp_port"] == 465
-        assert result["smtp_user"] == "user@gmail.com"
-        assert result["smtp_password"] == "secret"
-        assert result["smtp_use_ssl"] is True
-        assert result["smtp_use_tls"] is False
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "section", ["network", "storage", "system", "lyrics", "subtitle"]
+)
+async def test_settings_section_reads_all_fields_in_one_query(
+    system_settings, db_session, section, monkeypatch
+):
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    read = getattr(system_settings, f"get_{section}_settings")
+    values = await read()
+    assert len(values) >= 3
+    execute.assert_awaited_once()
+    assert await read() == values
+    execute.assert_awaited_once()
 
 
 class TestTranscodingSettings:
@@ -316,154 +142,35 @@ class TestTranscodingSettings:
         assert reset["ffmpeg_image"] is None
 
 
-class TestInviteSettings:
-    """Tests for invite settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_invite_settings_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default invite settings."""
-        result = await system_settings.get_invite_settings()
-
-        assert result["enabled"] is True
-        assert result["default_expiry_hours"] == 72
-        assert result["max_expiry_hours"] == 168
-        assert result["allow_multiple_uses"] is False
-        assert result["require_admin_creation"] is False
-
-    @pytest.mark.asyncio
-    async def test_update_invite_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating invite settings."""
-        result = await system_settings.update_invite_settings(
-            enabled=False,
-            default_expiry_hours=24,
-            require_admin_creation=True,
-        )
-
-        assert result["enabled"] is False
-        assert result["default_expiry_hours"] == 24
-        assert result["require_admin_creation"] is True
-        # Unchanged
-        assert result["max_expiry_hours"] == 168
-
-
-class TestNamingSettings:
-    """Tests for naming template settings."""
-
-    @pytest.mark.asyncio
-    async def test_get_show_naming_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default show naming settings."""
-        result = await system_settings.get_naming_settings("shows")
-
-        assert result["series_folder"] == "{series_title} ({series_year})"
-        assert result["season_folder"] == "Season {season_number_2}"
-        assert result["multi_episode_style"] == "extend"
-        assert result["replace_illegal_characters"] is True
-        assert result["colon_replacement"] == " -"
-
-    @pytest.mark.asyncio
-    async def test_update_show_naming_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating show naming settings."""
-        result = await system_settings.update_naming_settings(
-            "shows",
-            series_folder="{series_title}",
-            season_folder="S{season_number_2}",
-            colon_replacement="_",
-        )
-
-        assert result["series_folder"] == "{series_title}"
-        assert result["season_folder"] == "S{season_number_2}"
-        assert result["colon_replacement"] == "_"
-
-    @pytest.mark.asyncio
-    async def test_get_movie_naming_defaults(
-        self, system_settings: SettingsSections
-    ):
-        """Test default movie naming settings."""
-        result = await system_settings.get_naming_settings("movies")
-
-        assert result["folder"] == "{movie_title} ({movie_year})"
-        assert result["file"] == "{movie_title} ({movie_year})"
-        assert result["replace_illegal_characters"] is True
-        assert result["colon_replacement"] == " -"
-
-    @pytest.mark.asyncio
-    async def test_update_movie_naming_settings(
-        self, system_settings: SettingsSections
-    ):
-        """Test updating movie naming settings."""
-        result = await system_settings.update_naming_settings(
-            "movies",
-            folder="{movie_title} [{movie_year}]",
-            file="{movie_title}",
-        )
-
-        assert result["folder"] == "{movie_title} [{movie_year}]"
-        assert result["file"] == "{movie_title}"
-        assert result["replace_illegal_characters"] is True  # unchanged
-
-
 class TestSettingsIntegration:
     """Integration tests across multiple setting categories."""
 
     @pytest.mark.asyncio
-    async def test_settings_isolation(self, system_settings: SettingsSections):
-        """Test that different setting categories don't interfere with each other."""
-        # Update movie settings
-        await system_settings.update_library_settings("movies", library_path="/movies")
-        # Update show settings
-        await system_settings.update_library_settings("shows", library_path="/shows")
-
-        movies = await system_settings.get_library_settings("movies")
-        shows = await system_settings.get_library_settings("shows")
-
-        assert movies["library_path"] == "/movies"
-        assert shows["library_path"] == "/shows"
-
-    @pytest.mark.asyncio
     async def test_full_settings_roundtrip(
-        self, system_settings: SettingsSections
+        self, system_settings: SettingsSections, monkeypatch
     ):
         """Test a full get-update-get cycle across all settings categories."""
-        # Disable all optional features
-        await system_settings.update_libraries_enabled(
-            movies_enabled=True,
-            shows_enabled=True,
-            music_enabled=False,
-            books_enabled=False,
-            games_enabled=False,
+        monkeypatch.setattr(settings.invites, "enabled", True)
+        await system_settings.update_network_settings(
+            enable_https=True, remote_access_enabled=False
         )
-        await system_settings.update_email_settings(enabled=True)
         await system_settings.update_transcoding_settings(enabled=True)
-        await system_settings.update_invite_settings(enabled=False)
+        await system_settings.update_invite_enabled(invites_enabled=False)
 
         # Verify all changes persisted
-        libs = await system_settings.get_libraries_enabled()
-        assert libs["movies_enabled"] is True
-        assert libs["music_enabled"] is False
-        assert libs["books_enabled"] is False
-
-        email = await system_settings.get_email_settings()
-        assert email["enabled"] is True
+        network = await system_settings.get_network_settings()
+        assert network["enable_https"] is True
+        assert network["remote_access_enabled"] is False
 
         transcoding = await system_settings.get_transcoding_settings()
         assert transcoding["enabled"] is True
 
-        invites = await system_settings.get_invite_settings()
-        assert invites["enabled"] is False
+        invites = await system_settings.get_invite_enabled()
+        assert invites["invites_enabled"] is settings.invites.enabled is False
 
 
 @pytest.mark.asyncio
 async def test_transcoding_batch_preserves_false_zero_and_empty(system_settings, db_session, monkeypatch):
-    from unittest.mock import AsyncMock
-
     commit = AsyncMock(wraps=db_session.commit)
     monkeypatch.setattr(db_session, "commit", commit)
     result = await system_settings.update_transcoding_settings(

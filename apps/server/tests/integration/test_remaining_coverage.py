@@ -62,12 +62,6 @@ class TestShowPluginBasicInfo:
         assert "options" in schema
         assert len(schema["variables"]) > 0
 
-    def test_get_settings_schema(self):
-        plugin = _make_show_plugin()
-        schema = plugin.get_settings_schema()
-        assert "enable_library" in schema
-        assert "library_path" in schema
-
     def test_get_preview_data(self):
         plugin = _make_show_plugin()
         data = plugin.get_preview_data()

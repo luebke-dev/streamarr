@@ -32,8 +32,8 @@ from streamarr.modules.users.models.user import User
 # ===========================================================================
 
 
-class TestSystemSettingsStorageAndCoordinator:
-    """Cover get/update for storage, coordinator, system, subscription, invite-enable."""
+class TestSystemAndStorageSettings:
+    """Cover get/update for storage, system, subscription, invite-enable."""
 
     @pytest_asyncio.fixture
     async def svc(self, db_session: AsyncSession):
@@ -69,27 +69,6 @@ class TestSystemSettingsStorageAndCoordinator:
         assert result["cleanup_interval_hours"] == 12
 
     @pytest.mark.asyncio
-    async def test_get_coordinator_settings_defaults(self, svc):
-        result = await svc.get_coordinator_settings()
-        assert result["url"] == "http://coordinator:8080"
-        assert result["default_runtime_profile"] == "gow-app"
-        assert result["default_fps"] == 60
-        assert result["default_bitrate_kbps"] == 10000
-
-    @pytest.mark.asyncio
-    async def test_update_coordinator_settings(self, svc):
-        result = await svc.update_coordinator_settings(
-            url="http://custom:9090",
-            default_runtime_profile="gow-app",
-            default_fps=30,
-            default_bitrate_kbps=5000,
-        )
-        assert result["url"] == "http://custom:9090"
-        assert result["default_runtime_profile"] == "gow-app"
-        assert result["default_fps"] == 30
-        assert result["default_bitrate_kbps"] == 5000
-
-    @pytest.mark.asyncio
     async def test_get_system_settings_defaults(self, svc):
         result = await svc.get_system_settings()
         assert result["site_name"] == "Streamarr"
@@ -123,46 +102,6 @@ class TestSystemSettingsStorageAndCoordinator:
     async def test_update_invite_enabled(self, svc):
         result = await svc.update_invite_enabled(invites_enabled=False)
         assert result["invites_enabled"] is False
-
-
-class TestSystemSettingsPreviewNaming:
-    """Cover preview_naming and get_library_settings_with_schema."""
-
-    @pytest_asyncio.fixture
-    async def svc(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.sections import SettingsSections
-
-        return SettingsSections(db_session)
-
-    @pytest.mark.asyncio
-    async def test_preview_naming(self, svc):
-        result = await svc.preview_naming("movies")
-        assert "folder" in result
-        assert "file" in result
-        assert "full_path" in result
-        assert "/" in result["full_path"]
-
-    @pytest.mark.asyncio
-    async def test_preview_naming_unknown_type(self, svc):
-        with pytest.raises(ValueError, match="Unknown library type"):
-            await svc.preview_naming("nonexistent_type")
-
-    @pytest.mark.asyncio
-    async def test_get_library_settings_with_schema(self, svc):
-        result = await svc.get_library_settings_with_schema("movies")
-        assert "naming_schema" in result
-
-    @pytest.mark.asyncio
-    async def test_get_library_settings_with_schema_missing_naming(self, svc):
-        """Covers the except branch when get_naming_schema is unavailable."""
-        with patch("streamarr.modules.libraries.types.get_plugin_instance") as mock_gpi:
-            mock_plugin = MagicMock()
-            mock_plugin.get_settings_schema.return_value = {}
-            mock_plugin.get_naming_schema.side_effect = AttributeError("no such method")
-            mock_gpi.return_value = mock_plugin
-
-            result = await svc.get_library_settings_with_schema("movies")
-            assert result["naming_schema"] is None
 
 
 class TestSystemSettingsStorageOverviewAndCleanup:
@@ -1418,38 +1357,6 @@ class TestGroupServiceEdgeCases:
 
 
 # ===========================================================================
-# SettingsSections - unknown library type
-# ===========================================================================
-
-
-class TestSystemSettingsUnknownLibraryType:
-    """Cover error paths for unknown library types."""
-
-    @pytest_asyncio.fixture
-    async def svc(self, db_session: AsyncSession):
-        from streamarr.modules.settings.services.sections import SettingsSections
-
-        return SettingsSections(db_session)
-
-    @pytest.mark.asyncio
-    async def test_get_library_settings_unknown_type(self, svc):
-        with pytest.raises(ValueError, match="Unknown library type"):
-            await svc.get_library_settings("nonexistent_type")
-
-    @pytest.mark.asyncio
-    async def test_update_library_settings_unknown_type(self, svc):
-        with pytest.raises(ValueError, match="Unknown library type"):
-            await svc.update_library_settings(
-                "nonexistent_type", library_path="/foo"
-            )
-
-    @pytest.mark.asyncio
-    async def test_get_naming_settings_unknown_type(self, svc):
-        with pytest.raises(ValueError, match="Unknown library type"):
-            await svc.get_naming_settings("nonexistent_type")
-
-
-# ===========================================================================
 # SettingsSections - update methods with None values (no-op branches)
 # ===========================================================================
 
@@ -1464,13 +1371,6 @@ class TestSystemSettingsUpdateNoneValues:
         return SettingsSections(db_session)
 
     @pytest.mark.asyncio
-    async def test_update_email_settings_none_values(self, svc):
-        """All None values should leave defaults unchanged."""
-        result = await svc.update_email_settings()
-        assert result["enabled"] is False
-        assert result["smtp_host"] == "localhost"
-
-    @pytest.mark.asyncio
     async def test_update_transcoding_settings_none_values(self, svc):
         result = await svc.update_transcoding_settings()
         assert result["enabled"] is False
@@ -1479,16 +1379,6 @@ class TestSystemSettingsUpdateNoneValues:
     async def test_update_storage_settings_none_values(self, svc):
         result = await svc.update_storage_settings()
         assert result["temp_max_age_hours"] == 2.0
-
-    @pytest.mark.asyncio
-    async def test_update_invite_settings_none_values(self, svc):
-        result = await svc.update_invite_settings()
-        assert result["enabled"] is True
-
-    @pytest.mark.asyncio
-    async def test_update_coordinator_settings_none_values(self, svc):
-        result = await svc.update_coordinator_settings()
-        assert result["url"] == "http://coordinator:8080"
 
     @pytest.mark.asyncio
     async def test_update_system_settings_none_values(self, svc):
@@ -1504,21 +1394,3 @@ class TestSystemSettingsUpdateNoneValues:
     async def test_update_invite_enabled_none_values(self, svc):
         result = await svc.update_invite_enabled()
         assert result["invites_enabled"] is True
-
-    @pytest.mark.asyncio
-    async def test_update_libraries_enabled_ignores_non_enabled_keys(self, svc):
-        """Keys not ending in _enabled should be ignored."""
-        result = await svc.update_libraries_enabled(some_random_key="value")
-        # Should just return current state without error
-        assert isinstance(result, dict)
-
-    @pytest.mark.asyncio
-    async def test_update_metadata_settings_partial(self, svc):
-        """Only update igdb credentials, leave others unchanged."""
-        result = await svc.update_metadata_settings(
-            igdb_client_id="ig-id",
-            igdb_client_secret="ig-sec",
-        )
-        assert result["igdb_client_id"] == "ig-id"
-        assert result["igdb_client_secret"] == "ig-sec"
-        assert result["tmdb_api_key"] is None

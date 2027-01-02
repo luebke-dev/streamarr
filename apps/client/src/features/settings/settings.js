@@ -8,28 +8,6 @@ import { logger } from 'src/shared/utils/logger'
 import { listLibraries } from 'src/features/admin/libraries/libraryAdminService'
 import { getSystemSettings, saveSystemSettings } from 'src/features/admin/system/systemAdminService'
 
-// Shared libraries <-> API field mapping, used by both fetch and update so the
-// two directions can never drift apart.
-function librariesFromResponse(data) {
-  return {
-    movies: data.movies_enabled,
-    shows: data.shows_enabled,
-    music: data.music_enabled,
-    books: data.books_enabled,
-    games: data.games_enabled,
-  }
-}
-
-function librariesToPayload(settings) {
-  return {
-    movies_enabled: settings.movies,
-    shows_enabled: settings.shows,
-    music_enabled: settings.music,
-    books_enabled: settings.books,
-    games_enabled: settings.games,
-  }
-}
-
 export const useSettingsStore = defineStore('settings', {
   state: () => ({
     language: resolveUiLocale(LocalStorage.getItem('user-language')),
@@ -38,16 +16,6 @@ export const useSettingsStore = defineStore('settings', {
     publicUrl: '',
     siteNameLoaded: false,
     siteNameError: null,
-    // Library settings
-    libraries: {
-      movies: true,
-      shows: true,
-      music: true,
-      books: true,
-      games: true,
-    },
-    librariesLoaded: false,
-    librariesError: null,
     // Available library plugins
     availableLibraries: [],
     availableLibrariesLoaded: false,
@@ -74,11 +42,6 @@ export const useSettingsStore = defineStore('settings', {
     currentLanguage: (state) =>
       UI_LANGUAGES.find((lang) => lang.value === state.language) || UI_LANGUAGES[0],
     getSiteName: (state) => state.siteName,
-    isMoviesEnabled: (state) => state.libraries.movies,
-    isShowsEnabled: (state) => state.libraries.shows,
-    isMusicEnabled: (state) => state.libraries.music,
-    isBooksEnabled: (state) => state.libraries.books,
-    isGamesEnabled: (state) => state.libraries.games,
     isSubscriptionsEnabled: (state) => supportsBilling && state.subscriptionsEnabled,
     isInvitesEnabled: (state) => state.invitesEnabled,
     isFriendsEnabled: (state) => state.friendsEnabled,
@@ -149,19 +112,6 @@ export const useSettingsStore = defineStore('settings', {
       }
     },
 
-    async fetchLibrariesSettings() {
-      this.librariesError = null
-      try {
-        const response = await api.get('/api/settings/libraries')
-        this.libraries = librariesFromResponse(response.data)
-        this.librariesLoaded = true
-      } catch (error) {
-        this.librariesError = error
-        logger.error('Failed to fetch libraries settings:', error)
-        // Keep default values (all enabled)
-      }
-    },
-
     async fetchAvailableLibraries() {
       this.availableLibrariesError = null
       try {
@@ -172,17 +122,6 @@ export const useSettingsStore = defineStore('settings', {
         this.availableLibrariesError = error
         logger.error('Failed to fetch configured libraries:', error)
         this.availableLibraries = []
-      }
-    },
-
-    async updateLibrariesSettings(settings) {
-      try {
-        const response = await api.put('/api/settings/libraries', librariesToPayload(settings))
-        this.libraries = librariesFromResponse(response.data)
-        return true
-      } catch (error) {
-        logger.error('Failed to update libraries settings:', error)
-        throw error
       }
     },
 

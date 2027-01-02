@@ -58,27 +58,6 @@ async def test_variants(db_session, test_user, tmp_path):
     assert result.status == "ready" and result.file_path == str(path)
 
 
-@pytest.mark.parametrize("legacy", [True, False])
-async def test_prefetch(db_session, test_user, legacy):
-    show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
-    season = await _create_media_item(
-        db_session,
-        media_type=MediaType.SHOWS if legacy else MediaType.SEASONS,
-        parent_guid=show.guid,
-    )
-    episode = await _create_media_item(
-        db_session,
-        media_type=MediaType.SHOWS if legacy else MediaType.EPISODES,
-        parent_guid=season.guid,
-    )
-    with patch(
-        "streamarr.modules.settings.services.sections.SettingsSections.get_library_settings",
-        AsyncMock(return_value={}),
-    ) as check:
-        await prefetch_next_episode(db_session, episode.guid, user_guid=test_user.guid)
-        check.assert_awaited_once()
-
-
 async def test_episode_search(db_session, test_user):
     from streamarr.modules.playback.services.availability import _maybe_trigger_search
 
@@ -179,8 +158,9 @@ async def test_failed_search(db_session, test_user):
 
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_prefetch_across_seasons_respects_the_current_user(
-    db_session, test_superuser, legacy
+    db_session, test_superuser, legacy, client, admin_headers
 ):
+    from streamarr.modules.media.services.media import MediaService
     from streamarr.modules.playback.queries import current_download
 
     show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
@@ -200,11 +180,23 @@ async def test_prefetch_across_seasons_respects_the_current_user(
                 sequence_number=1,
             )
         )
+    # Until an admin opts in, even finding the next episode is unnecessary.
+    with patch.object(
+        MediaService, "get_next_sibling", new_callable=AsyncMock
+    ) as sibling:
+        await prefetch_next_episode(
+            db_session, episodes[0].guid, user_guid=test_superuser.guid
+        )
+        sibling.assert_not_awaited()
+
+    response = await client.put(
+        "/api/libraries/shows/config",
+        headers=admin_headers,
+        json={"enable_prefetch_downloads": True},
+    )
+    assert response.status_code == 200
+    assert response.json()["enable_prefetch_downloads"] is True
     with (
-        patch(
-            "streamarr.modules.settings.services.sections.SettingsSections.get_library_settings",
-            AsyncMock(return_value={"enable_prefetch_downloads": True}),
-        ),
         patch(
             "streamarr.modules.acquisition.services.policy.instant",
             AsyncMock(return_value=True),

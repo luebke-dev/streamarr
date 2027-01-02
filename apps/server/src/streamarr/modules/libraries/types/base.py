@@ -8,10 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from streamarr.modules.libraries.services.library_paths import validate_library_path
-from streamarr.modules.libraries.types.categories import (
-    default_library_path,
-    library_defaults,
-)
+from streamarr.modules.libraries.types.categories import default_library_path
 from streamarr.shared.dates import publication_time
 
 logger = logging.getLogger(__name__)
@@ -833,14 +830,6 @@ class LibraryBase(ABC):
             "options": {"replace_illegal_characters": True, "colon_replacement": " -"},
         }
 
-    def get_settings_schema(self) -> dict[str, Any]:
-        defaults = library_defaults(self.get_library_type())
-        enabled = defaults.pop("enabled")
-        return {
-            "enable_library": {"default": enabled, "key": "enabled"},
-            **{name: {"default": value} for name, value in defaults.items()},
-        }
-
     def get_preview_data(self) -> dict[str, Any]:
         """
         Get sample media data for naming preview.
@@ -851,17 +840,15 @@ class LibraryBase(ABC):
         return {"title": "Sample Title", "year": 2024}
 
     def naming_values(self, values: dict[str, Any]) -> dict[str, Any]:
-        """Normalize generic and legacy form keys before saving or previewing."""
+        """Map shared folder/file fields to the plugin's naming schema."""
         defaults = self.get_naming_schema().get("defaults", {})
         result = {key: value for key, value in values.items() if value is not None}
-        for role in ("folder", "file", "season_folder"):
-            target = next(
-                (key for key in defaults if key == role or (key.endswith(f"_{role}") and key != "season_folder")),
-                role,
-            )
-            for alias in (role, f"{role}_template"):
-                if alias != target and alias in result:
-                    result.setdefault(target, result.pop(alias))
+        for key in defaults:
+            if key == "season_folder":
+                continue
+            role = key.rsplit("_", 1)[-1]
+            if key != role and role in ("folder", "file") and role in result:
+                result.setdefault(key, result.pop(role))
         return result
 
     async def preview_names(
@@ -916,16 +903,21 @@ class LibraryBase(ABC):
             logger.debug("suggest_folder_name: template=%r -> %r", template, result)
             return result
 
-        title = media_info.get("title", "Unknown")
-        year = media_info.get("year", "")
+        return self._default_folder_name(
+            media_info.get("title", "Unknown"), media_info.get("year"), tmdb_id, imdb_id
+        )
 
-        clean_title = self._clean_title(title)
-
+    def _default_folder_name(
+        self,
+        title: str,
+        year: int | str | None,
+        tmdb_id: int | None,
+        imdb_id: str | None,
+    ) -> str:
+        """Use the cleaned title, optional year and at most one external ID."""
+        folder = self._clean_title(title)
         if year:
-            folder = f"{clean_title} ({year})"
-        else:
-            folder = clean_title
-
+            folder += f" ({year})"
         if tmdb_id:
             folder += f" {{tmdb-{tmdb_id}}}"
         elif imdb_id:

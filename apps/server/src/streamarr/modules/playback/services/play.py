@@ -450,7 +450,7 @@ async def _prefetch_target(db: AsyncSession, current_episode_id: UUID):
         is_episode_candidate,
         season_type,
     )
-    from streamarr.modules.settings.services.sections import SettingsSections
+    from streamarr.modules.settings.services.store import SettingsService
 
     unified_service = MediaService(db)
 
@@ -469,10 +469,7 @@ async def _prefetch_target(db: AsyncSession, current_episode_id: UUID):
     ):
         return None
 
-    # Check if prefetch downloads are enabled
-    settings_service = SettingsSections(db)
-    show_settings = await settings_service.get_library_settings("shows")
-    if not show_settings.get("enable_prefetch_downloads", False):
+    if not await SettingsService(db).get("plugin.shows.enable_prefetch_downloads"):
         logger.info("Prefetch downloads disabled for shows, skipping")
         return None
 

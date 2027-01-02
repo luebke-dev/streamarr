@@ -292,23 +292,7 @@ class ShowLibraryPlugin(VideoLibrary):
                 },
             )
 
-        clean_title = self._clean_title(title)
-
-        if year:
-            folder = f"{clean_title} ({year})"
-        else:
-            folder = clean_title
-
-        # Use TMDb ID following Plex naming scheme from Trash Guide
-        if tmdb_id:
-            folder += f" {{tmdb-{tmdb_id}}}"
-        elif imdb_id:
-            # Fallback to IMDb if no TMDb ID available
-            folder += f" {{imdb-{imdb_id}}}"
-
-        return folder
-
-        return folder
+        return self._default_folder_name(title, year, tmdb_id, imdb_id)
 
     async def suggest_season_folder_name(
         self, season_number: int | None, db: Any = None, *, template: str | None = None

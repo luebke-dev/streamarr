@@ -1,16 +1,22 @@
 """Typed settings sections and validation over the shared key-value store."""
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.core.config import apply_database_settings
 from streamarr.core.config import settings as app_settings
 from streamarr.infrastructure.storage import HLS_ROOT
-from streamarr.modules.libraries.services.library import LibraryConfigService
 from streamarr.modules.settings.schemas.settings import (
     AutomationSettingsResponse,
     AutomationSettingsUpdate,
+    NetworkSettingsResponse,
+    OIDCSettingsResponse,
+    OIDCSettingsUpdate,
+    StorageSettingsResponse,
+    SystemSettingsUpdate,
     TranscodingSettingsUpdate,
 )
 from streamarr.modules.settings.services.store import SettingsService
@@ -20,250 +26,28 @@ logger = logging.getLogger(__name__)
 
 
 class SettingsSections:
-    """Resolve grouped API settings, plugin defaults and schema-specific updates."""
+    """Read and update grouped server settings."""
 
     def __init__(self, session: AsyncSession):
         self.session = session
         self._settings_service = SettingsService(session)
 
-    async def _set_section(
-        self, section: str, *, nullable: tuple[str, ...] = (), **values: Any
-    ) -> None:
-        await self._settings_service.set_many(
-            {
-                f"{section}.{key}": value
-                for key, value in values.items()
-                if value is not None or key in nullable
-            }
-        )
-
-    # ==================== Dynamic Library Settings ====================
-
-    async def get_libraries_enabled(self) -> dict[str, bool]:
-        """Get which libraries are enabled (dynamic from registered plugins)."""
-        from streamarr.modules.libraries.types import get_available_media_types
-
-        keys = {
-            f"{name.lower()}_enabled": f"plugin.{name.lower()}.enabled"
-            for name in get_available_media_types()
-        }
-        values = await self._settings_service.get_many(
-            list(keys.values()), default=True
-        )
+    async def _get_section(self, section: str, fields: Iterable[str]) -> dict[str, Any]:
+        """Read only the section's declared fields using the store's defaults."""
+        keys = {field: f"{section}.{field}" for field in fields}
+        values = await self._settings_service.get_many(list(keys.values()))
         return {field: values[key] for field, key in keys.items()}
 
-    async def update_libraries_enabled(self, **kwargs) -> dict[str, bool]:
-        """Update which libraries are enabled."""
-        for key, value in kwargs.items():
-            if value is not None:
-                media_type = key.removesuffix("_enabled")
-                logger.info("Library %s enabled=%s", media_type, value)
-                await LibraryConfigService(self.session).write_type_settings(
-                    f"plugin.{media_type}", {"enable_library": value}
-                )
-        return await self.get_libraries_enabled()
-
-    async def get_library_settings(self, library_type: str) -> dict[str, Any]:
-        """Get settings for any library type dynamically from plugin schema."""
-        from streamarr.modules.libraries.types import get_plugin_instance
-
-        plugin = get_plugin_instance(library_type)
-        if not plugin:
-            logger.warning(
-                "Requested settings for unknown library type: %s", library_type
-            )
-            raise ValueError(f"Unknown library type: {library_type}")
-
-        schema = plugin.get_settings_schema()
-        defaults = {
-            field.get("key", name): field["default"] for name, field in schema.items()
-        }
-        values = await LibraryConfigService(self.session).read_type_settings(
-            f"plugin.{library_type.lower()}", defaults
-        )
-        return {
-            **{name: values[field.get("key", name)] for name, field in schema.items()},
-            "enable_library": values["enable_library"],
-            "library_path": values["library_path"],
-        }
-
-    async def update_library_settings(
-        self, library_type: str, **kwargs
+    async def _set_section(
+        self, section: str, *, nullable: tuple[str, ...] = (), **values: Any
     ) -> dict[str, Any]:
-        """Update settings for any library type."""
-        from streamarr.modules.libraries.types import get_plugin_instance
-
-        plugin = get_plugin_instance(library_type)
-        if not plugin:
-            logger.warning(
-                "Cannot update settings for unknown library type: %s", library_type
-            )
-            raise ValueError(f"Unknown library type: {library_type}")
-
-        schema = plugin.get_settings_schema()
-        prefix = library_type.lower()
-        values = {}
-        for field_name, value in kwargs.items():
-            key = schema.get(field_name, {}).get("key", field_name)
-            values["enable_library" if key == "enabled" else key] = value
-        await LibraryConfigService(self.session).write_type_settings(
-            f"plugin.{prefix}", values
-        )
-        logger.debug(
-            "Updated library settings for %s: %s", library_type, list(kwargs.keys())
-        )
-        return await self.get_library_settings(library_type)
-
-    async def get_library_settings_with_schema(
-        self, library_type: str
-    ) -> dict[str, Any]:
-        """Get library settings including naming schema from plugin."""
-        settings = await self.get_library_settings(library_type)
-        try:
-            from streamarr.modules.libraries.types import get_plugin_instance
-
-            plugin = get_plugin_instance(library_type)
-            if plugin:
-                settings["naming_schema"] = plugin.get_naming_schema()
-        except Exception:
-            logger.warning(
-                "Failed to load naming schema for library type %s",
-                library_type,
-                exc_info=True,
-            )
-            settings["naming_schema"] = None
-        return settings
-
-    async def get_naming_settings(self, library_type: str) -> dict[str, Any]:
-        """Get naming settings for any library type from plugin's naming schema."""
-        from streamarr.modules.libraries.types import get_plugin_instance
-
-        plugin = get_plugin_instance(library_type)
-        if not plugin:
-            raise ValueError(f"Unknown library type: {library_type}")
-
-        return await LibraryConfigService(self.session).read_naming(
-            f"plugin.{library_type.lower()}", plugin.get_naming_schema()
-        )
-
-    async def update_naming_settings(
-        self, library_type: str, **kwargs
-    ) -> dict[str, Any]:
-        """Validate before writing any keys for a caller-provided plugin."""
-        from streamarr.modules.libraries.types import get_plugin_instance
-
-        plugin = get_plugin_instance(library_type)
-        if not plugin:
-            raise ValueError(f"Unknown library type: {library_type}")
-        config = LibraryConfigService(self.session)
-        prefix = f"plugin.{library_type.lower()}"
-        await config.write_type_settings(
-            prefix, {"naming": plugin.naming_values(kwargs)}
-        )
-        return await config.read_naming(prefix, plugin.get_naming_schema())
-
-    async def preview_naming(self, library_type: str, **kwargs) -> dict[str, str]:
-        """Preview naming with example or custom data."""
-        from streamarr.modules.libraries.types import get_plugin_instance
-
-        plugin = get_plugin_instance(library_type)
-        if not plugin:
-            raise ValueError(f"Unknown library type: {library_type}")
-
-        folder, filename = await plugin.preview_names(plugin.get_preview_data(), kwargs)
-        return {
-            "folder": folder,
-            "file": filename,
-            "full_path": f"{folder}/{filename}",
+        changes = {
+            f"{section}.{key}": value
+            for key, value in values.items()
+            if value is not None or key in nullable
         }
-
-    # Metadata settings helpers
-    async def get_metadata_settings(self) -> dict[str, Any]:
-        """Get metadata provider settings."""
-        return {
-            "tmdb_api_key": await self._settings_service.get("plugin.tmdb.api_key"),
-            "igdb_client_id": await self._settings_service.get("plugin.igdb.client_id"),
-            "igdb_client_secret": await self._settings_service.get(
-                "plugin.igdb.client_secret"
-            ),
-            "locale": await self._settings_service.get("system.locale", "de-DE"),
-        }
-
-    async def update_metadata_settings(
-        self,
-        tmdb_api_key: str | None = None,
-        igdb_client_id: str | None = None,
-        igdb_client_secret: str | None = None,
-        locale: str | None = None,
-    ) -> dict[str, Any]:
-        """Update metadata provider settings."""
-        logger.info("Updating metadata settings")
-        if tmdb_api_key is not None:
-            await self._settings_service.set("plugin.tmdb.api_key", tmdb_api_key)
-        if igdb_client_id is not None:
-            await self._settings_service.set("plugin.igdb.client_id", igdb_client_id)
-        if igdb_client_secret is not None:
-            await self._settings_service.set(
-                "plugin.igdb.client_secret", igdb_client_secret
-            )
-        if locale is not None:
-            await self._settings_service.set("system.locale", locale)
-        return await self.get_metadata_settings()
-
-    # Email settings helpers
-    async def get_email_settings(self) -> dict[str, Any]:
-        """Get email settings."""
-        return {
-            "enabled": await self._settings_service.get("email.enabled", False),
-            "smtp_host": await self._settings_service.get(
-                "email.smtp_host", "localhost"
-            ),
-            "smtp_port": await self._settings_service.get("email.smtp_port", 587),
-            "smtp_user": await self._settings_service.get("email.smtp_user"),
-            "smtp_password": await self._settings_service.get("email.smtp_password"),
-            "smtp_use_tls": await self._settings_service.get(
-                "email.smtp_use_tls", True
-            ),
-            "smtp_use_ssl": await self._settings_service.get(
-                "email.smtp_use_ssl", False
-            ),
-            "from_email": await self._settings_service.get(
-                "email.from_email", "noreply@streamarr.media"
-            ),
-            "from_name": await self._settings_service.get(
-                "email.from_name", "Streamarr"
-            ),
-            "reply_to": await self._settings_service.get("email.reply_to"),
-        }
-
-    async def update_email_settings(
-        self,
-        enabled: bool | None = None,
-        smtp_host: str | None = None,
-        smtp_port: int | None = None,
-        smtp_user: str | None = None,
-        smtp_password: str | None = None,
-        smtp_use_tls: bool | None = None,
-        smtp_use_ssl: bool | None = None,
-        from_email: str | None = None,
-        from_name: str | None = None,
-        reply_to: str | None = None,
-    ) -> dict[str, Any]:
-        """Update email settings."""
-        await self._set_section(
-            "email",
-            enabled=enabled,
-            smtp_host=smtp_host,
-            smtp_port=smtp_port,
-            smtp_user=smtp_user,
-            smtp_password=smtp_password,
-            smtp_use_tls=smtp_use_tls,
-            smtp_use_ssl=smtp_use_ssl,
-            from_email=from_email,
-            from_name=from_name,
-            reply_to=reply_to,
-        )
-        return await self.get_email_settings()
+        await self._settings_service.set_many(changes)
+        return changes
 
     # Transcoding settings helpers
     async def get_transcoding_settings(self) -> dict[str, Any]:
@@ -281,35 +65,52 @@ class SettingsSections:
         )
         return await self.get_transcoding_settings()
 
-    # Subtitle settings helpers
-    async def get_subtitle_settings(self) -> dict[str, Any]:
-        """Get subtitle rendering/provider settings."""
-        provider_api_keys = await self._settings_service.get(
-            "subtitles.provider_api_keys", {}
+    async def _provider_settings(
+        self, section: str, prefix: str, extra: tuple[str, ...] = ()
+    ) -> dict[str, Any]:
+        """Expose the presence of subtitle or lyrics provider keys, never their values."""
+        values = await self._get_section(
+            section, ("providers", "provider_urls", "provider_api_keys", *extra)
         )
-        if not isinstance(provider_api_keys, dict):
-            provider_api_keys = {}
+        keys = values["provider_api_keys"]
         return {
-            "fallback_font_family": await self._settings_service.get(
-                "subtitles.fallback_font_family", "Arial"
-            ),
-            "fallback_font_path": await self._settings_service.get(
-                "subtitles.fallback_font_path"
-            ),
-            "fallback_font_enabled": await self._settings_service.get(
-                "subtitles.fallback_font_enabled", True
-            ),
-            "subtitle_providers": await self._settings_service.get(
-                "subtitles.providers", []
-            ),
-            "subtitle_provider_urls": await self._settings_service.get(
-                "subtitles.provider_urls", {}
-            ),
-            "subtitle_provider_api_key_configured": {
-                provider: bool(api_key)
-                for provider, api_key in provider_api_keys.items()
-            },
+            **{name: values[name] for name in extra},
+            f"{prefix}_providers": values["providers"],
+            f"{prefix}_provider_urls": values["provider_urls"],
+            f"{prefix}_provider_api_key_configured": {
+                provider: bool(value) for provider, value in keys.items()
+            }
+            if isinstance(keys, dict)
+            else {},
         }
+
+    async def _save_provider_settings(
+        self,
+        section: str,
+        providers: list[str] | None,
+        urls: dict[str, str] | None,
+        keys: dict[str, str] | None,
+        **extra: Any,
+    ) -> None:
+        # Empty inputs mean "keep the saved key". Don't mutate the cached
+        # dictionary before the transaction commits.
+        changed = {name: key for name, key in (keys or {}).items() if key.strip()}
+        if changed:
+            saved = await self._settings_service.get(f"{section}.provider_api_keys")
+            extra["provider_api_keys"] = {
+                **(saved if isinstance(saved, dict) else {}),
+                **changed,
+            }
+        await self._set_section(
+            section, providers=providers, provider_urls=urls, **extra
+        )
+
+    async def get_subtitle_settings(self) -> dict[str, Any]:
+        return await self._provider_settings(
+            "subtitles",
+            "subtitle",
+            ("fallback_font_family", "fallback_font_path", "fallback_font_enabled"),
+        )
 
     async def update_subtitle_settings(
         self,
@@ -321,58 +122,19 @@ class SettingsSections:
         subtitle_provider_api_keys: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Update subtitle rendering/provider settings."""
-        logger.info("Updating subtitle settings")
-        if fallback_font_family is not None:
-            await self._settings_service.set(
-                "subtitles.fallback_font_family", fallback_font_family
-            )
-        if fallback_font_path is not None:
-            await self._settings_service.set(
-                "subtitles.fallback_font_path", fallback_font_path
-            )
-        if fallback_font_enabled is not None:
-            await self._settings_service.set(
-                "subtitles.fallback_font_enabled", fallback_font_enabled
-            )
-        if subtitle_providers is not None:
-            await self._settings_service.set("subtitles.providers", subtitle_providers)
-        if subtitle_provider_urls is not None:
-            await self._settings_service.set(
-                "subtitles.provider_urls", subtitle_provider_urls
-            )
-        if subtitle_provider_api_keys is not None:
-            existing = await self._settings_service.get(
-                "subtitles.provider_api_keys", {}
-            )
-            if not isinstance(existing, dict):
-                existing = {}
-            updated = dict(existing)
-            for provider, api_key in subtitle_provider_api_keys.items():
-                if api_key:
-                    updated[provider] = api_key
-            await self._settings_service.set("subtitles.provider_api_keys", updated)
+        await self._save_provider_settings(
+            "subtitles",
+            subtitle_providers,
+            subtitle_provider_urls,
+            subtitle_provider_api_keys,
+            fallback_font_family=fallback_font_family,
+            fallback_font_path=fallback_font_path,
+            fallback_font_enabled=fallback_font_enabled,
+        )
         return await self.get_subtitle_settings()
 
-    # Lyrics settings helpers
     async def get_lyrics_settings(self) -> dict[str, Any]:
-        """Get lyrics provider settings."""
-        provider_api_keys = await self._settings_service.get(
-            "lyrics.provider_api_keys", {}
-        )
-        if not isinstance(provider_api_keys, dict):
-            provider_api_keys = {}
-        return {
-            "lyrics_providers": await self._settings_service.get(
-                "lyrics.providers", []
-            ),
-            "lyrics_provider_urls": await self._settings_service.get(
-                "lyrics.provider_urls", {}
-            ),
-            "lyrics_provider_api_key_configured": {
-                provider: bool(api_key)
-                for provider, api_key in provider_api_keys.items()
-            },
-        }
+        return await self._provider_settings("lyrics", "lyrics")
 
     async def update_lyrics_settings(
         self,
@@ -381,46 +143,13 @@ class SettingsSections:
         lyrics_provider_api_keys: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Update lyrics provider settings."""
-        logger.info("Updating lyrics settings")
-        if lyrics_providers is not None:
-            await self._settings_service.set("lyrics.providers", lyrics_providers)
-        if lyrics_provider_urls is not None:
-            await self._settings_service.set(
-                "lyrics.provider_urls", lyrics_provider_urls
-            )
-        if lyrics_provider_api_keys is not None:
-            existing = await self._settings_service.get("lyrics.provider_api_keys", {})
-            if not isinstance(existing, dict):
-                existing = {}
-            updated = dict(existing)
-            for provider, api_key in lyrics_provider_api_keys.items():
-                if api_key:
-                    updated[provider] = api_key
-            await self._settings_service.set("lyrics.provider_api_keys", updated)
+        await self._save_provider_settings(
+            "lyrics", lyrics_providers, lyrics_provider_urls, lyrics_provider_api_keys
+        )
         return await self.get_lyrics_settings()
 
-    # Network/SSL settings helpers
     async def get_network_settings(self) -> dict[str, Any]:
-        """Get network and SSL settings."""
-        return {
-            "public_hostname": await self._settings_service.get(
-                "network.public_hostname"
-            ),
-            "bind_host": await self._settings_service.get(
-                "network.bind_host", "0.0.0.0"
-            ),
-            "bind_port": await self._settings_service.get("network.bind_port", 8000),
-            "enable_https": await self._settings_service.get(
-                "network.enable_https", False
-            ),
-            "ssl_certificate_path": await self._settings_service.get(
-                "network.ssl_certificate_path"
-            ),
-            "ssl_key_path": await self._settings_service.get("network.ssl_key_path"),
-            "remote_access_enabled": await self._settings_service.get(
-                "network.remote_access_enabled", True
-            ),
-        }
+        return await self._get_section("network", NetworkSettingsResponse.model_fields)
 
     async def update_network_settings(
         self,
@@ -433,50 +162,20 @@ class SettingsSections:
         remote_access_enabled: bool | None = None,
     ) -> dict[str, Any]:
         """Update network and SSL settings."""
-        logger.info("Updating network settings")
-        if public_hostname is not None:
-            await self._settings_service.set("network.public_hostname", public_hostname)
-        if bind_host is not None:
-            await self._settings_service.set("network.bind_host", bind_host)
-        if bind_port is not None:
-            await self._settings_service.set("network.bind_port", bind_port)
-        if enable_https is not None:
-            await self._settings_service.set("network.enable_https", enable_https)
-        if ssl_certificate_path is not None:
-            await self._settings_service.set(
-                "network.ssl_certificate_path", ssl_certificate_path
-            )
-        if ssl_key_path is not None:
-            await self._settings_service.set("network.ssl_key_path", ssl_key_path)
-        if remote_access_enabled is not None:
-            await self._settings_service.set(
-                "network.remote_access_enabled", remote_access_enabled
-            )
+        await self._set_section(
+            "network",
+            public_hostname=public_hostname,
+            bind_host=bind_host,
+            bind_port=bind_port,
+            enable_https=enable_https,
+            ssl_certificate_path=ssl_certificate_path,
+            ssl_key_path=ssl_key_path,
+            remote_access_enabled=remote_access_enabled,
+        )
         return await self.get_network_settings()
 
-    # Storage cleanup settings helpers
     async def get_storage_settings(self) -> dict[str, Any]:
-        """Get storage management settings."""
-        return {
-            "temp_max_age_hours": await self._settings_service.get(
-                "storage.temp_max_age_hours", 2.0
-            ),
-            "temp_max_size_gb": await self._settings_service.get(
-                "storage.temp_max_size_gb", None
-            ),
-            "download_record_max_age_days": await self._settings_service.get(
-                "storage.download_record_max_age_days", 30
-            ),
-            "cleanup_orphaned_files": await self._settings_service.get(
-                "storage.cleanup_orphaned_files", True
-            ),
-            "cleanup_duplicates": await self._settings_service.get(
-                "storage.cleanup_duplicates", True
-            ),
-            "cleanup_interval_hours": await self._settings_service.get(
-                "storage.cleanup_interval_hours", 6
-            ),
-        }
+        return await self._get_section("storage", StorageSettingsResponse.model_fields)
 
     async def update_storage_settings(
         self,
@@ -488,131 +187,19 @@ class SettingsSections:
         cleanup_interval_hours: int | None = None,
     ) -> dict[str, Any]:
         """Update storage management settings."""
-        if temp_max_age_hours is not None:
-            await self._settings_service.set(
-                "storage.temp_max_age_hours", temp_max_age_hours
-            )
-        if temp_max_size_gb is not None:
-            await self._settings_service.set(
-                "storage.temp_max_size_gb", temp_max_size_gb
-            )
-        if download_record_max_age_days is not None:
-            await self._settings_service.set(
-                "storage.download_record_max_age_days", download_record_max_age_days
-            )
-        if cleanup_orphaned_files is not None:
-            await self._settings_service.set(
-                "storage.cleanup_orphaned_files", cleanup_orphaned_files
-            )
-        if cleanup_duplicates is not None:
-            await self._settings_service.set(
-                "storage.cleanup_duplicates", cleanup_duplicates
-            )
-        if cleanup_interval_hours is not None:
-            await self._settings_service.set(
-                "storage.cleanup_interval_hours", cleanup_interval_hours
-            )
+        await self._set_section(
+            "storage",
+            temp_max_age_hours=temp_max_age_hours,
+            temp_max_size_gb=temp_max_size_gb,
+            download_record_max_age_days=download_record_max_age_days,
+            cleanup_orphaned_files=cleanup_orphaned_files,
+            cleanup_duplicates=cleanup_duplicates,
+            cleanup_interval_hours=cleanup_interval_hours,
+        )
         return await self.get_storage_settings()
 
-    # Invite settings helpers
-    async def get_invite_settings(self) -> dict[str, Any]:
-        """Get invite settings."""
-        return {
-            "enabled": await self._settings_service.get("invites.enabled", True),
-            "default_expiry_hours": await self._settings_service.get(
-                "invites.default_expiry_hours", 72
-            ),
-            "max_expiry_hours": await self._settings_service.get(
-                "invites.max_expiry_hours", 168
-            ),
-            "allow_multiple_uses": await self._settings_service.get(
-                "invites.allow_multiple_uses", False
-            ),
-            "require_admin_creation": await self._settings_service.get(
-                "invites.require_admin_creation", False
-            ),
-        }
-
-    async def update_invite_settings(
-        self,
-        enabled: bool | None = None,
-        default_expiry_hours: int | None = None,
-        max_expiry_hours: int | None = None,
-        allow_multiple_uses: bool | None = None,
-        require_admin_creation: bool | None = None,
-    ) -> dict[str, Any]:
-        """Update invite settings."""
-        logger.info("Updating invite settings")
-        if enabled is not None:
-            await self.update_invite_enabled(enabled)
-        if default_expiry_hours is not None:
-            await self._settings_service.set(
-                "invites.default_expiry_hours", default_expiry_hours
-            )
-        if max_expiry_hours is not None:
-            await self._settings_service.set(
-                "invites.max_expiry_hours", max_expiry_hours
-            )
-        if allow_multiple_uses is not None:
-            await self._settings_service.set(
-                "invites.allow_multiple_uses", allow_multiple_uses
-            )
-        if require_admin_creation is not None:
-            await self._settings_service.set(
-                "invites.require_admin_creation", require_admin_creation
-            )
-        return await self.get_invite_settings()
-
-    # Coordinator (cloud gaming) settings helpers
-    async def get_coordinator_settings(self) -> dict[str, Any]:
-        """Get Coordinator cloud gaming settings."""
-        return {
-            "url": await self._settings_service.get(
-                "coordinator.url", "http://coordinator:8080"
-            ),
-            "default_runtime_profile": await self._settings_service.get(
-                "coordinator.default_runtime_profile", "gow-app"
-            ),
-            "default_fps": await self._settings_service.get(
-                "coordinator.default_fps", 60
-            ),
-            "default_bitrate_kbps": await self._settings_service.get(
-                "coordinator.default_bitrate_kbps", 10000
-            ),
-        }
-
-    async def update_coordinator_settings(
-        self,
-        url: str | None = None,
-        default_runtime_profile: str | None = None,
-        default_fps: int | None = None,
-        default_bitrate_kbps: int | None = None,
-    ) -> dict[str, Any]:
-        """Update Coordinator cloud gaming settings."""
-        if url is not None:
-            await self._settings_service.set("coordinator.url", url)
-        if default_runtime_profile is not None:
-            await self._settings_service.set(
-                "coordinator.default_runtime_profile", default_runtime_profile
-            )
-        if default_fps is not None:
-            await self._settings_service.set("coordinator.default_fps", default_fps)
-        if default_bitrate_kbps is not None:
-            await self._settings_service.set(
-                "coordinator.default_bitrate_kbps", default_bitrate_kbps
-            )
-        return await self.get_coordinator_settings()
-
-    # System settings helpers
     async def get_system_settings(self) -> dict[str, Any]:
-        """Get system settings (site_name, locale, public app_url)."""
-        return {
-            "site_name": await self._settings_service.get(
-                "system.site_name", "Streamarr"
-            ),
-            "locale": await self._settings_service.get("system.locale", "de-DE"),
-            "app_url": await self._settings_service.get("system.app_url", ""),
-        }
+        return await self._get_section("system", SystemSettingsUpdate.model_fields)
 
     async def update_system_settings(
         self,
@@ -620,25 +207,11 @@ class SettingsSections:
         locale: str | None = None,
         app_url: str | None = None,
     ) -> dict[str, Any]:
-        """Update system settings. A non-None `app_url` hot-updates the
-        process-wide `settings.app_url` so outbound emails + OIDC redirects
-        pick up the new value without a restart."""
-        logger.info(
-            "Updating system settings: site_name=%s locale=%s app_url=%s",
-            site_name,
-            locale,
-            app_url,
+        """Publish the new origin and locale only after all settings have committed."""
+        changes = await self._set_section(
+            "system", site_name=site_name, locale=locale, app_url=app_url
         )
-        if site_name is not None:
-            await self._settings_service.set("system.site_name", site_name)
-        if locale is not None:
-            await self._settings_service.set("system.locale", locale)
-        if app_url is not None:
-            await self._settings_service.set("system.app_url", app_url)
-            # Hot-reload the runtime setting so existing workers don't need
-            # a restart to start emitting the new URL.
-
-            app_settings.app_url = app_url.strip()
+        apply_database_settings(changes)
         return await self.get_system_settings()
 
     # Subscription settings helpers
@@ -681,74 +254,27 @@ class SettingsSections:
     async def get_oidc_settings(self) -> dict[str, Any]:
         """Get OIDC settings without exposing the client secret."""
         values = await self._settings_service.get_all("oidc.")
-        return {
-            "enabled": values.get("oidc.enabled", False),
-            "client_id": values.get("oidc.client_id"),
-            "client_secret_configured": bool(values.get("oidc.client_secret")),
-            "server_metadata_url": values.get("oidc.server_metadata_url"),
-            "issuer": values.get("oidc.issuer"),
-            "authorization_endpoint": values.get("oidc.authorization_endpoint"),
-            "token_endpoint": values.get("oidc.token_endpoint"),
-            "userinfo_endpoint": values.get("oidc.userinfo_endpoint"),
-            "jwks_uri": values.get("oidc.jwks_uri"),
-            "end_session_endpoint": values.get("oidc.end_session_endpoint"),
-            "scopes": values.get("oidc.scopes", ["openid", "profile", "email"]),
-            "redirect_uri": values.get(
-                "oidc.redirect_uri", "http://localhost:8000/api/auth/callback"
-            ),
-            "post_logout_redirect_uri": values.get(
-                "oidc.post_logout_redirect_uri", "http://localhost:8000"
-            ),
-            "claim_mapping": values.get("oidc.claim_mapping", {}),
-            "auto_register_users": values.get("oidc.auto_register_users", True),
-            "default_user_active": values.get("oidc.default_user_active", True),
-            "default_user_superuser": values.get("oidc.default_user_superuser", False),
-            "local_auth_enabled": values.get("oidc.local_auth_enabled", True),
-            "open_registration": values.get("oidc.open_registration") is True,
+        result = {
+            field: values[f"oidc.{field}"]
+            for field in OIDCSettingsResponse.model_fields
+            if field != "client_secret_configured"
         }
+        result["client_secret_configured"] = bool(values.get("oidc.client_secret"))
+        result["open_registration"] = result["open_registration"] is True
+        return result
 
     async def update_oidc_settings(self, **kwargs) -> dict[str, Any]:
-        """Update OIDC settings and hot-reload the process config."""
-        allowed = {
-            "enabled",
-            "client_id",
-            "client_secret",
-            "server_metadata_url",
-            "issuer",
-            "authorization_endpoint",
-            "token_endpoint",
-            "userinfo_endpoint",
-            "jwks_uri",
-            "end_session_endpoint",
-            "scopes",
-            "redirect_uri",
-            "post_logout_redirect_uri",
-            "claim_mapping",
-            "auto_register_users",
-            "default_user_active",
-            "default_user_superuser",
-            "local_auth_enabled",
-            "open_registration",
-        }
-        updated: dict[str, Any] = {}
-        for key, value in kwargs.items():
-            if key not in allowed or value is None:
-                continue
-            if key == "client_secret" and value == "":
-                continue
-            updated[key] = value
-            await self._settings_service.set(f"oidc.{key}", value)
-
-        if updated:
+        """Commit provider and registration changes together before reloading."""
+        update = OIDCSettingsUpdate.model_validate(kwargs).model_dump(exclude_none=True)
+        if update.get("client_secret") == "":
+            del update["client_secret"]
+        if update:
             from streamarr.modules.auth.security.oidc_client import oidc_client
 
-            for key, value in updated.items():
-                if hasattr(app_settings.oidc, key):
-                    setattr(app_settings.oidc, key, value)
-            oidc_client._metadata = None
-            oidc_client._jwks = None
-            oidc_client._jwks_loaded_at = 0.0
-            logger.info("Updated OIDC settings: %s", sorted(updated.keys()))
+            changes = await self._set_section("oidc", **update)
+            apply_database_settings(changes)
+            oidc_client.invalidate_provider_cache()
+            logger.info("Updated OIDC settings: %s", sorted(update))
 
         return await self.get_oidc_settings()
 
@@ -773,11 +299,9 @@ class SettingsSections:
     # Automation (library scans / auto-download / upgrades / RSS sync)
     async def get_automation_settings(self) -> dict[str, object]:
         """Read the fields exposed by the API with the defaults used by workers."""
-        fields = AutomationSettingsResponse.model_fields
-        values = await self._settings_service.get_many(
-            [f"automation.{field}" for field in fields]
+        return await self._get_section(
+            "automation", AutomationSettingsResponse.model_fields
         )
-        return {field: values[f"automation.{field}"] for field in fields}
 
     async def update_automation_settings(self, **kwargs) -> dict[str, object]:
         """Commit changes to the supported fields together."""
